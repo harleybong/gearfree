@@ -60,10 +60,45 @@ fn main() {
         return;
     }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        // O link.exe gera um manifesto padrão e ele colide com o nosso
-        // recurso MANIFEST 1 (CVTRES CVT1100, LNK1123 no CI). Desliga
-        // o do linkador e fica só o de controles comuns versão 6.
-        println!("cargo:rustc-link-arg=/MANIFEST:NO");
+        // No MSVC o manifesto não entra pelo recurso rc: o link.exe
+        // gera o dele e colide com o nosso MANIFEST 1 (CVTRES
+        // CVT1100, LNK1123 no CI, inclusive no binário de teste,
+        // onde /MANIFEST:NO via rustc-link-arg não alcançava).
+        // Aqui o rc leva só o ícone e o manifesto de controles
+        // comuns versão 6 vai pelo próprio link.exe, para o
+        // executável e para os testes.
+        let raiz = std::env::current_dir().expect("pasta do projeto");
+        let manifesto = raiz.join("manifest.xml");
+        println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
+            manifesto.display()
+        );
+        println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
+        println!(
+            "cargo:rustc-link-arg-tests=/MANIFESTINPUT:{}",
+            manifesto.display()
+        );
+        let icone = raiz.join("assets").join("icon.ico");
+        let rc_icon = out_dir.join("icone.rc");
+        std::fs::write(
+            &rc_icon,
+            format!(
+                "1 ICON \"{}\"\n",
+                icone.display().to_string().replace('\\', "\\\\")
+            ),
+        )
+        .expect("gerar rc só com ícone");
+        let res = format!("{out}/recursos.res");
+        let rc = achar_rc().expect("rc.exe não encontrado para embutir o ícone");
+        let s = std::process::Command::new(&rc)
+            .args(["/nologo", &format!("/fo{res}"), &rc_icon.to_string_lossy()])
+            .status()
+            .expect("rodar o rc.exe");
+        assert!(s.success(), "rc.exe falhou ao gerar os recursos");
+        println!("cargo:rustc-link-arg={res}");
+        println!("cargo:rustc-link-arg-tests={res}");
+        return;
     }
     let obj = format!("{out}/recursos.o");
     let windres = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
