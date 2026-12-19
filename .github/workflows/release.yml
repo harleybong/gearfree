@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta da versão, por exemplo v1.1.2"
+        required: true
+        default: "v1.1.2"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+      - run: cargo build --release
+      - name: Preparar arquivos
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/gearfree.exe dist/GearFree.exe
+      - name: Instalar o NSIS
+        run: choco install nsis -y --no-progress
+      - name: Fazer o instalador
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" installer\gearfree.nsi'
+      - name: Montar o zip
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $versao = $env:TAG_NAME.TrimStart("v")
+          Compress-Archive -Path dist/GearFree.exe, "dist/GearFree-$versao-instalador.exe" -DestinationPath "dist/GearFree-$versao.zip" -Force
+      - name: Publicar a release com os arquivos
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $versao = $env:TAG_NAME.TrimStart("v")
+          $notas = @"
+          GearFree $versao, configurador leve e aberto para periféricos no PC, começando pelo Darmoshark M3.
+
+          O que funciona nesta versão:
+          - Leitura do mouse pelo receptor 2,4 GHz e pelo cabo: bateria, DPI, taxa, conexão, perfil e firmware.
+          - Salvar níveis de DPI, nível ativo, taxa de resposta, distância de levantamento e debounce, com leitura de volta para confirmar.
+          - Previsão de bateria aprendendo o desgaste real do seu uso e, com o cabo ligado, previsão de carga até 100%.
+          - Perfis do mouse, exportar e importar perfil, fechar para a bandeja, iniciar minimizado com o Windows e atualização pelo GitHub baixando o instalador.
+          - Botões ainda só leitura dos padrões. Controle 8BitDo Pro 3 em breve.
+
+          Baixe o instalador ou o zip com programa e instalador.
+          "@
+          gh release create "$env:TAG_NAME" "dist/GearFree-$versao-instalador.exe" "dist/GearFree-$versao.zip" --title "GearFree $env:TAG_NAME" --notes $notas --target $env:GITHUB_SHA --latest
