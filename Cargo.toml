@@ -1,0 +1,32 @@
+[package]
+name = "gearfree"
+version = "1.1.2"
+edition = "2021"
+license = "MIT"
+description = "Configurador leve e aberto para periféricos, começando pelo Darmoshark M3, sem conta e sem nuvem"
+
+[workspace]
+
+[dependencies]
+gpui = "0.2"
+arboard = "3"
+hidapi = "2.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+notify-rust = "4"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.21"
+rfd = "0.15"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+strip = true
+panic = "abort"
+
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }
