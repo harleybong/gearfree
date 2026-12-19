@@ -384,6 +384,12 @@ impl Render for GearFree {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page;
         let (pill, conn_text, conn_big, conn_sub) = match self.mouse.connection {
+            Connection::Receiver if self.mouse.cable_present => (
+                "Carregando pelo cabo USB-C",
+                "receptor 2,4 GHz, carregando pelo cabo",
+                "Carregando",
+                "leitura pelo receptor, carga pelo cabo",
+            ),
             Connection::Receiver => (
                 "Receptor 2,4 GHz ligado",
                 "receptor 2,4 GHz",
@@ -1625,6 +1631,15 @@ fn mostrar_janela(mostrar: bool) {
     extern "system" {
         fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn SetWindowPos(
+            hwnd: isize,
+            insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
     }
     let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
     if hwnd != 0 {
@@ -1632,6 +1647,20 @@ fn mostrar_janela(mostrar: bool) {
             // SW_HIDE = 0 some da tela e da barra de tarefas;
             // SW_SHOW = 5 traz de volta.
             ShowWindow(hwnd, if mostrar { 5 } else { 0 });
+            if !mostrar {
+                // SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE |
+                // SWP_NOSIZE | SWP_NOZORDER: some sem moldura, sem
+                // sombra e sem capturar clique.
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0x0080 | 0x0010 | 0x0002 | 0x0001 | 0x0004,
+                );
+            }
             if mostrar {
                 SetForegroundWindow(hwnd);
             }
@@ -1690,6 +1719,13 @@ fn create_tray(app: &mut GearFree) {
 }
 
 fn main() {
+    // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela
+    // escondida deixava uma moldura transparente enorme com sombra
+    // sobre a área de trabalho, igual ao protótipo do Farol. Com a
+    // troca normal do HWND, esconder some de verdade. Chave lida na
+    // fonte do GPUI vendorizado, platform/windows/platform.rs.
+    #[cfg(windows)]
+    std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let settings = Settings::load();
     CLOSE_TO_TRAY.store(settings.close_to_tray, std::sync::atomic::Ordering::SeqCst);
@@ -1940,7 +1976,7 @@ fn now_secs() -> u64 {
 /// amostras com hora, percentual e se estava no cabo (carregando).
 fn record_battery(st: &mut GearFree) {
     let Some(b) = st.mouse.battery else { return };
-    let cable = matches!(st.mouse.connection, Connection::Cable);
+    let cable = st.mouse.cable_present;
     let now = now_secs();
     if let Some((t, last, last_cable)) = st.battery_history.last() {
         if *last == b && *last_cable == cable && now.saturating_sub(*t) < 1800 {
@@ -1970,7 +2006,7 @@ fn record_battery(st: &mut GearFree) {
 fn battery_forecast(st: &GearFree, battery: u8) -> String {
     // No cabo, o mouse está carregando: previsão até 100% pela
     // velocidade de carga real aprendida das amostras no cabo.
-    if matches!(st.mouse.connection, Connection::Cable) {
+    if st.mouse.cable_present {
         if battery >= 100 {
             return "carga completa".to_string();
         }

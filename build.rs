@@ -59,6 +59,12 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // O link.exe gera um manifesto padrão e ele colide com o nosso
+        // recurso MANIFEST 1 (CVTRES CVT1100, LNK1123 no CI). Desliga
+        // o do linkador e fica só o de controles comuns versão 6.
+        println!("cargo:rustc-link-arg=/MANIFEST:NO");
+    }
     let obj = format!("{out}/recursos.o");
     let windres = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
         "x86_64-w64-mingw32-windres"

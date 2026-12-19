@@ -23,6 +23,9 @@ pub enum Connection {
 #[derive(Clone, Debug)]
 pub struct MouseState {
     pub connection: Connection,
+    /// Cabo USB-C presente, mesmo com a leitura vindo pelo receptor:
+    /// é o sinal de carregamento, separado da conexão ativa.
+    pub cable_present: bool,
     pub battery: Option<u8>,
     pub firmware: Option<String>,
     pub snapshot: Option<Snapshot>,
@@ -34,6 +37,7 @@ impl Default for MouseState {
     fn default() -> Self {
         Self {
             connection: Connection::None,
+            cable_present: false,
             battery: None,
             firmware: None,
             snapshot: None,
@@ -352,6 +356,13 @@ fn refresh() -> MouseState {
             d.product_string().unwrap_or("")
         ));
     }
+    // Presença do cabo enumerada antes e separada da conexão ativa:
+    // com receptor ligado a leitura volta por ele, mas o cabo ligado
+    // continua significando carregando.
+    let cable_present = api
+        .device_list()
+        .any(|d| d.vendor_id() == VID && d.product_id() == PID_MOUSE);
+    diag.push(format!("cabo presente: {cable_present}"));
     let receivers = receiver_candidates(&api);
     let receiver_seen = !receivers.is_empty();
     diag.push(format!("interfaces do receptor: {}", receivers.len()));
@@ -380,6 +391,7 @@ fn refresh() -> MouseState {
         if snapshot.is_some() || identity.is_some() {
             return MouseState {
                 connection: Connection::Receiver,
+                cable_present,
                 battery: identity.as_ref().map(|i| i.0),
                 firmware: identity.map(|i| i.1),
                 snapshot,
@@ -392,6 +404,7 @@ fn refresh() -> MouseState {
         if let Some((battery, firmware)) = cable_identity(&dev) {
             return MouseState {
                 connection: Connection::Cable,
+                cable_present: true,
                 battery: Some(battery),
                 firmware: Some(firmware),
                 snapshot: None,
@@ -400,11 +413,13 @@ fn refresh() -> MouseState {
         }
         return MouseState {
             connection: Connection::Cable,
+            cable_present: true,
             diagnostic: diag.join("\n"),
             ..Default::default()
         };
     }
     MouseState {
+        cable_present,
         connection: if receiver_seen {
             Connection::ReceiverNoLink
         } else {
