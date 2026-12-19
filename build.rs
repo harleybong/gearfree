@@ -62,21 +62,17 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         // No MSVC o manifesto não entra pelo recurso rc: o link.exe
         // gera o dele e colide com o nosso MANIFEST 1 (CVTRES
-        // CVT1100, LNK1123 no CI, inclusive no binário de teste,
-        // onde /MANIFEST:NO via rustc-link-arg não alcançava).
-        // Aqui o rc leva só o ícone e o manifesto de controles
-        // comuns versão 6 vai pelo próprio link.exe, para o
-        // executável e para os testes.
+        // CVT1100, LNK1123 no CI). Aqui o rc leva só o ícone e o
+        // manifesto de controles comuns versão 6 vai pelo próprio
+        // link.exe. O rustc-link-arg genérico alcança o executável
+        // e o binário de testes unitários; a variante
+        // rustc-link-arg-tests é inválida neste pacote, que não
+        // tem alvo de teste de integração (CI #4).
         let raiz = std::env::current_dir().expect("pasta do projeto");
         let manifesto = raiz.join("manifest.xml");
         println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
         println!(
             "cargo:rustc-link-arg=/MANIFESTINPUT:{}",
-            manifesto.display()
-        );
-        println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-tests=/MANIFESTINPUT:{}",
             manifesto.display()
         );
         let icone = raiz.join("assets").join("icon.ico");
@@ -97,7 +93,6 @@ fn main() {
             .expect("rodar o rc.exe");
         assert!(s.success(), "rc.exe falhou ao gerar os recursos");
         println!("cargo:rustc-link-arg={res}");
-        println!("cargo:rustc-link-arg-tests={res}");
         return;
     }
     let obj = format!("{out}/recursos.o");
