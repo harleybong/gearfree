@@ -1,0 +1,580 @@
+import "fonts/Inter-Regular.otf";
+import "fonts/Inter-SemiBold.otf";
+import "fonts/Inter-Bold.otf";
+import { VerticalBox, HorizontalBox, Slider, Switch } from "std-widgets.slint";
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback clicked;
+    height: 44px;
+    border-radius: 13px;
+    background: selected ? @linear-gradient(90deg, #0e4a42, #0c3a34) : transparent;
+    animate background { duration: 150ms; }
+    Text {
+        x: 16px;
+        text: label;
+        color: selected ? white : #aab2d5;
+        font-size: 14.5px;
+        font-weight: selected ? 700 : 400;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component Tag inherits Rectangle {
+    in property <string> label;
+    width: t.preferred-width + 26px;
+    height: 32px;
+    border-radius: 10px;
+    background: #0b1524aa;
+    border-width: 1px;
+    border-color: #5eead42e;
+    t := Text {
+        text: label;
+        color: #eef1ff;
+        font-size: 13px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Card inherits Rectangle {
+    border-radius: 20px;
+    background: @linear-gradient(150deg, #16202e, #101827);
+    border-width: 1px;
+    border-color: #ffffff14;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #00000066;
+    drop-shadow-offset-y: 6px;
+}
+
+component StatCard inherits Card {
+    in property <string> title;
+    in property <string> value;
+    in property <string> sub;
+    VerticalBox {
+        padding: 16px;
+        spacing: 4px;
+        Text { text: title; color: #8b93b8; font-size: 11px; font-weight: 700; }
+        Text { text: value; color: #eef1ff; font-size: 27px; font-weight: 700; }
+        Text { text: sub; color: #8b93b8; font-size: 12.5px; }
+        @children
+    }
+}
+
+component LevelCard inherits Rectangle {
+    in property <string> value;
+    in property <string> name;
+    in property <color> dot;
+    in property <bool> selected;
+    callback clicked;
+    border-radius: 18px;
+    background: selected ? @linear-gradient(160deg, #17352f, #101827) : #101827;
+    border-width: selected ? 2px : 1px;
+    border-color: selected ? dot : #ffffff12;
+    drop-shadow-blur: selected ? 20px : 8px;
+    drop-shadow-color: selected ? #00bfa644 : #00000055;
+    drop-shadow-offset-y: 5px;
+    animate background { duration: 160ms; }
+    VerticalBox {
+        padding: 12px;
+        spacing: 5px;
+        alignment: center;
+        HorizontalBox {
+            alignment: center;
+            Rectangle { width: 10px; height: 10px; border-radius: 5px; background: dot; }
+        }
+        Text { text: value; color: #eef1ff; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
+        Text { text: selected ? "ativo" : name; color: #8b93b8; font-size: 12px; horizontal-alignment: center; }
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+component MouseDrawing inherits Rectangle {
+    width: 104px;
+    height: 164px;
+    border-radius: 52px;
+    background: #121830;
+    border-width: 2.5px;
+    border-color: #5eead4;
+    drop-shadow-blur: 30px;
+    drop-shadow-color: #00bfa655;
+    drop-shadow-offset-y: 8px;
+    Rectangle { x: 51px; y: 0; width: 2px; height: 60px; background: #1d3a3d; }
+    Rectangle {
+        x: 44px; y: 19px; width: 16px; height: 33px;
+        border-radius: 8px; background: transparent;
+        border-width: 2px; border-color: #00bfa6;
+    }
+    Rectangle { x: 37px; y: 67px; width: 30px; height: 9px; border-radius: 5px; background: #00c2a8; }
+    Rectangle { x: -3px; y: 99px; width: 5px; height: 36px; border-radius: 3px; background: #00c2a8; }
+    Rectangle {
+        x: 35px; y: 99px; width: 34px; height: 34px;
+        border-radius: 17px; background: transparent;
+        border-width: 2px; border-color: #00bfa6;
+        Rectangle { x: 11px; y: 11px; width: 12px; height: 12px; border-radius: 6px; background: #5eead4; }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    callback clicked;
+    width: t.preferred-width + 34px;
+    height: 40px;
+    border-radius: 12px;
+    background: primary ? @linear-gradient(90deg, #00bfa6, #009e8c) : #16202e;
+    border-width: 1px;
+    border-color: primary ? transparent : #ffffff1f;
+    drop-shadow-blur: primary ? 16px : 6px;
+    drop-shadow-color: primary ? #00bfa655 : #00000055;
+    drop-shadow-offset-y: 4px;
+    t := Text {
+        text: label;
+        color: primary ? white : #dbe2ff;
+        font-size: 14px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea { clicked => { root.clicked(); } }
+}
+
+export component AppWindow inherits Window {
+    title: "GearFree";
+    icon: @image-url("icon.png");
+    preferred-width: 1024px;
+    preferred-height: 680px;
+    min-width: 1024px;
+    max-width: 1024px;
+    min-height: 680px;
+    max-height: 680px;
+    background: @linear-gradient(160deg, #0a1220, #071018 55%, #0a1a1c);
+    default-font-family: "Inter";
+
+    in-out property <int> page: 0;
+    in property <string> connection-pill: "Procurando o mouse";
+    in property <string> connection-text: "sem ligação";
+    in property <string> battery-text: "--";
+    in property <string> battery-sub: "sem leitura agora";
+    in property <float> battery-frac: 0;
+    in property <string> dpi-text: "1600";
+    in property <string> dpi-sub: "nível 3 de 5";
+    in property <string> rate-text: "1000 Hz";
+    in property <string> rate-sub: "1 ms entre relatórios";
+    in property <string> connection-big: "Nenhuma";
+    in property <string> connection-sub: "ligue o receptor ou o cabo";
+    in property <string> profile-name: "Jogo";
+    in property <string> firmware-text: "";
+    in-out property <int> level: 2;
+    in-out property <int> rate: 2;
+    in property <[string]> level-values: ["400", "800", "1600", "3200", "4800"];
+    in-out property <float> fine-dpi: 1600;
+    in-out property <bool> lift-high: false;
+    in-out property <float> debounce: 8;
+    in-out property <bool> low-battery: true;
+    in-out property <bool> start-windows: false;
+    in-out property <bool> close-tray: true;
+    in property <string> notice: "";
+    in property <bool> notice-ok: true;
+    in property <string> diagnostic: "";
+    in property <string> update-status: "";
+    in property <int> profile: 1;
+    in property <[string]> profile-names: ["Trabalho", "Jogo", "Edição"];
+
+    callback save-dpi();
+    callback save-settings();
+    callback switch-profile(int);
+    callback export-profile();
+    callback import-profile();
+    callback check-update();
+    callback open-kofi();
+    callback copy-diagnostic();
+    callback refresh();
+    callback toggle-low-battery(bool);
+    callback toggle-start-windows(bool);
+    callback toggle-close-tray(bool);
+
+    Rectangle { x: 680px; y: -170px; width: 470px; height: 470px; border-radius: 235px; background: #00bfa61f; }
+    Rectangle { x: 780px; y: -70px; width: 270px; height: 270px; border-radius: 135px; background: #00c2a817; }
+    Rectangle { x: 90px; y: 470px; width: 350px; height: 350px; border-radius: 175px; background: #0c3a342e; }
+
+    HorizontalBox {
+        padding: 0;
+        spacing: 0;
+
+        // Menu lateral com a marca integrada, sem barra de cima separada
+        Rectangle {
+            width: 208px;
+            background: #0a101dcc;
+            VerticalBox {
+                padding: 20px;
+                spacing: 5px;
+                HorizontalBox {
+                    spacing: 11px;
+                    padding-bottom: 16px;
+                    Rectangle {
+                        width: 42px; height: 42px; border-radius: 13px;
+                        background: @linear-gradient(150deg, #123a3a, #101827);
+                        border-width: 1.5px; border-color: #00bfa6;
+                        drop-shadow-blur: 14px;
+                        drop-shadow-color: #00bfa655;
+                        Rectangle {
+                            x: 12px; y: 6px; width: 17px; height: 29px;
+                            border-radius: 9px; background: transparent;
+                            border-width: 2px; border-color: #5eead4;
+                            Rectangle { x: 5px; y: 3px; width: 4px; height: 8px; border-radius: 2px; background: #00c2a8; }
+                            Rectangle { x: 5px; y: 19px; width: 5px; height: 5px; border-radius: 3px; background: #5eead4; }
+                        }
+                    }
+                    VerticalBox {
+                        alignment: center;
+                        spacing: 0px;
+                        Text { text: "GearFree"; color: #eef1ff; font-size: 19px; font-weight: 800; }
+                        Text { text: "Darmoshark M3"; color: #8b93b8; font-size: 12px; }
+                    }
+                }
+                NavItem { label: "Início"; selected: page == 0; clicked => { page = 0; } }
+                NavItem { label: "DPI e taxa"; selected: page == 1; clicked => { page = 1; } }
+                NavItem { label: "Botões"; selected: page == 2; clicked => { page = 2; } }
+                NavItem { label: "Perfis"; selected: page == 3; clicked => { page = 3; } }
+                NavItem { label: "Ajustes"; selected: page == 4; clicked => { page = 4; } }
+                Text { text: "DISPOSITIVOS"; color: #5b6378; font-size: 10.5px; font-weight: 700; }
+                NavItem { label: "Mouse · M3"; selected: page == 0; clicked => { page = 0; } }
+                NavItem { label: "Controle · em breve"; selected: page == 5; clicked => { page = 5; } }
+                Rectangle { }
+                Text { text: "Sem conta, sem nuvem.\nTudo fica no aparelho."; color: #6b7288; font-size: 11.5px; }
+                Rectangle {
+                    height: 36px;
+                    border-radius: 11px;
+                    background: #12352e;
+                    border-width: 1px;
+                    border-color: #1d5c4d;
+                    Text {
+                        text: "Apoie no Ko-fi";
+                        color: #35e0b0;
+                        font-size: 13px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.open-kofi(); } }
+                }
+            }
+        }
+        Rectangle { width: 1px; background: #ffffff0d; }
+
+        VerticalBox {
+            padding: 22px;
+            spacing: 14px;
+
+            HorizontalBox {
+                alignment: space-between;
+                Text {
+                    text: page == 0 ? "Início" : page == 1 ? "DPI e taxa" : page == 2 ? "Botões" : page == 3 ? "Perfis" : page == 5 ? "Controle" : "Ajustes";
+                    color: #eef1ff;
+                    font-size: 22px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: pill-text.preferred-width + 30px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: #12352e;
+                    border-width: 1px;
+                    border-color: #1d5c4d;
+                    pill-text := Text {
+                        text: connection-pill;
+                        color: #35e0b0;
+                        font-size: 12.5px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            if page == 0 : VerticalBox {
+                spacing: 14px;
+                Rectangle {
+                    height: 212px;
+                    border-radius: 26px;
+                    background: @linear-gradient(120deg, #123a3a, #0e2233 60%, #0d1a2e);
+                    border-width: 1px;
+                    border-color: #5eead433;
+                    drop-shadow-blur: 28px;
+                    drop-shadow-color: #00000080;
+                    drop-shadow-offset-y: 10px;
+                    HorizontalBox {
+                        padding: 24px;
+                        spacing: 28px;
+                        VerticalBox { alignment: center; MouseDrawing { } }
+                        VerticalBox {
+                            alignment: center;
+                            spacing: 9px;
+                            Text { text: "Darmoshark M3"; color: #eef1ff; font-size: 34px; font-weight: 800; }
+                            Text {
+                                text: "Sensor PAW3395 · " + connection-text + "\nConfiguração salva na memória do mouse.";
+                                color: #9aa3c7;
+                                font-size: 14px;
+                            }
+                            HorizontalBox {
+                                spacing: 8px;
+                                alignment: start;
+                                Tag { label: dpi-text + " DPI"; }
+                                Tag { label: rate-text; }
+                                Tag { label: "Perfil " + profile-name; }
+                                if firmware-text != "" : Tag { label: "Firmware " + firmware-text; }
+                            }
+                        }
+                    }
+                }
+                HorizontalBox {
+                    spacing: 12px;
+                    StatCard {
+                        title: "BATERIA"; value: battery-text; sub: battery-sub;
+                        Rectangle {
+                            height: 7px; border-radius: 4px; background: #1e2a33;
+                            Rectangle { width: parent.width * battery-frac; height: 7px; border-radius: 4px; background: @linear-gradient(90deg, #00bfa6, #35e0b0); }
+                        }
+                    }
+                    StatCard { title: "DPI ATUAL"; value: dpi-text; sub: dpi-sub; }
+                    StatCard { title: "TAXA DE RESPOSTA"; value: rate-text; sub: rate-sub; }
+                    StatCard { title: "CONEXÃO"; value: connection-big; sub: connection-sub; }
+                }
+                HorizontalBox {
+                    spacing: 8px;
+                    LevelCard { value: level-values[0]; name: "vermelho"; dot: #ff5c5c; selected: level == 0; clicked => { level = 0; page = 1; } }
+                    LevelCard { value: level-values[1]; name: "azul"; dot: #4da3ff; selected: level == 1; clicked => { level = 1; page = 1; } }
+                    LevelCard { value: level-values[2]; name: "verde"; dot: #35d07f; selected: level == 2; clicked => { level = 2; page = 1; } }
+                    LevelCard { value: level-values[3]; name: "roxo"; dot: #c084fc; selected: level == 3; clicked => { level = 3; page = 1; } }
+                    LevelCard { value: level-values[4]; name: "amarelo"; dot: #ffd166; selected: level == 4; clicked => { level = 4; page = 1; } }
+                }
+            }
+
+            if page == 1 : VerticalBox {
+                spacing: 14px;
+                Text { text: "Toque num nível para deixar ativo. O ajuste fino muda o valor do nível selecionado."; color: #8b93b8; font-size: 13px; }
+                HorizontalBox {
+                    spacing: 8px;
+                    LevelCard { value: level-values[0]; name: "vermelho"; dot: #ff5c5c; selected: level == 0; clicked => { level = 0; } }
+                    LevelCard { value: level-values[1]; name: "azul"; dot: #4da3ff; selected: level == 1; clicked => { level = 1; } }
+                    LevelCard { value: level-values[2]; name: "verde"; dot: #35d07f; selected: level == 2; clicked => { level = 2; } }
+                    LevelCard { value: level-values[3]; name: "roxo"; dot: #c084fc; selected: level == 3; clicked => { level = 3; } }
+                    LevelCard { value: level-values[4]; name: "amarelo"; dot: #ffd166; selected: level == 4; clicked => { level = 4; } }
+                }
+                Card {
+                    VerticalBox {
+                        padding: 18px;
+                        spacing: 8px;
+                        HorizontalBox {
+                            alignment: space-between;
+                            Text { text: "Ajuste fino do nível ativo"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                            Text { text: round(fine-dpi) + " DPI"; color: #35e0b0; font-size: 15px; font-weight: 800; }
+                        }
+                        Slider { minimum: 100; maximum: 26000; step: 50; value <=> fine-dpi; }
+                        Text { text: "de 100 a 26.000, em passos de 50"; color: #8b93b8; font-size: 12px; }
+                    }
+                }
+                Card {
+                    VerticalBox {
+                        padding: 18px;
+                        spacing: 10px;
+                        Text { text: "Taxa de resposta"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                        HorizontalBox {
+                            spacing: 8px;
+                            for r[i] in ["125 Hz", "500 Hz", "1000 Hz"] : Rectangle {
+                                width: 110px; height: 40px; border-radius: 12px;
+                                background: rate == i ? @linear-gradient(90deg, #0e4a42, #0c3a34) : #101827;
+                                border-width: 1px;
+                                border-color: rate == i ? #00bfa6 : #ffffff14;
+                                Text {
+                                    text: r;
+                                    color: rate == i ? white : #aab2d5;
+                                    font-size: 14px; font-weight: 700;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { rate = i; } }
+                            }
+                            Rectangle { }
+                            ActionButton { label: "Salvar no mouse"; primary: true; clicked => { root.save-dpi(); } }
+                        }
+                    }
+                }
+            }
+
+            if page == 2 : VerticalBox {
+                spacing: 12px;
+                Text { text: "Nesta versão os botões são só leitura dos padrões. O remapeamento entra depois de confirmar a leitura dos botões no seu M3."; color: #8b93b8; font-size: 13px; wrap: word-wrap; }
+                for b in [
+                    { n: "Esquerdo", f: "Clique esquerdo" },
+                    { n: "Direito", f: "Clique direito" },
+                    { n: "Roda", f: "Clique do meio" },
+                    { n: "Botão de DPI", f: "Trocar nível de DPI" },
+                    { n: "Lateral frente", f: "Avançar" },
+                    { n: "Lateral trás", f: "Voltar" },
+                ] : Card {
+                    height: 56px;
+                    HorizontalBox {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        alignment: space-between;
+                        Text { text: b.n; color: #eef1ff; font-size: 14.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: b.f; color: #8b93b8; font-size: 13.5px; vertical-alignment: center; }
+                    }
+                }
+            }
+
+            if page == 3 : VerticalBox {
+                spacing: 12px;
+                Text { text: "Perfis guardados na memória do mouse. Toque para trocar."; color: #8b93b8; font-size: 13px; }
+                HorizontalBox {
+                    spacing: 12px;
+                    for name[i] in profile-names : Card {
+                        height: 130px;
+                        background: profile == i ? @linear-gradient(150deg, #17352f, #101827) : @linear-gradient(150deg, #16202e, #101827);
+                        border-color: profile == i ? #00bfa6 : #ffffff14;
+                        VerticalBox {
+                            padding: 18px;
+                            spacing: 6px;
+                            alignment: center;
+                            Text { text: name; color: #eef1ff; font-size: 20px; font-weight: 800; horizontal-alignment: center; }
+                            Text { text: profile == i ? "ativo agora" : "toque para usar"; color: #8b93b8; font-size: 12.5px; horizontal-alignment: center; }
+                        }
+                        TouchArea { clicked => { root.switch-profile(i); } }
+                    }
+                }
+                HorizontalBox {
+                    spacing: 10px;
+                    alignment: start;
+                    ActionButton { label: "Exportar perfil"; clicked => { root.export-profile(); } }
+                    ActionButton { label: "Importar perfil"; clicked => { root.import-profile(); } }
+                }
+            }
+
+            if page == 4 : VerticalBox {
+                spacing: 10px;
+                Card {
+                    VerticalBox {
+                        padding: 18px;
+                        spacing: 10px;
+                        HorizontalBox {
+                            alignment: space-between;
+                            VerticalBox {
+                                Text { text: "Distância de levantamento"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                                Text { text: "altura em que o sensor para de rastrear"; color: #8b93b8; font-size: 12.5px; }
+                            }
+                            HorizontalBox {
+                                spacing: 8px;
+                                for opt[i] in ["Baixa", "Alta"] : Rectangle {
+                                    width: 76px; height: 38px; border-radius: 11px;
+                                    background: (lift-high ? i == 1 : i == 0) ? @linear-gradient(90deg, #00bfa6, #009e8c) : #101827;
+                                    border-width: 1px;
+                                    border-color: #ffffff14;
+                                    Text {
+                                        text: opt;
+                                        color: (lift-high ? i == 1 : i == 0) ? white : #aab2d5;
+                                        font-size: 13.5px; font-weight: 700;
+                                        horizontal-alignment: center; vertical-alignment: center;
+                                    }
+                                    TouchArea { clicked => { lift-high = i == 1; root.save-settings(); } }
+                                }
+                            }
+                        }
+                        HorizontalBox {
+                            alignment: space-between;
+                            Text { text: "Tempo de debounce"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                            Text { text: round(debounce) + " ms"; color: #35e0b0; font-size: 15px; font-weight: 800; }
+                        }
+                        Slider { minimum: 0; maximum: 20; step: 1; value <=> debounce; released => { root.save-settings(); } }
+                        Text { text: "filtro contra clique duplo acidental, de 0 a 20 ms, padrão 8. Solte para salvar."; color: #8b93b8; font-size: 12px; }
+                    }
+                }
+                Card {
+                    VerticalBox {
+                        padding: 18px;
+                        spacing: 12px;
+                        HorizontalBox {
+                            alignment: space-between;
+                            VerticalBox {
+                                Text { text: "Aviso de bateria fraca"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                                Text { text: "notificação do Windows abaixo de 20%"; color: #8b93b8; font-size: 12.5px; }
+                            }
+                            Switch { checked <=> low-battery; toggled => { root.toggle-low-battery(self.checked); } }
+                        }
+                        HorizontalBox {
+                            alignment: space-between;
+                            VerticalBox {
+                                Text { text: "Iniciar minimizado com o Windows"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                                Text { text: "direto na bandeja, sem abrir janela"; color: #8b93b8; font-size: 12.5px; }
+                            }
+                            Switch { checked <=> start-windows; toggled => { root.toggle-start-windows(self.checked); } }
+                        }
+                        HorizontalBox {
+                            alignment: space-between;
+                            VerticalBox {
+                                Text { text: "Fechar deixa na bandeja"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                                Text { text: "desligado, fechar encerra o GearFree"; color: #8b93b8; font-size: 12.5px; }
+                            }
+                            Switch { checked <=> close-tray; toggled => { root.toggle-close-tray(self.checked); } }
+                        }
+                    }
+                }
+                HorizontalBox {
+                    spacing: 12px;
+                    Card {
+                        VerticalBox {
+                            padding: 16px;
+                            spacing: 6px;
+                            Text { text: "Apoie o projeto"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                            Text { text: "gratuito e aberto; um café ajuda"; color: #8b93b8; font-size: 12.5px; }
+                            ActionButton { label: "Ko-fi"; primary: true; clicked => { root.open-kofi(); } }
+                        }
+                    }
+                    Card {
+                        VerticalBox {
+                            padding: 16px;
+                            spacing: 6px;
+                            Text { text: "Atualização"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                            Text { text: update-status; color: #8b93b8; font-size: 12.5px; }
+                            ActionButton { label: "Verificar"; clicked => { root.check-update(); } }
+                        }
+                    }
+                    Card {
+                        VerticalBox {
+                            padding: 16px;
+                            spacing: 6px;
+                            Text { text: "Diagnóstico da leitura"; color: #eef1ff; font-size: 15px; font-weight: 700; }
+                            Text { text: "respostas cruas do receptor"; color: #8b93b8; font-size: 12.5px; }
+                            ActionButton { label: "Copiar"; clicked => { root.copy-diagnostic(); } }
+                        }
+                    }
+                }
+                Text { text: "Fechar deixa o GearFree na bandeja. Sair de vez: botão direito no ícone, Sair."; color: #6b7288; font-size: 12px; }
+            }
+
+            if page == 5 : VerticalBox {
+                spacing: 12px;
+                Card {
+                    VerticalBox {
+                        padding: 22px;
+                        spacing: 8px;
+                        Text { text: "8BitDo Pro 3"; color: #eef1ff; font-size: 26px; font-weight: 800; }
+                        Text { text: "Próximo módulo do GearFree. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."; color: #8b93b8; font-size: 13.5px; wrap: word-wrap; }
+                    }
+                }
+            }
+
+            if notice != "" : Text {
+                text: notice;
+                color: notice-ok ? #35e0b0 : #ffd166;
+                font-size: 13.5px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
