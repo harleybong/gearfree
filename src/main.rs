@@ -133,6 +133,10 @@ struct GearFree {
     last_refresh: Instant,
     low_battery_warned: bool,
     battery_history: Vec<(u64, u8, bool)>,
+    /// Carga inferida por evidência: bateria subiu entre leituras
+    /// com o receptor ativo, mesmo sem aparelho cabo enumerado.
+    charging_inferred: bool,
+    last_battery_seen: Option<u8>,
     #[cfg(windows)]
     tray: Option<tray_icon::TrayIcon>,
 }
@@ -177,6 +181,8 @@ impl GearFree {
             last_refresh: Instant::now(),
             low_battery_warned: false,
             battery_history: load_battery_history(),
+            charging_inferred: false,
+            last_battery_seen: None,
             #[cfg(windows)]
             tray: None,
         }
@@ -202,6 +208,22 @@ impl GearFree {
                 }
                 self.lift_off_high = s.lift_off_high();
                 self.debounce_ms = s.debounce_ms;
+            }
+            // Bateria subindo entre leituras é evidência de carga,
+            // mesmo quando o cabo não enumera como aparelho de
+            // dados com a chave em 2,4 GHz. Queda encerra a inferência.
+            if let (Some(prev), Some(now)) = (self.last_battery_seen, report.state.battery) {
+                if now > prev {
+                    self.charging_inferred = true;
+                } else if now < prev {
+                    self.charging_inferred = false;
+                }
+            }
+            if report.state.battery.is_some() {
+                self.last_battery_seen = report.state.battery;
+            }
+            if matches!(report.state.connection, Connection::None) {
+                self.charging_inferred = false;
             }
             self.mouse = report.state;
             record_battery(self);
@@ -236,10 +258,18 @@ impl GearFree {
                 self.update_rx = None;
             }
         }
+        #[cfg(windows)]
+        esconder_auxiliares();
         if self.last_refresh.elapsed() > Duration::from_secs(10) {
             self.last_refresh = Instant::now();
             let _ = self.cmd_tx.send(Command::Refresh);
         }
+    }
+
+    /// Carregando por evidência combinada: aparelho cabo presente
+    /// ou bateria subindo entre leituras.
+    fn charging(&self) -> bool {
+        self.mouse.cable_present || self.charging_inferred
     }
 
     fn profile_index(&self) -> usize {
@@ -384,7 +414,7 @@ impl Render for GearFree {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page;
         let (pill, conn_text, conn_big, conn_sub) = match self.mouse.connection {
-            Connection::Receiver if self.mouse.cable_present => (
+            Connection::Receiver if self.charging() => (
                 "Carregando pelo cabo USB-C",
                 "receptor 2,4 GHz, carregando pelo cabo",
                 "Carregando",
@@ -1574,7 +1604,7 @@ impl GearFree {
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ =
-                                                clip.set_text(app.mouse.diagnostic.clone());
+                                                clip.set_text(format!("{}\n{}", app.mouse.diagnostic, diagnostico_janelas()));
                                             app.notice =
                                                 Some((true, "Diagnóstico copiado.".into()));
                                         }
@@ -1626,32 +1656,201 @@ static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 static HWND_ATUAL: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 #[cfg(windows)]
-fn mostrar_janela(mostrar: bool) {
+mod win {
+    pub type Hwnd = isize;
     #[link(name = "user32")]
     extern "system" {
-        fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
-        fn SetForegroundWindow(hwnd: isize) -> i32;
-        fn SetWindowPos(
-            hwnd: isize,
-            insert_after: isize,
+        pub fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
+        pub fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+        pub fn SetWindowPos(
+            hwnd: Hwnd,
+            after: Hwnd,
             x: i32,
             y: i32,
             cx: i32,
             cy: i32,
             flags: u32,
         ) -> i32;
+        pub fn EnumWindows(cb: extern "system" fn(Hwnd, isize) -> i32, param: isize) -> i32;
+        pub fn GetWindowThreadProcessId(hwnd: Hwnd, pid: *mut u32) -> u32;
+        pub fn GetWindowTextW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
+        pub fn GetClassNameW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
+        pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
+        pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+        pub fn IsWindowVisible(hwnd: Hwnd) -> i32;
+        pub fn GetWindowRect(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        pub fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
     }
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn GetCurrentProcessId() -> u32;
+        pub fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
+        pub fn GetLastError() -> u32;
+    }
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmSetWindowAttribute(hwnd: Hwnd, attr: u32, value: *const u8, size: u32) -> i32;
+    }
+}
+
+#[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Instância única: segunda abertura traz a janela existente para
+/// frente e encerra, sem processo novo atrás da primeira, que era
+/// a moldura fantasma vista na captura.
+#[cfg(windows)]
+fn instancia_unica() {
+    unsafe {
+        let nome = wide("GearFree-instancia-unica");
+        win::CreateMutexW(std::ptr::null(), 0, nome.as_ptr());
+        if win::GetLastError() == 183 {
+            let titulo = wide("GearFree");
+            let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
+            if hwnd != 0 {
+                win::ShowWindow(hwnd, 9); // SW_RESTORE
+                win::ShowWindow(hwnd, 5); // SW_SHOW
+                win::SetForegroundWindow(hwnd);
+            }
+            std::process::exit(0);
+        }
+    }
+}
+
+#[cfg(windows)]
+struct JanelaInfo {
+    hwnd: isize,
+    titulo: String,
+    classe: String,
+    estilo: isize,
+    ex_estilo: isize,
+    visivel: bool,
+    rect: [i32; 4],
+}
+
+#[cfg(windows)]
+fn listar_janelas() -> Vec<JanelaInfo> {
+    use std::sync::Mutex;
+    static LISTA: Mutex<Vec<JanelaInfo>> = Mutex::new(Vec::new());
+    extern "system" fn cb(hwnd: isize, _param: isize) -> i32 {
+        unsafe {
+            let mut pid = 0u32;
+            win::GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != win::GetCurrentProcessId() {
+                return 1;
+            }
+            let mut buf = [0u16; 128];
+            let n = win::GetWindowTextW(hwnd, buf.as_mut_ptr(), 128).max(0) as usize;
+            let titulo = String::from_utf16_lossy(&buf[..n]);
+            let n = win::GetClassNameW(hwnd, buf.as_mut_ptr(), 128).max(0) as usize;
+            let classe = String::from_utf16_lossy(&buf[..n]);
+            let mut rect = [0i32; 4];
+            win::GetWindowRect(hwnd, &mut rect);
+            if let Ok(mut lista) = LISTA.lock() {
+                lista.push(JanelaInfo {
+                    hwnd,
+                    titulo,
+                    classe,
+                    estilo: win::GetWindowLongPtrW(hwnd, -16),
+                    ex_estilo: win::GetWindowLongPtrW(hwnd, -20),
+                    visivel: win::IsWindowVisible(hwnd) != 0,
+                    rect,
+                });
+            }
+        }
+        1
+    }
+    if let Ok(mut lista) = LISTA.lock() {
+        lista.clear();
+    }
+    unsafe { win::EnumWindows(cb, 0) };
+    LISTA
+        .lock()
+        .map(|mut l| std::mem::take(&mut *l))
+        .unwrap_or_default()
+}
+
+/// Diagnóstico das janelas do processo, para copiar nos Ajustes.
+#[cfg(windows)]
+fn diagnostico_janelas() -> String {
+    let principal = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
+    let mut linhas = vec![format!("janelas do processo, principal {principal:#x}:")];
+    for j in listar_janelas() {
+        linhas.push(format!(
+            "hwnd {:#x} titulo {:?} classe {:?} estilo {:#x} ex {:#x} visivel {} rect {:?}{}",
+            j.hwnd,
+            j.titulo,
+            j.classe,
+            j.estilo,
+            j.ex_estilo,
+            j.visivel,
+            j.rect,
+            if j.hwnd == principal {
+                " principal"
+            } else {
+                ""
+            }
+        ));
+    }
+    linhas.join("\n")
+}
+
+#[cfg(not(windows))]
+fn diagnostico_janelas() -> String {
+    String::new()
+}
+
+/// Esconde toda janela visível do processo que não seja a
+/// principal: auxiliar do GPUI ou da bandeja não pode deixar
+/// moldura transparente sobre a área de trabalho.
+#[cfg(windows)]
+fn esconder_auxiliares() {
+    let principal = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
+    for j in listar_janelas() {
+        if j.hwnd == principal || !j.visivel {
+            continue;
+        }
+        if j.rect[2] - j.rect[0] <= 0 || j.rect[3] - j.rect[1] <= 0 {
+            continue;
+        }
+        unsafe {
+            // WS_EX_TOOLWINDOW e DWM sem renderização de moldura
+            // tiram sombra e presença na barra de tarefas.
+            let ex = win::GetWindowLongPtrW(j.hwnd, -20);
+            win::SetWindowLongPtrW(j.hwnd, -20, ex | 0x80);
+            let politica: i32 = 1; // DWMNCRP_DISABLED
+            win::DwmSetWindowAttribute(
+                j.hwnd,
+                2, // DWMWA_NCRENDERING_POLICY
+                &politica as *const i32 as *const u8,
+                4,
+            );
+            win::ShowWindow(j.hwnd, 0);
+            win::SetWindowPos(
+                j.hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0x0080 | 0x0010 | 0x0002 | 0x0001 | 0x0004,
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn mostrar_janela(mostrar: bool) {
     let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
     if hwnd != 0 {
         unsafe {
-            // SW_HIDE = 0 some da tela e da barra de tarefas;
-            // SW_SHOW = 5 traz de volta.
-            ShowWindow(hwnd, if mostrar { 5 } else { 0 });
+            let politica: i32 = if mostrar { 0 } else { 1 };
+            win::DwmSetWindowAttribute(hwnd, 2, &politica as *const i32 as *const u8, 4);
+            win::ShowWindow(hwnd, if mostrar { 5 } else { 0 });
             if !mostrar {
-                // SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE |
-                // SWP_NOSIZE | SWP_NOZORDER: some sem moldura, sem
-                // sombra e sem capturar clique.
-                SetWindowPos(
+                win::SetWindowPos(
                     hwnd,
                     0,
                     0,
@@ -1660,12 +1859,12 @@ fn mostrar_janela(mostrar: bool) {
                     0,
                     0x0080 | 0x0010 | 0x0002 | 0x0001 | 0x0004,
                 );
-            }
-            if mostrar {
-                SetForegroundWindow(hwnd);
+            } else {
+                win::SetForegroundWindow(hwnd);
             }
         }
     }
+    esconder_auxiliares();
 }
 
 #[cfg(windows)]
@@ -1719,6 +1918,8 @@ fn create_tray(app: &mut GearFree) {
 }
 
 fn main() {
+    #[cfg(windows)]
+    instancia_unica();
     // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela
     // escondida deixava uma moldura transparente enorme com sombra
     // sobre a área de trabalho, igual ao protótipo do Farol. Com a
@@ -1976,7 +2177,7 @@ fn now_secs() -> u64 {
 /// amostras com hora, percentual e se estava no cabo (carregando).
 fn record_battery(st: &mut GearFree) {
     let Some(b) = st.mouse.battery else { return };
-    let cable = st.mouse.cable_present;
+    let cable = st.charging();
     let now = now_secs();
     if let Some((t, last, last_cable)) = st.battery_history.last() {
         if *last == b && *last_cable == cable && now.saturating_sub(*t) < 1800 {
@@ -2006,7 +2207,7 @@ fn record_battery(st: &mut GearFree) {
 fn battery_forecast(st: &GearFree, battery: u8) -> String {
     // No cabo, o mouse está carregando: previsão até 100% pela
     // velocidade de carga real aprendida das amostras no cabo.
-    if st.mouse.cable_present {
+    if st.charging() {
         if battery >= 100 {
             return "carga completa".to_string();
         }

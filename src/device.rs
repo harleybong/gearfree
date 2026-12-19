@@ -359,9 +359,12 @@ fn refresh() -> MouseState {
     // Presença do cabo enumerada antes e separada da conexão ativa:
     // com receptor ligado a leitura volta por ele, mas o cabo ligado
     // continua significando carregando.
-    let cable_present = api
-        .device_list()
-        .any(|d| d.vendor_id() == VID && d.product_id() == PID_MOUSE);
+    // Qualquer aparelho 248A que não seja o receptor conta como
+    // cabo: com a chave em 2,4 GHz o mouse pode enumerar com outro
+    // PID ou interface enquanto carrega, não só FF12.
+    let cable_present = api.device_list().any(|d| {
+        d.vendor_id() == VID && d.product_id() != PID_RECEIVER && d.product_id() != 0xFF31
+    });
     diag.push(format!("cabo presente: {cable_present}"));
     let receivers = receiver_candidates(&api);
     let receiver_seen = !receivers.is_empty();

@@ -8,7 +8,10 @@ description = "Configurador leve e aberto para periféricos, começando pelo Dar
 [workspace]
 
 [dependencies]
-gpui = "0.2"
+# Sem windows-manifest: o GPUI embutia o manifesto dele e colidia
+# com o nosso no link.exe do MSVC (CVT1100 no CI). O manifesto
+# único é o nosso, em build.rs e manifest.xml.
+gpui = { version = "0.2", default-features = false, features = ["font-kit", "wayland", "x11"] }
 arboard = "3"
 hidapi = "2.6"
 serde = { version = "1", features = ["derive"] }
