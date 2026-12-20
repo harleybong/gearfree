@@ -7,6 +7,8 @@
 //! de verdade, sumindo da barra de tarefas ao fechar.
 
 mod device;
+mod i18n;
+use i18n::{apply_preference, t, tf};
 mod protocol;
 
 use device::{Command, Connection, MouseState};
@@ -53,12 +55,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_language() -> String {
+    "system".into()
+}
+
 #[derive(Serialize, Deserialize)]
 struct Settings {
     start_with_windows: bool,
     #[serde(default = "default_true")]
     close_to_tray: bool,
     low_battery_alert: bool,
+    #[serde(default = "default_language")]
+    language: String,
     profile_names: Vec<String>,
 }
 
@@ -68,6 +76,7 @@ impl Default for Settings {
             start_with_windows: false,
             close_to_tray: true,
             low_battery_alert: true,
+            language: default_language(),
             profile_names: vec!["Trabalho".into(), "Jogo".into(), "Edição".into()],
         }
     }
@@ -176,7 +185,7 @@ impl GearFree {
             fine_dpi: 1600,
             editor_dirty: false,
             notice: None,
-            update_status: format!("versão {VERSION}"),
+            update_status: tf("versão {}", &[VERSION]),
             update_rx: None,
             last_refresh: Instant::now(),
             low_battery_warned: false,
@@ -236,7 +245,10 @@ impl GearFree {
                         self.low_battery_warned = true;
                         let _ = notify_rust::Notification::new()
                             .summary("GearFree")
-                            .body(&format!("Bateria do M3 em {b}%. Hora de carregar."))
+                            .body(&tf(
+                                "Bateria do M3 em {}%. Hora de carregar.",
+                                &[&b.to_string()],
+                            ))
                             .show();
                     } else if b >= 25 {
                         self.low_battery_warned = false;
@@ -246,7 +258,7 @@ impl GearFree {
             #[cfg(windows)]
             if let Some(tray) = &self.tray {
                 let tip = match self.mouse.battery {
-                    Some(b) => format!("GearFree · bateria {b}%"),
+                    Some(b) => tf("GearFree · bateria {}%", &[&b.to_string()]),
                     None => "GearFree".to_string(),
                 };
                 let _ = tray.set_tooltip(Some(tip));
@@ -286,7 +298,7 @@ impl GearFree {
             .profile_names
             .get(i)
             .cloned()
-            .unwrap_or_else(|| format!("Perfil {}", i + 1))
+            .unwrap_or_else(|| tf("Perfil {}", &[&(i + 1).to_string()]))
     }
 
     fn save_dpi(&mut self) {
@@ -296,7 +308,7 @@ impl GearFree {
             active: self.active_level,
             rate_index: self.rate_index,
         });
-        self.notice = Some((true, "Salvando no mouse…".into()));
+        self.notice = Some((true, t("Salvando no mouse…").into()));
     }
 
     fn save_settings_device(&mut self) {
@@ -415,34 +427,34 @@ impl Render for GearFree {
         let page = self.page;
         let (pill, conn_text, conn_big, conn_sub) = match self.mouse.connection {
             Connection::Receiver if self.charging() => (
-                "Carregando pelo cabo USB-C",
-                "receptor 2,4 GHz, carregando pelo cabo",
-                "Carregando",
-                "leitura pelo receptor, carga pelo cabo",
+                t("Carregando pelo cabo USB-C"),
+                t("receptor 2,4 GHz, carregando pelo cabo"),
+                t("Carregando"),
+                t("leitura pelo receptor, carga pelo cabo"),
             ),
             Connection::Receiver => (
-                "Receptor 2,4 GHz ligado",
-                "receptor 2,4 GHz",
-                "Receptor",
-                "2,4 GHz, sem fio",
+                t("Receptor 2,4 GHz ligado"),
+                t("receptor 2,4 GHz"),
+                t("Receptor"),
+                t("2,4 GHz, sem fio"),
             ),
             Connection::Cable => (
-                "Carregando pelo cabo USB-C",
-                "cabo USB-C, carregando",
-                "Carregando",
-                "na bateria, pelo cabo",
+                t("Carregando pelo cabo USB-C"),
+                t("cabo USB-C, carregando"),
+                t("Carregando"),
+                t("na bateria, pelo cabo"),
             ),
             Connection::ReceiverNoLink => (
-                "Receptor sem ligação, mova o mouse",
-                "receptor sem ligação",
-                "Dormindo",
-                "mova o mouse para acordar",
+                t("Receptor sem ligação, mova o mouse"),
+                t("receptor sem ligação"),
+                t("Dormindo"),
+                t("mova o mouse para acordar"),
             ),
             Connection::None => (
-                "Mouse não encontrado",
-                "sem ligação",
-                "Nenhuma",
-                "ligue o receptor ou o cabo",
+                t("Mouse não encontrado"),
+                t("sem ligação"),
+                t("Nenhuma"),
+                t("ligue o receptor ou o cabo"),
             ),
         };
         let ligado = matches!(
@@ -452,7 +464,7 @@ impl Render for GearFree {
         let battery = self.mouse.battery;
         let battery_sub = match battery {
             Some(b) => battery_forecast(self, b),
-            None => "sem leitura agora".to_string(),
+            None => t("sem leitura agora").to_string(),
         };
         let dpi_now = self
             .mouse
@@ -469,12 +481,12 @@ impl Render for GearFree {
         let firmware = self.mouse.firmware.clone().unwrap_or_default();
         let profile_name = self.profile_name();
         let titulo = match page {
-            Page::Inicio => "Início",
-            Page::Dpi => "DPI e taxa",
-            Page::Botoes => "Botões",
-            Page::Perfis => "Perfis",
-            Page::Ajustes => "Ajustes",
-            Page::Controle => "Controle",
+            Page::Inicio => t("Início"),
+            Page::Dpi => t("DPI e taxa"),
+            Page::Botoes => t("Botões"),
+            Page::Perfis => t("Perfis"),
+            Page::Ajustes => t("Ajustes"),
+            Page::Controle => t("Controle"),
         };
 
         let menu = |rotulo: &'static str, destino: Page, cx: &mut Context<Self>| {
@@ -571,14 +583,14 @@ impl Render for GearFree {
                                     .flex()
                                     .flex_col()
                                     .child(texto_forte("GearFree", 19.0, TEXTO))
-                                    .child(texto("periféricos livres", 12.0, SUAVE)),
+                                    .child(texto(t("periféricos livres"), 12.0, SUAVE)),
                             ),
                     )
-                    .child(menu("Início", Page::Inicio, cx))
-                    .child(menu("DPI e taxa", Page::Dpi, cx))
-                    .child(menu("Botões", Page::Botoes, cx))
-                    .child(menu("Perfis", Page::Perfis, cx))
-                    .child(menu("Ajustes", Page::Ajustes, cx))
+                    .child(menu(t("Início"), Page::Inicio, cx))
+                    .child(menu(t("DPI e taxa"), Page::Dpi, cx))
+                    .child(menu(t("Botões"), Page::Botoes, cx))
+                    .child(menu(t("Perfis"), Page::Perfis, cx))
+                    .child(menu(t("Ajustes"), Page::Ajustes, cx))
                     .child(
                         div()
                             .mt(px(14.0))
@@ -586,13 +598,13 @@ impl Render for GearFree {
                             .text_size(px(10.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(0x5b6378))
-                            .child("DISPOSITIVOS"),
+                            .child(t("DISPOSITIVOS")),
                     )
-                    .child(menu("Mouse · M3", Page::Inicio, cx))
-                    .child(menu("Controle · em breve", Page::Controle, cx))
+                    .child(menu(t("Mouse · M3"), Page::Inicio, cx))
+                    .child(menu(t("Controle · em breve"), Page::Controle, cx))
                     .child(div().flex_1())
                     .child(texto(
-                        "Sem conta, sem nuvem.\nTudo fica no aparelho.",
+                        t("Sem conta, sem nuvem.\nTudo fica no aparelho."),
                         11.5,
                         0x6b7288,
                     ))
@@ -613,7 +625,7 @@ impl Render for GearFree {
                             .flex()
                             .justify_center()
                             .hover(|s| s.bg(rgb(0x17463b)).shadow_lg())
-                            .child("Apoie no Ko-fi")
+                            .child(t("Apoie no Ko-fi"))
                             .on_click(|_, _, _| open_url("https://ko-fi.com/harleynascimento")),
                     ),
             )
@@ -746,7 +758,11 @@ impl GearFree {
                 )
                 .child(texto_forte(format!("{valor}"), 17.0, TEXTO))
                 .child(texto(
-                    if selecionado { "ativo" } else { NIVEL_NOMES[i] },
+                    if selecionado {
+                        t("ativo")
+                    } else {
+                        t(NIVEL_NOMES[i])
+                    },
                     12.0,
                     SUAVE,
                 ))
@@ -834,122 +850,133 @@ impl GearFree {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .child(div().with_animation("hero", entrada(800), move |el, delta| {
-                el.relative()
-                    .top(px((1.0 - delta) * 26.0))
-                    .opacity(delta)
-                    .child(
-                        div()
-                            .rounded(px(26.0))
-                            .bg(degrade(120.0, 0x123a3a, 0x0d1a2e))
-                            .border_1()
-                            .border_color(rgb(0x2e5a52))
-                            .shadow_xl()
-                            .p(px(24.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(28.0))
-                            .hover(|s| s.border_color(rgb(ACENTO)).shadow_xl())
-                            .child(
-                                // Mouse desenhado com divs, halo respirando.
-                                div()
-                                    .w(px(104.0))
-                                    .h(px(164.0))
-                                    .rounded(px(52.0))
-                                    .bg(rgb(0x121830))
-                                    .border_1()
-                                    .border_color(rgb(0x5eead4))
-                                    .shadow_xl()
-                                    .relative()
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(px(51.0))
-                                            .top(px(0.0))
-                                            .w(px(2.0))
-                                            .h(px(60.0))
-                                            .bg(rgb(0x1d3a3d)),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(px(44.0))
-                                            .top(px(19.0))
-                                            .w(px(16.0))
-                                            .h(px(33.0))
-                                            .rounded(px(8.0))
-                                            .border_1()
-                                            .border_color(rgb(ACENTO)),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(px(37.0))
-                                            .top(px(67.0))
-                                            .w(px(30.0))
-                                            .h(px(9.0))
-                                            .rounded_full()
-                                            .bg(rgb(0x00c2a8)),
-                                    )
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left(px(35.0))
-                                            .top(px(99.0))
-                                            .w(px(34.0))
-                                            .h(px(34.0))
-                                            .rounded_full()
-                                            .border_1()
-                                            .border_color(rgb(ACENTO))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                div()
-                                                    .w(px(12.0))
-                                                    .h(px(12.0))
-                                                    .rounded_full()
-                                                    .bg(rgb(0x5eead4)),
-                                            ),
-                                    )
-                                    .with_animation(
-                                        "mouse-halo",
-                                        Animation::new(Duration::from_millis(3200))
-                                            .repeat()
-                                            .with_easing(gpui::ease_in_out),
-                                        |el, delta| {
-                                            let pulso = 1.0 - (2.0 * delta - 1.0).abs();
-                                            el.opacity(0.82 + 0.18 * pulso)
-                                        },
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(9.0))
-                                    .child(texto_forte("Darmoshark M3", 34.0, TEXTO))
-                                    .child(texto(
-                                        format!(
-                                            "Sensor PAW3395 · {conn_text}\nConfiguração salva na memória do mouse."
+            .child(
+                div().with_animation("hero", entrada(800), move |el, delta| {
+                    el.relative()
+                        .top(px((1.0 - delta) * 26.0))
+                        .opacity(delta)
+                        .child(
+                            div()
+                                .rounded(px(26.0))
+                                .bg(degrade(120.0, 0x123a3a, 0x0d1a2e))
+                                .border_1()
+                                .border_color(rgb(0x2e5a52))
+                                .shadow_xl()
+                                .p(px(24.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(28.0))
+                                .hover(|s| s.border_color(rgb(ACENTO)).shadow_xl())
+                                .child(
+                                    // Mouse desenhado com divs, halo respirando.
+                                    div()
+                                        .w(px(104.0))
+                                        .h(px(164.0))
+                                        .rounded(px(52.0))
+                                        .bg(rgb(0x121830))
+                                        .border_1()
+                                        .border_color(rgb(0x5eead4))
+                                        .shadow_xl()
+                                        .relative()
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(px(51.0))
+                                                .top(px(0.0))
+                                                .w(px(2.0))
+                                                .h(px(60.0))
+                                                .bg(rgb(0x1d3a3d)),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(px(44.0))
+                                                .top(px(19.0))
+                                                .w(px(16.0))
+                                                .h(px(33.0))
+                                                .rounded(px(8.0))
+                                                .border_1()
+                                                .border_color(rgb(ACENTO)),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(px(37.0))
+                                                .top(px(67.0))
+                                                .w(px(30.0))
+                                                .h(px(9.0))
+                                                .rounded_full()
+                                                .bg(rgb(0x00c2a8)),
+                                        )
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left(px(35.0))
+                                                .top(px(99.0))
+                                                .w(px(34.0))
+                                                .h(px(34.0))
+                                                .rounded_full()
+                                                .border_1()
+                                                .border_color(rgb(ACENTO))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    div()
+                                                        .w(px(12.0))
+                                                        .h(px(12.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(0x5eead4)),
+                                                ),
+                                        )
+                                        .with_animation(
+                                            "mouse-halo",
+                                            Animation::new(Duration::from_millis(3200))
+                                                .repeat()
+                                                .with_easing(gpui::ease_in_out),
+                                            |el, delta| {
+                                                let pulso = 1.0 - (2.0 * delta - 1.0).abs();
+                                                el.opacity(0.82 + 0.18 * pulso)
+                                            },
                                         ),
-                                        14.0,
-                                        0x9aa3c7,
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap(px(8.0))
-                                            .child(tag(format!("{dpi_now} DPI")))
-                                            .child(tag(format!("{rate_now} Hz")))
-                                            .child(tag(format!("Perfil {profile_name}")))
-                                            .children((!firmware.is_empty()).then(|| {
-                                                tag(format!("Firmware {firmware}"))
-                                            })),
-                                    ),
-                            ),
-                    )
-            }))
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(9.0))
+                                        .child(texto_forte("Darmoshark M3", 34.0, TEXTO))
+                                        .child(texto(
+                                            tf(
+                                                "Sensor PAW3395 · {}
+Configuração salva na memória do mouse.",
+                                                &[conn_text],
+                                            ),
+                                            14.0,
+                                            0x9aa3c7,
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .gap(px(8.0))
+                                                .child(tag(format!("{dpi_now} DPI")))
+                                                .child(tag(format!("{rate_now} Hz")))
+                                                .child(tag(format!(
+                                                    "{} {profile_name}",
+                                                    t("Perfil {}")
+                                                        .trim_end_matches("{}")
+                                                        .trim_end()
+                                                )))
+                                                .children(
+                                                    (!firmware.is_empty()).then(|| {
+                                                        tag(format!("Firmware {firmware}"))
+                                                    }),
+                                                ),
+                                        ),
+                                ),
+                        )
+                }),
+            )
             .child(
                 div()
                     .flex()
@@ -967,7 +994,7 @@ impl GearFree {
                                         .flex()
                                         .flex_col()
                                         .gap(px(4.0))
-                                        .child(texto_forte("BATERIA", 11.0, SUAVE))
+                                        .child(texto_forte(t("BATERIA"), 11.0, SUAVE))
                                         .child(texto_forte(
                                             if battery.is_some() {
                                                 format!("{:.0}%", battery_valor * delta)
@@ -978,31 +1005,34 @@ impl GearFree {
                                             TEXTO,
                                         ))
                                         .child(texto(battery_sub.clone(), 12.5, SUAVE))
-                                        .child(
-                                            div()
-                                                .mt(px(6.0))
-                                                .child(barra(battery_frac * delta, 150.0, 7.0)),
-                                        ),
+                                        .child(div().mt(px(6.0)).child(barra(
+                                            battery_frac * delta,
+                                            150.0,
+                                            7.0,
+                                        ))),
                                 )
                         },
                     ))
                     .child(medidor(
                         "med-dpi",
-                        "DPI ATUAL",
+                        t("DPI ATUAL"),
                         format!("{dpi_now}"),
-                        format!("nível {} de 5", self.active_level + 1),
+                        tf("nível {} de 5", &[&(self.active_level + 1).to_string()]),
                         1020,
                     ))
                     .child(medidor(
                         "med-taxa",
-                        "TAXA DE RESPOSTA",
+                        t("TAXA DE RESPOSTA"),
                         format!("{rate_now} Hz"),
-                        format!("{} ms entre relatórios", 1000 / rate_now.max(1)),
+                        tf(
+                            "{} ms entre relatórios",
+                            &[&(1000 / rate_now.max(1)).to_string()],
+                        ),
                         1140,
                     ))
                     .child(medidor(
                         "med-conexao",
-                        "CONEXÃO",
+                        t("CONEXÃO"),
                         conn_big.to_string(),
                         conn_sub.to_string(),
                         1260,
@@ -1049,7 +1079,7 @@ impl GearFree {
             .flex_col()
             .gap(px(14.0))
             .child(texto(
-                "Toque num nível para deixar ativo. O ajuste fino muda o valor do nível selecionado.",
+                t("Toque num nível para deixar ativo. O ajuste fino muda o valor do nível selecionado."),
                 13.0,
                 SUAVE,
             ))
@@ -1068,7 +1098,7 @@ impl GearFree {
                                 div()
                                     .flex()
                                     .justify_between()
-                                    .child(texto_forte("Ajuste fino do nível ativo", 15.0, TEXTO))
+                                    .child(texto_forte(t("Ajuste fino do nível ativo"), 15.0, TEXTO))
                                     .child(texto_forte(
                                         format!("{fine} DPI"),
                                         15.0,
@@ -1123,7 +1153,7 @@ impl GearFree {
                             })),
                     )
                     .child(texto(
-                        "de 100 a 26.000, em passos de 50",
+                        t("de 100 a 26.000, em passos de 50"),
                         12.0,
                         SUAVE,
                     )),
@@ -1134,7 +1164,7 @@ impl GearFree {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .child(texto_forte("Taxa de resposta", 15.0, TEXTO))
+                    .child(texto_forte(t("Taxa de resposta"), 15.0, TEXTO))
                     .child(
                         div()
                             .flex()
@@ -1142,7 +1172,7 @@ impl GearFree {
                             .items_center()
                             .child(taxas)
                             .child(
-                                botao("Salvar no mouse", true)
+                                botao(t("Salvar no mouse"), true)
                                     .id("salvar-dpi")
                                     .on_click(cx.listener(|app, _, _, cx| {
                                         app.save_dpi();
@@ -1155,19 +1185,19 @@ impl GearFree {
 
     fn tela_botoes(&self) -> gpui::Div {
         let botoes = [
-            ("Esquerdo", "Clique esquerdo"),
-            ("Direito", "Clique direito"),
-            ("Roda", "Clique do meio"),
-            ("Botão de DPI", "Trocar nível de DPI"),
-            ("Lateral frente", "Avançar"),
-            ("Lateral trás", "Voltar"),
+            (t("Esquerdo"), t("Clique esquerdo")),
+            (t("Direito"), t("Clique direito")),
+            (t("Roda"), t("Clique do meio")),
+            (t("Botão de DPI"), t("Trocar nível de DPI")),
+            (t("Lateral frente"), t("Avançar")),
+            (t("Lateral trás"), t("Voltar")),
         ];
         let mut tela = div()
             .flex()
             .flex_col()
             .gap(px(12.0))
             .child(texto(
-                "Nesta versão os botões são só leitura dos padrões. O remapeamento entra depois de confirmar a leitura dos botões no seu M3.",
+                t("Nesta versão os botões são só leitura dos padrões. O remapeamento entra depois de confirmar a leitura dos botões no seu M3."),
                 13.0,
                 SUAVE,
             ));
@@ -1205,7 +1235,7 @@ impl GearFree {
                 .profile_names
                 .get(i)
                 .cloned()
-                .unwrap_or_else(|| format!("Perfil {}", i + 1));
+                .unwrap_or_else(|| tf("Perfil {}", &[&(i + 1).to_string()]));
             let ativo = atual == i;
             let cartao_perfil = div()
                 .id(("perfil", i))
@@ -1222,16 +1252,16 @@ impl GearFree {
                 .child(texto_forte(nome, 20.0, TEXTO))
                 .child(texto(
                     if ativo {
-                        "ativo agora"
+                        t("ativo agora")
                     } else {
-                        "toque para usar"
+                        t("toque para usar")
                     },
                     12.5,
                     SUAVE,
                 ))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let _ = app.cmd_tx.send(Command::SwitchProfile(i as u8));
-                    app.notice = Some((true, "Trocando de perfil…".into()));
+                    app.notice = Some((true, t("Trocando de perfil…").into()));
                     cx.notify();
                 }));
             let cartao_perfil = std::rc::Rc::new(std::cell::RefCell::new(Some(if ativo {
@@ -1260,7 +1290,7 @@ impl GearFree {
             .flex_col()
             .gap(px(14.0))
             .child(texto(
-                "Perfis guardados na memória do mouse. Toque para trocar.",
+                t("Perfis guardados na memória do mouse. Toque para trocar."),
                 13.0,
                 SUAVE,
             ))
@@ -1270,21 +1300,19 @@ impl GearFree {
                     .flex()
                     .gap(px(10.0))
                     .child(
-                        botao("Exportar perfil", false)
+                        botao(t("Exportar perfil"), false)
                             .id("exportar")
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.export_profile();
                                 cx.notify();
                             })),
                     )
-                    .child(
-                        botao("Importar perfil", false)
-                            .id("importar")
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.import_profile();
-                                cx.notify();
-                            })),
-                    ),
+                    .child(botao(t("Importar perfil"), false).id("importar").on_click(
+                        cx.listener(|app, _, _, cx| {
+                            app.import_profile();
+                            cx.notify();
+                        }),
+                    )),
             )
     }
 
@@ -1292,7 +1320,7 @@ impl GearFree {
         #[cfg(windows)]
         {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Perfil GearFree", &["json"])
+                .add_filter(t("Perfil GearFree"), &["json"])
                 .set_file_name("perfil-gearfree.json")
                 .save_file()
             {
@@ -1309,12 +1337,14 @@ impl GearFree {
                     .and_then(|t| std::fs::write(&path, t).map_err(|e| e.to_string()))
                 {
                     Ok(()) => {
-                        self.notice =
-                            Some((true, format!("Perfil exportado para {}.", path.display())))
+                        self.notice = Some((
+                            true,
+                            tf("Perfil exportado para {}.", &[&path.display().to_string()]),
+                        ))
                     }
                     Err(_) => {
                         self.notice =
-                            Some((false, "Não consegui gravar o arquivo do perfil.".into()))
+                            Some((false, t("Não consegui gravar o arquivo do perfil.").into()))
                     }
                 }
             }
@@ -1325,7 +1355,7 @@ impl GearFree {
         #[cfg(windows)]
         {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Perfil GearFree", &["json"])
+                .add_filter(t("Perfil GearFree"), &["json"])
                 .pick_file()
             {
                 let parsed = std::fs::read_to_string(&path)
@@ -1348,12 +1378,12 @@ impl GearFree {
                         }
                         self.notice = Some((
                             true,
-                            "Perfil importado. Toque em Salvar no mouse para gravar.".into(),
+                            t("Perfil importado. Toque em Salvar no mouse para gravar.").into(),
                         ));
                     }
                     None => {
                         self.notice =
-                            Some((false, "Esse arquivo não é um perfil do GearFree.".into()))
+                            Some((false, t("Esse arquivo não é um perfil do GearFree.").into()))
                     }
                 }
             }
@@ -1386,7 +1416,7 @@ impl GearFree {
                     )))
             };
         let mut levantamento = div().flex().gap(px(8.0));
-        for (i, rotulo) in ["Baixa", "Alta"].iter().enumerate() {
+        for (i, rotulo) in [t("Baixa"), t("Alta")].iter().enumerate() {
             let selecionado = self.lift_off_high == (i == 1);
             let item = div()
                 .id(("levantamento", i))
@@ -1436,12 +1466,12 @@ impl GearFree {
                                             .flex()
                                             .flex_col()
                                             .child(texto_forte(
-                                                "Distância de levantamento",
+                                                t("Distância de levantamento"),
                                                 15.0,
                                                 TEXTO,
                                             ))
                                             .child(texto(
-                                                "altura em que o sensor para de rastrear",
+                                                t("altura em que o sensor para de rastrear"),
                                                 12.5,
                                                 SUAVE,
                                             )),
@@ -1464,9 +1494,9 @@ impl GearFree {
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .child(texto_forte("Tempo de debounce", 15.0, TEXTO))
+                                    .child(texto_forte(t("Tempo de debounce"), 15.0, TEXTO))
                                     .child(texto(
-                                        "filtro contra clique duplo acidental, de 0 a 20 ms, padrão 8",
+                                        t("filtro contra clique duplo acidental, de 0 a 20 ms, padrão 8"),
                                         12.5,
                                         SUAVE,
                                     )),
@@ -1512,8 +1542,8 @@ impl GearFree {
                     .flex_col()
                     .gap(px(14.0))
                     .child(linha_opcao(
-                        "Aviso de bateria fraca",
-                        "notificação do Windows abaixo de 20%",
+                        t("Aviso de bateria fraca"),
+                        t("notificação do Windows abaixo de 20%"),
                         self.settings.low_battery_alert,
                         "op-bateria",
                         |app, v| {
@@ -1522,8 +1552,8 @@ impl GearFree {
                         },
                     ))
                     .child(linha_opcao(
-                        "Iniciar minimizado com o Windows",
-                        "direto na bandeja, sem abrir janela",
+                        t("Iniciar minimizado com o Windows"),
+                        t("direto na bandeja, sem abrir janela"),
                         self.settings.start_with_windows,
                         "op-iniciar",
                         |app, v| {
@@ -1533,8 +1563,8 @@ impl GearFree {
                         },
                     ))
                     .child(linha_opcao(
-                        "Fechar deixa na bandeja",
-                        "desligado, fechar encerra o GearFree",
+                        t("Fechar deixa na bandeja"),
+                        t("desligado, fechar encerra o GearFree"),
                         self.settings.close_to_tray,
                         "op-bandeja",
                         |app, v| {
@@ -1544,6 +1574,66 @@ impl GearFree {
                         },
                     )),
             )
+            .child({
+                let mut opcoes = div().flex().gap(px(8.0));
+                for (indice, (valor, rotulo)) in [
+                    ("system", t("Sistema")),
+                    ("pt", "Português"),
+                    ("en", "English"),
+                    ("es", "Español"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let selecionado = self.settings.language == valor;
+                    let item = div()
+                        .id(("idioma", indice))
+                        .rounded(px(11.0))
+                        .px(px(14.0))
+                        .py(px(9.0))
+                        .cursor_pointer()
+                        .border_1()
+                        .shadow_md()
+                        .flex()
+                        .justify_center()
+                        .hover(|s| s.shadow_lg())
+                        .child(texto_forte(
+                            rotulo,
+                            13.5,
+                            if selecionado { 0xffffff } else { 0xaab2d5 },
+                        ))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.settings.language = valor.to_string();
+                            app.settings.save();
+                            apply_preference(valor);
+                            app.update_status = tf("versão {}", &[VERSION]);
+                            cx.notify();
+                        }));
+                    opcoes = opcoes.child(if selecionado {
+                        item.bg(degrade(90.0, ACENTO, 0x009e8c))
+                            .border_color(rgb(ACENTO))
+                    } else {
+                        item.bg(rgb(CARTAO)).border_color(rgb(BORDA))
+                    });
+                }
+                cartao()
+                    .p(px(18.0))
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(texto_forte(t("Idioma"), 15.0, TEXTO))
+                            .child(texto(
+                                t("segue o idioma do Windows ou o escolhido aqui"),
+                                12.5,
+                                SUAVE,
+                            )),
+                    )
+                    .child(opcoes)
+            })
             .child(
                 div()
                     .flex()
@@ -1555,8 +1645,8 @@ impl GearFree {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(texto_forte("Apoie o projeto", 15.0, TEXTO))
-                            .child(texto("gratuito e aberto; um café ajuda", 12.5, SUAVE))
+                            .child(texto_forte(t("Apoie o projeto"), 15.0, TEXTO))
+                            .child(texto(t("gratuito e aberto; um café ajuda"), 12.5, SUAVE))
                             .child(
                                 botao("Ko-fi", true).id("kofi-ajustes").on_click(
                                     |_, _, _| {
@@ -1572,13 +1662,13 @@ impl GearFree {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(texto_forte("Atualização", 15.0, TEXTO))
+                            .child(texto_forte(t("Atualização"), 15.0, TEXTO))
                             .child(texto(self.update_status.clone(), 12.5, SUAVE))
                             .child(
-                                botao("Verificar", false).id("atualizar").on_click(
+                                botao(t("Verificar"), false).id("atualizar").on_click(
                                     cx.listener(|app, _, _, cx| {
                                         if app.update_rx.is_none() {
-                                            app.update_status = "verificando…".into();
+                                            app.update_status = t("verificando…").into();
                                             let (tx, rx) = std::sync::mpsc::channel();
                                             app.update_rx = Some(rx);
                                             std::thread::spawn(move || {
@@ -1597,16 +1687,16 @@ impl GearFree {
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
-                            .child(texto_forte("Diagnóstico da leitura", 15.0, TEXTO))
-                            .child(texto("respostas cruas do receptor", 12.5, SUAVE))
+                            .child(texto_forte(t("Diagnóstico da leitura"), 15.0, TEXTO))
+                            .child(texto(t("respostas cruas do receptor"), 12.5, SUAVE))
                             .child(
-                                botao("Copiar", false).id("diagnostico").on_click(
+                                botao(t("Copiar"), false).id("diagnostico").on_click(
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ =
                                                 clip.set_text(format!("{}\n{}", app.mouse.diagnostic, diagnostico_janelas()));
                                             app.notice =
-                                                Some((true, "Diagnóstico copiado.".into()));
+                                                Some((true, t("Diagnóstico copiado.").into()));
                                         }
                                         cx.notify();
                                     }),
@@ -1615,7 +1705,7 @@ impl GearFree {
                     ),
             )
             .child(texto(
-                "Fechar deixa o GearFree na bandeja. Sair de vez: botão direito no ícone, Sair.",
+                t("Fechar deixa o GearFree na bandeja. Sair de vez: botão direito no ícone, Sair."),
                 12.0,
                 0x6b7288,
             ))
@@ -1635,12 +1725,12 @@ impl GearFree {
                             .gap(px(10.0))
                             .child(texto_forte("8BitDo Pro 3", 26.0, TEXTO))
                             .child(texto(
-                                "Próximo módulo do GearFree. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado.",
+                                t("Próximo módulo do GearFree. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."),
                                 13.5,
                                 SUAVE,
                             ))
                             .child(barra(0.12 * delta, 320.0, 7.0))
-                            .child(texto("mapeamento do protocolo: em breve", 12.0, SUAVE)),
+                            .child(texto(t("mapeamento do protocolo: em breve"), 12.0, SUAVE)),
                     )
             }),
         )
@@ -1881,8 +1971,8 @@ fn guardar_hwnd(window: &Window) {
 fn create_tray(app: &mut GearFree) {
     use tray_icon::menu::{Menu, MenuItem};
     let menu = Menu::new();
-    let open = MenuItem::new("Abrir", true, None);
-    let quit_item = MenuItem::new("Sair", true, None);
+    let open = MenuItem::new(t("Abrir"), true, None);
+    let quit_item = MenuItem::new(t("Sair"), true, None);
     let _ = menu.append(&open);
     let _ = menu.append(&quit_item);
     let open_id = open.id().clone();
@@ -1929,6 +2019,7 @@ fn main() {
     std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let settings = Settings::load();
+    apply_preference(&settings.language);
     CLOSE_TO_TRAY.store(settings.close_to_tray, std::sync::atomic::Ordering::SeqCst);
     Application::new().run(move |cx: &mut App| {
         // Fonte Inter embutida, a mesma da interface anterior.
@@ -1953,6 +2044,8 @@ fn main() {
                         ..Default::default()
                     }),
                     is_resizable: false,
+                    show: !start_minimized,
+                    focus: !start_minimized,
                     window_min_size: Some(size(px(1024.0), px(680.0))),
                     ..Default::default()
                 },
@@ -1982,6 +2075,16 @@ fn main() {
             )
             .expect("abrir a janela do GearFree");
         let _ = janela;
+        #[cfg(windows)]
+        {
+            esconder_auxiliares();
+            std::thread::spawn(|| {
+                for _ in 0..100 {
+                    esconder_auxiliares();
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+            });
+        }
         if !start_minimized {
             cx.activate(true);
         }
@@ -1996,19 +2099,19 @@ fn update_flow() -> String {
     let json: serde_json::Value = match response {
         Ok(r) => match r.into_json() {
             Ok(v) => v,
-            Err(_) => return "Não consegui ler a resposta do GitHub.".into(),
+            Err(_) => return t("Não consegui ler a resposta do GitHub.").into(),
         },
         Err(ureq::Error::Status(404, _)) => {
-            return format!("versão {VERSION}, a mais nova publicada")
+            return tf("versão {}, a mais nova publicada", &[VERSION])
         }
-        Err(_) => return "Sem ligação com o GitHub agora. Tente de novo depois.".into(),
+        Err(_) => return t("Sem ligação com o GitHub agora. Tente de novo depois.").into(),
     };
     let tag = json["tag_name"]
         .as_str()
         .unwrap_or("")
         .trim_start_matches('v');
     if !is_newer(tag, VERSION) {
-        return format!("versão {VERSION}, a mais nova");
+        return tf("versão {}, a mais nova", &[VERSION]);
     }
     let asset = json["assets"].as_array().and_then(|assets| {
         assets.iter().find(|a| {
@@ -2019,7 +2122,7 @@ fn update_flow() -> String {
         })
     });
     let Some(download_url) = asset.and_then(|a| a["browser_download_url"].as_str()) else {
-        return format!("Há a versão {tag}, mas sem instalador na publicação.");
+        return tf("Há a versão {}, mas sem instalador na publicação.", &[tag]);
     };
     let file_name = asset
         .and_then(|a| a["name"].as_str())
@@ -2031,17 +2134,18 @@ fn update_flow() -> String {
             let mut reader = r.into_reader();
             let mut file = match std::fs::File::create(&dest) {
                 Ok(f) => f,
-                Err(_) => return "Não consegui guardar o instalador baixado.".into(),
+                Err(_) => return t("Não consegui guardar o instalador baixado.").into(),
             };
             if std::io::copy(&mut reader, &mut file).is_err() {
-                return "O download do instalador falhou no meio.".into();
+                return t("O download do instalador falhou no meio.").into();
             }
         }
-        Err(_) => return "Não consegui baixar o instalador da versão nova.".into(),
+        Err(_) => return t("Não consegui baixar o instalador da versão nova.").into(),
     }
     open_file(&dest);
-    format!(
-        "Instalador da versão {tag} baixado e aberto. Feche o GearFree pela bandeja se ele pedir."
+    tf(
+        "Instalador da versão {} baixado e aberto. Feche o GearFree pela bandeja se ele pedir.",
+        &[tag],
     )
 }
 
@@ -2086,28 +2190,25 @@ fn open_file(path: &std::path::Path) {
     }
 }
 
-/// Ícone gerado por código, o mesmo desenho do executável.
+/// Engrenagem do GearFree desenhada em código para a bandeja,
+/// traço grosso e contraste em barra clara e escura.
 fn tray_icon_rgba(size: usize) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(size * size * 4);
     for y in 0..size {
         for x in 0..size {
-            let u = x as f32 / size as f32;
-            let v = y as f32 / size as f32;
-            let du = (u - 0.5) / 0.30;
-            let dv = (v - 0.5) / 0.44;
-            let d = du * du + dv * dv;
-            let px: [u8; 4] = if d > 1.0 {
+            let u = (x as f32 + 0.5) / size as f32 - 0.5;
+            let v = (y as f32 + 0.5) / size as f32 - 0.5;
+            let r = (u * u + v * v).sqrt();
+            let ang = v.atan2(u);
+            // Oito dentes: raio externo oscila com o ângulo.
+            let dente = (ang * 8.0).cos() > 0.25;
+            let externo = if dente { 0.48 } else { 0.38 };
+            let px: [u8; 4] = if r > externo || r < 0.14 {
                 [0, 0, 0, 0]
-            } else if d > 0.82 {
-                [0, 191, 166, 255]
-            } else if ((u - 0.5).abs() < 0.045 && v > 0.16 && v < 0.36)
-                || ((u - 0.5).abs() < 0.07 && v > 0.42 && v < 0.48)
-            {
-                [0, 194, 168, 255]
-            } else if (u - 0.5).powi(2) + (v - 0.70).powi(2) < 0.006 {
-                [94, 234, 212, 255]
+            } else if r > externo - 0.045 || r < 0.185 {
+                [7, 24, 32, 255]
             } else {
-                [27, 32, 48, 255]
+                [0, 191, 166, 255]
             };
             rgba.extend_from_slice(&px);
         }
@@ -2121,7 +2222,14 @@ fn set_start_with_windows(enabled: bool) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         if enabled {
-            if let Ok(exe) = std::env::current_exe() {
+            let instalado = std::env::var_os("LOCALAPPDATA")
+                .map(|base| {
+                    std::path::PathBuf::from(base)
+                        .join("GearFree")
+                        .join("GearFree.exe")
+                })
+                .filter(|p| p.exists());
+            if let Ok(exe) = instalado.map(Ok).unwrap_or_else(std::env::current_exe) {
                 let value = format!("\"{}\" --minimized", exe.to_string_lossy());
                 let _ = std::process::Command::new("reg")
                     .args([
@@ -2209,7 +2317,7 @@ fn battery_forecast(st: &GearFree, battery: u8) -> String {
     // velocidade de carga real aprendida das amostras no cabo.
     if st.charging() {
         if battery >= 100 {
-            return "carga completa".to_string();
+            return t("carga completa").to_string();
         }
         let mut weighted_gain = 0.0f64;
         let mut weighted_hours = 0.0f64;
@@ -2234,15 +2342,15 @@ fn battery_forecast(st: &GearFree, battery: u8) -> String {
             let per_hour = weighted_gain / weighted_hours;
             if per_hour > 1.0 {
                 let hours = remaining / per_hour;
-                return format!("carregando, 100% em cerca de {}", format_hours(hours));
+                return tf("carregando, 100% em cerca de {}", &[&format_hours(hours)]);
             }
         }
         // Reserva honesta: especificação de carga de 3 a 5 horas,
         // meio do caminho, rotulada como aprendendo.
         let hours = remaining / 25.0;
-        return format!(
+        return tf(
             "carregando, 100% em cerca de {}, aprendendo",
-            format_hours(hours)
+            &[&format_hours(hours)],
         );
     }
     let mut weighted_drop = 0.0f64;
@@ -2267,12 +2375,15 @@ fn battery_forecast(st: &GearFree, battery: u8) -> String {
         let per_hour = weighted_drop / weighted_hours;
         if per_hour > 0.05 {
             let hours = battery as f64 / per_hour;
-            return format!("cerca de {} h pelo seu uso", hours.round() as u32);
+            return tf(
+                "cerca de {} h pelo seu uso",
+                &[&(hours.round() as u32).to_string()],
+            );
         }
     }
-    format!(
+    tf(
         "cerca de {} h, aprendendo seu uso",
-        (battery as f32 * 0.60).round() as u32
+        &[&((battery as f32 * 0.60).round() as u32).to_string()],
     )
 }
 

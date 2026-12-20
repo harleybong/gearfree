@@ -7,6 +7,7 @@
 //! desenho do aparelho, então o aviso diz isso e pede a conferência
 //! pela cor do LED.
 
+use crate::i18n::{t, tf};
 use crate::protocol::*;
 use hidapi::{HidApi, HidDevice};
 use std::sync::mpsc::{Receiver, Sender};
@@ -467,27 +468,30 @@ fn write_path(api: &HidApi) -> Option<WritePath> {
 fn no_device_notice() -> (bool, String) {
     (
         false,
-        "Não achei o M3 ligado. Mova o mouse para acordar, confira o receptor ou ligue o cabo e tente de novo.".into(),
+        t("Não achei o M3 ligado. Mova o mouse para acordar, confira o receptor ou ligue o cabo e tente de novo.").into(),
     )
 }
 
 fn save_dpi(levels: &[u16; DPI_LEVELS], active: usize, rate_index: usize) -> (bool, String) {
     let Ok(api) = HidApi::new() else {
-        return (false, "Não consegui acessar os aparelhos USB do PC.".into());
+        return (
+            false,
+            t("Não consegui acessar os aparelhos USB do PC.").into(),
+        );
     };
     match write_path(&api) {
         Some(WritePath::Receiver(dev)) => {
             if receiver_write(&dev, &payload_set_dpi(levels, active)).is_err() {
                 return (
                     false,
-                    "O receptor não confirmou a gravação do DPI. Mova o mouse e tente de novo."
+                    t("O receptor não confirmou a gravação do DPI. Mova o mouse e tente de novo.")
                         .into(),
                 );
             }
             if receiver_write(&dev, &payload_set_rate(rate_index)).is_err() {
                 return (
                     false,
-                    "O DPI foi enviado, mas a taxa não confirmou. Tente salvar de novo.".into(),
+                    t("O DPI foi enviado, mas a taxa não confirmou. Tente salvar de novo.").into(),
                 );
             }
             // Ler de volta até o mouse mostrar os valores novos.
@@ -501,9 +505,12 @@ fn save_dpi(levels: &[u16; DPI_LEVELS], active: usize, rate_index: usize) -> (bo
                         {
                             return (
                                 true,
-                                format!(
+                                tf(
                                     "Salvo no mouse e conferido: {} DPI ativo, {} Hz.",
-                                    levels[active], RATES_HZ[rate_index]
+                                    &[
+                                        &levels[active].to_string(),
+                                        &RATES_HZ[rate_index].to_string(),
+                                    ],
                                 ),
                             );
                         }
@@ -512,7 +519,7 @@ fn save_dpi(levels: &[u16; DPI_LEVELS], active: usize, rate_index: usize) -> (bo
             }
             (
                 false,
-                "Enviei pelo receptor, mas a leitura de volta ainda não mostrou os valores novos. Confira na tela inicial em alguns segundos.".into(),
+                t("Enviei pelo receptor, mas a leitura de volta ainda não mostrou os valores novos. Confira na tela inicial em alguns segundos.").into(),
             )
         }
         Some(WritePath::Cable(dev)) => {
@@ -521,12 +528,12 @@ fn save_dpi(levels: &[u16; DPI_LEVELS], active: usize, rate_index: usize) -> (bo
             if dpi_ok && rate_ok {
                 (
                     true,
-                    "Enviado pelo cabo. O mouse não confirma pelo cabo: confira pela cor do LED do nível ativo.".into(),
+                    t("Enviado pelo cabo. O mouse não confirma pelo cabo: confira pela cor do LED do nível ativo.").into(),
                 )
             } else {
                 (
                     false,
-                    "O cabo não aceitou a gravação. Tire e ponha o cabo e tente de novo.".into(),
+                    t("O cabo não aceitou a gravação. Tire e ponha o cabo e tente de novo.").into(),
                 )
             }
         }
@@ -536,7 +543,10 @@ fn save_dpi(levels: &[u16; DPI_LEVELS], active: usize, rate_index: usize) -> (bo
 
 fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) -> (bool, String) {
     let Ok(api) = HidApi::new() else {
-        return (false, "Não consegui acessar os aparelhos USB do PC.".into());
+        return (
+            false,
+            t("Não consegui acessar os aparelhos USB do PC.").into(),
+        );
     };
     match write_path(&api) {
         Some(WritePath::Receiver(dev)) => {
@@ -552,7 +562,7 @@ fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) 
             let Some(bits) = bits else {
                 return (
                     false,
-                    "Não consegui ler o sensor do mouse antes de gravar, então não gravei nada."
+                    t("Não consegui ler o sensor do mouse antes de gravar, então não gravei nada.")
                         .into(),
                 );
             };
@@ -561,7 +571,7 @@ fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) 
             {
                 return (
                     false,
-                    "O receptor não confirmou os ajustes. Mova o mouse e tente de novo.".into(),
+                    t("O receptor não confirmou os ajustes. Mova o mouse e tente de novo.").into(),
                 );
             }
             for _ in 0..6 {
@@ -569,14 +579,14 @@ fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) 
                 if let Ok(payload) = receiver_query(&dev, OP_SNAPSHOT) {
                     if let Some(s) = parse_snapshot(&payload) {
                         if s.lift_off_high() == lift_off_high && s.debounce_ms == debounce_ms {
-                            return (true, "Ajustes salvos no mouse e conferidos.".into());
+                            return (true, t("Ajustes salvos no mouse e conferidos.").into());
                         }
                     }
                 }
             }
             (
                 false,
-                "Enviei os ajustes, mas a leitura de volta ainda não mostrou os valores novos."
+                t("Enviei os ajustes, mas a leitura de volta ainda não mostrou os valores novos.")
                     .into(),
             )
         }
@@ -584,7 +594,7 @@ fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) 
             let Some(bits) = sensor_bits else {
                 return (
                     false,
-                    "Pelo cabo eu não consigo ler os interruptores do sensor, e mudar o levantamento sem isso mexeria neles. Ligue pelo receptor para salvar os ajustes.".into(),
+                    t("Pelo cabo eu não consigo ler os interruptores do sensor, e mudar o levantamento sem isso mexeria neles. Ligue pelo receptor para salvar os ajustes.").into(),
                 );
             };
             let sensor_ok = cable_write(&dev, &payload_set_sensor(lift_off_high, bits)).is_ok();
@@ -592,12 +602,12 @@ fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) 
             if sensor_ok && debounce_ok {
                 (
                     true,
-                    "Ajustes enviados pelo cabo, sem confirmação do mouse.".into(),
+                    t("Ajustes enviados pelo cabo, sem confirmação do mouse.").into(),
                 )
             } else {
                 (
                     false,
-                    "O cabo não aceitou os ajustes. Tire e ponha o cabo e tente de novo.".into(),
+                    t("O cabo não aceitou os ajustes. Tire e ponha o cabo e tente de novo.").into(),
                 )
             }
         }
@@ -607,12 +617,18 @@ fn save_settings(lift_off_high: bool, debounce_ms: u8, sensor_bits: Option<u8>) 
 
 fn switch_profile(index: u8) -> (bool, String) {
     let Ok(api) = HidApi::new() else {
-        return (false, "Não consegui acessar os aparelhos USB do PC.".into());
+        return (
+            false,
+            t("Não consegui acessar os aparelhos USB do PC.").into(),
+        );
     };
     match write_path(&api) {
         Some(WritePath::Receiver(dev)) => {
             if receiver_write(&dev, &payload_profile_switch(index)).is_err() {
-                return (false, "O receptor não confirmou a troca de perfil.".into());
+                return (
+                    false,
+                    t("O receptor não confirmou a troca de perfil.").into(),
+                );
             }
             for _ in 0..6 {
                 std::thread::sleep(Duration::from_millis(120));
@@ -621,7 +637,10 @@ fn switch_profile(index: u8) -> (bool, String) {
                         if s.profile == index {
                             return (
                                 true,
-                                format!("Perfil {} ativo no mouse, conferido.", index + 1),
+                                tf(
+                                    "Perfil {} ativo no mouse, conferido.",
+                                    &[&(index + 1).to_string()],
+                                ),
                             );
                         }
                     }
@@ -629,7 +648,7 @@ fn switch_profile(index: u8) -> (bool, String) {
             }
             (
                 false,
-                "Enviei a troca de perfil, mas a leitura de volta ainda não mostrou o perfil novo."
+                t("Enviei a troca de perfil, mas a leitura de volta ainda não mostrou o perfil novo.")
                     .into(),
             )
         }
@@ -637,10 +656,10 @@ fn switch_profile(index: u8) -> (bool, String) {
             if cable_write(&dev, &payload_profile_switch(index)).is_ok() {
                 (
                     true,
-                    "Troca de perfil enviada pelo cabo, sem confirmação do mouse.".into(),
+                    t("Troca de perfil enviada pelo cabo, sem confirmação do mouse.").into(),
                 )
             } else {
-                (false, "O cabo não aceitou a troca de perfil.".into())
+                (false, t("O cabo não aceitou a troca de perfil.").into())
             }
         }
         None => no_device_notice(),

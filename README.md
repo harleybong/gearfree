@@ -2,7 +2,7 @@
 
 Configurador leve e aberto para periféricos, começando pelo mouse
 **Darmoshark M3** e crescendo para o controle 8BitDo Pro 3, em
-português, sem conta e sem nuvem. Tudo fica salvo no aparelho.
+português, inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no aparelho.
 
 ## O que faz
 
@@ -48,6 +48,6 @@ Projeto independente, sem ligação com a Darmoshark. Licença MIT.
 
 O GearFree é gratuito e aberto. Se ele te ajudou, um café no [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o projeto.
 
-## Versão 1.1.2
+## Versão 1.2.0
 
-Corrige a troca do nível de DPI ativo, que a leitura periódica desfazia antes de salvar, e identifica o mouse carregando pelo cabo, com porcentagem e previsão até 100% aprendida da velocidade real de carga.
+Três idiomas, português, inglês e espanhol, seguindo o idioma do sistema com opção manual nos Ajustes, aplicada na hora. Instalador também nos três idiomas. Ícone da bandeja é a engrenagem do GearFree, janela nasce escondida ao iniciar minimizado e o autostart aponta para o executável instalado.

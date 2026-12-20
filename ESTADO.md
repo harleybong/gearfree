@@ -115,3 +115,7 @@ verde local sem perguntar.
 3. Macros depois dos botões.
 4. Publicar no GitHub como GearFree quando ele liberar o
    repositório na lista de acessíveis ao Muse.
+
+## 1.2.0 idiomas, 2026-12-19
+
+Português, inglês e espanhol em todas as telas, sistema por padrão e opção manual nos Ajustes aplicada na hora, teste de paridade das chaves. Instalador MUI nos três idiomas. Bandeja com a engrenagem real em 32 px, janela nascendo escondida no iniciar minimizado, auxiliares escondidas em ciclo rápido de 30 ms nos primeiros segundos, autostart para o executável instalado em %LOCALAPPDATA%\GearFree e instalador sem marca de download. SmartScreen restante é reputação de executável sem certificado confiável, sem contorno.
