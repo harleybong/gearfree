@@ -1,6 +1,6 @@
 [package]
 name = "gearfree"
-version = "1.2.3"
+version = "1.2.4"
 edition = "2021"
 license = "MIT"
 description = "Configurador leve e aberto para periféricos, começando pelo Darmoshark M3, sem conta e sem nuvem"
@@ -25,6 +25,10 @@ tray-icon = "0.21"
 rfd = "0.15"
 
 [profile.release]
+# panic abort de volta: sem ele a 1.2.3 nem abria no PC do Harley,
+# morrendo antes da primeira linha do log. A correção de verdade do
+# abre e fecha é o limite dos fatiamentos HID em device.rs.
+panic = "abort"
 opt-level = 3
 lto = "thin"
 codegen-units = 16

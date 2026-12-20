@@ -1794,17 +1794,23 @@ fn wide(text: &str) -> Vec<u16> {
 /// Registro de abertura em %APPDATA%\\GearFree\\abertura.log:
 /// app sem console não pode fechar em silêncio sem deixar rastro.
 fn registrar_abertura(etapa: &str) {
-    let caminho = Settings::path().with_file_name("abertura.log");
-    if let Some(dir) = caminho.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     use std::io::Write;
-    if let Ok(mut arquivo) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&caminho)
-    {
-        let _ = writeln!(arquivo, "{} {etapa}", now_secs());
+    let principal = Settings::path().with_file_name("abertura.log");
+    let reserva = std::env::temp_dir().join("GearFree-abertura.log");
+    for caminho in [principal, reserva] {
+        if let Some(dir) = caminho.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut arquivo) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&caminho)
+        {
+            let _ = writeln!(arquivo, "{} v{VERSION} {etapa}", now_secs());
+            let _ = arquivo.flush();
+            let _ = arquivo.sync_all();
+            return;
+        }
     }
 }
 
@@ -2050,10 +2056,12 @@ fn create_tray(app: &mut GearFree) {
 }
 
 fn main() {
+    // Primeira coisa do processo, antes de qualquer outra: se nem
+    // esta linha aparecer, o executável morreu antes do main.
+    registrar_abertura("abertura iniciada");
     std::panic::set_hook(Box::new(|info| {
         registrar_abertura(&format!("panico: {info}"));
     }));
-    registrar_abertura("abertura iniciada");
     #[cfg(windows)]
     instancia_unica();
     // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela

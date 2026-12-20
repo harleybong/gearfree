@@ -145,3 +145,15 @@ todos os fatiamentos HID pelo tamanho do buffer, testes de quadro
 de 21 bytes com n 22 e quadros curtos, thread do aparelho com
 catch_unwind e sem panic abort, leitura do mouse nunca derruba o
 app.
+
+## 1.2.4, 2026-12-19
+
+A 1.2.3 nem abria no PC do Harley: executável instalado com o
+tamanho exato dela, nenhum processo e nenhuma linha nova no
+abertura.log, ou seja, morria antes da primeira escrita do log.
+A única mudança estrutural da 1.2.3 foi remover o panic abort,
+que inchou o executável em 1,28 MB de tabelas de unwind, com
+importações idênticas às da 1.2.2. A 1.2.4 restaura o perfil que
+abria, mantém o limite dos fatiamentos HID que era a correção de
+verdade, e registra a abertura na primeira linha do main, com
+versão, sincronizada e com reserva na pasta temporária.

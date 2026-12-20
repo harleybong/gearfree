@@ -1,6 +1,6 @@
 Unicode True
 Name "GearFree"
-OutFile "..\dist\GearFree-1.2.3-instalador.exe"
+OutFile "..\dist\GearFree-1.2.4-instalador.exe"
 InstallDir "$LOCALAPPDATA\GearFree"
 RequestExecutionLevel user
 Icon "..\assets\icon.ico"
@@ -36,7 +36,7 @@ Section "Instalar"
   CreateShortcut "$SMPROGRAMS\GearFree\GearFree.lnk" "$INSTDIR\GearFree.exe"
   WriteUninstaller "$INSTDIR\desinstalar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GearFree" "DisplayName" "GearFree"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GearFree" "DisplayVersion" "1.2.3"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GearFree" "DisplayVersion" "1.2.4"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GearFree" "UninstallString" "$INSTDIR\desinstalar.exe"
   Exec '"$INSTDIR\GearFree.exe"'
 SectionEnd
