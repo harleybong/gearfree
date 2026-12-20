@@ -119,3 +119,8 @@ verde local sem perguntar.
 ## 1.2.0 idiomas, 2026-12-19
 
 Português, inglês e espanhol em todas as telas, sistema por padrão e opção manual nos Ajustes aplicada na hora, teste de paridade das chaves. Instalador MUI nos três idiomas. Bandeja com a engrenagem real em 32 px, janela nascendo escondida no iniciar minimizado, auxiliares escondidas em ciclo rápido de 30 ms nos primeiros segundos, autostart para o executável instalado em %LOCALAPPDATA%\GearFree e instalador sem marca de download. SmartScreen restante é reputação de executável sem certificado confiável, sem contorno.
+
+
+## 1.2.1, 2026-12-19
+
+Mesma base da 1.2.0 com autocura do autostart: ao abrir com iniciar com o Windows ligado, a chave Run é regravada apontando para o executável instalado, corrigindo entradas antigas para executável baixado. Idiomas, ícone da bandeja e janela transparente corrigidos mantidos.

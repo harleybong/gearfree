@@ -48,6 +48,6 @@ Projeto independente, sem ligação com a Darmoshark. Licença MIT.
 
 O GearFree é gratuito e aberto. Se ele te ajudou, um café no [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o projeto.
 
-## Versão 1.2.0
+## Versão 1.2.1
 
 Três idiomas, português, inglês e espanhol, seguindo o idioma do sistema com opção manual nos Ajustes, aplicada na hora. Instalador também nos três idiomas. Ícone da bandeja é a engrenagem do GearFree, janela nasce escondida ao iniciar minimizado e o autostart aponta para o executável instalado.
