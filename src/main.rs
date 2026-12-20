@@ -2019,6 +2019,21 @@ fn main() {
     std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     let settings = Settings::load();
+    // Autocura do autostart: versões antigas gravavam a chave Run
+    // apontando para o executável extraído do zip, com marca de
+    // download, e o Windows mostrava o SmartScreen a cada início.
+    // Reescrever na abertura aponta para o executável instalado,
+    // limpo, igual ao Recomp Save Sync. A marca de download do
+    // próprio executável também sai aqui.
+    #[cfg(windows)]
+    {
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::fs::remove_file(format!("{}:Zone.Identifier", exe.to_string_lossy()));
+        }
+        if settings.start_with_windows {
+            set_start_with_windows(true);
+        }
+    }
     apply_preference(&settings.language);
     CLOSE_TO_TRAY.store(settings.close_to_tray, std::sync::atomic::Ordering::SeqCst);
     Application::new().run(move |cx: &mut App| {
