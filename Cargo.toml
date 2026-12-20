@@ -1,6 +1,6 @@
 [package]
 name = "gearfree"
-version = "1.2.2"
+version = "1.2.3"
 edition = "2021"
 license = "MIT"
 description = "Configurador leve e aberto para periféricos, começando pelo Darmoshark M3, sem conta e sem nuvem"
@@ -29,7 +29,6 @@ opt-level = 3
 lto = "thin"
 codegen-units = 16
 strip = true
-panic = "abort"
 
 [patch.crates-io]
 gpui = { path = "vendor/gpui" }

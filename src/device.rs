@@ -73,7 +73,16 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
     let (rep_tx, rep_rx) = std::sync::mpsc::channel::<Report>();
     std::thread::spawn(move || {
         while let Ok(command) = cmd_rx.recv() {
-            let report = handle(command);
+            // Leitura do mouse nunca derruba o app: pânico aqui vira
+            // relatório vazio com diagnóstico e a thread segue viva.
+            let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(command)))
+                .unwrap_or_else(|_| Report {
+                    state: MouseState {
+                        diagnostic: "leitura do mouse falhou e foi contida".into(),
+                        ..Default::default()
+                    },
+                    notice: None,
+                });
             if rep_tx.send(report).is_err() {
                 break;
             }
@@ -183,11 +192,30 @@ fn get_feature_payload(dev: &HidDevice) -> Option<Vec<u8>> {
         .find_map(|&size| get_feature_size(dev, size))
 }
 
+/// Payload de um relatório de recurso lido: o hidapi no Windows
+/// devolve n maior que o buffer, 22 para quadro de 21 no PC real,
+/// e fatiar buf[1..n] derrubava o app na abertura. O limite é o
+/// buffer, nunca o n que veio de fora.
+fn feature_payload(buf: &[u8], n: usize) -> Option<Vec<u8>> {
+    let fim = n.min(buf.len());
+    if fim >= 2 && buf[1..fim].iter().any(|&b| b != 0) {
+        Some(buf[1..fim].to_vec())
+    } else {
+        None
+    }
+}
+
+/// Fatia de entrada com o mesmo limite: n de fora nunca passa do
+/// buffer, em leitura de confirmação ou qualquer quadro curto.
+fn input_slice(buf: &[u8], n: usize) -> &[u8] {
+    &buf[..n.min(buf.len())]
+}
+
 fn get_feature_size(dev: &HidDevice, size: usize) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; size];
     buf[0] = REPORT_FEATURE_SHORT;
     match dev.get_feature_report(&mut buf) {
-        Ok(n) if n >= 2 && buf[1..n].iter().any(|&b| b != 0) => Some(buf[1..n].to_vec()),
+        Ok(n) => feature_payload(&buf, n),
         _ => None,
     }
 }
@@ -205,6 +233,9 @@ fn send_short(dev: &HidDevice, payload: &[u8; 20]) -> Result<(), QueryError> {
 }
 
 fn send_short_size(dev: &HidDevice, payload: &[u8; 20], size: usize) -> Result<(), QueryError> {
+    if size == 0 {
+        return Err(QueryError::Io("quadro de tamanho zero".into()));
+    }
     let mut buf = vec![0u8; size];
     buf[0] = REPORT_FEATURE_SHORT;
     let copy = payload.len().min(size - 1);
@@ -232,12 +263,13 @@ fn receiver_wake(dev: &HidDevice) -> String {
     let mut input = [0u8; 64];
     while Instant::now() < deadline {
         if let Ok(n) = dev.read_timeout(&mut input, 20) {
-            if n >= 2 && input[0] == REPORT_INPUT_ACK {
-                if input[1] == 0xE3 {
+            let lido = input_slice(&input, n);
+            if lido.len() >= 2 && lido[0] == REPORT_INPUT_ACK {
+                if lido[1] == 0xE3 {
                     return "acordar: confirmação E3".into();
                 }
-                if input[1] == 0xE4 && n >= 3 {
-                    return format!("acordar: confirmação E4 status {}", input[2]);
+                if lido.len() >= 3 && lido[1] == 0xE4 {
+                    return format!("acordar: confirmação E4 status {}", lido[2]);
                 }
             }
         }
@@ -287,7 +319,7 @@ fn receiver_query_once(dev: &HidDevice, opcode: u8, size: usize) -> Result<Vec<u
     let mut input = [0u8; 64];
     while Instant::now() < deadline {
         if let Ok(n) = dev.read_timeout(&mut input, 15) {
-            if n > 0 && parse_ack(&input[..n]) == Some(2) {
+            if n > 0 && parse_ack(input_slice(&input, n)) == Some(2) {
                 return Err(QueryError::NoLink);
             }
         }
@@ -312,10 +344,10 @@ fn receiver_write(dev: &HidDevice, payload: &[u8; 20]) -> Result<(), QueryError>
         let mut input = [0u8; 64];
         while Instant::now() < deadline {
             if let Ok(n) = dev.read_timeout(&mut input, 25) {
-                if n > 0 && parse_ack(&input[..n]) == Some(2) {
+                if n > 0 && parse_ack(input_slice(&input, n)) == Some(2) {
                     return Err(QueryError::NoLink);
                 }
-                if n > 0 && parse_ack(&input[..n]).is_some() {
+                if n > 0 && parse_ack(input_slice(&input, n)).is_some() {
                     return Ok(());
                 }
             }
@@ -473,6 +505,8 @@ fn no_device_notice() -> (bool, String) {
 }
 
 fn save_dpi(levels: &[u16; DPI_LEVELS], active: usize, rate_index: usize) -> (bool, String) {
+    let active = active.min(DPI_LEVELS - 1);
+    let rate_index = rate_index.min(RATES_HZ.len() - 1);
     let Ok(api) = HidApi::new() else {
         return (
             false,
@@ -663,5 +697,39 @@ fn switch_profile(index: u8) -> (bool, String) {
             }
         }
         None => no_device_notice(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quadro_de_21_com_n_22_nao_derruba() {
+        // Caso real do PC do Harley: hidapi devolveu 22 para buffer
+        // de 21 e buf[1..22] panikava na abertura, três vezes.
+        let mut buf = [0u8; 21];
+        buf[0] = REPORT_FEATURE_SHORT;
+        buf[1] = OP_SNAPSHOT;
+        let payload = feature_payload(&buf, 22).expect("payload válido");
+        assert_eq!(payload.len(), 20);
+        assert_eq!(payload[0], OP_SNAPSHOT);
+    }
+
+    #[test]
+    fn quadros_curtos_e_n_absurdo() {
+        for tamanho in [0usize, 1, 2, 3, 20, 21, 32, 64, 65] {
+            let mut buf = vec![0u8; tamanho];
+            if tamanho > 1 {
+                buf[1] = 7;
+            }
+            for n in [0usize, 1, 2, 21, 22, 65, 1000] {
+                let _ = feature_payload(&buf, n);
+                assert!(input_slice(&buf, n).len() <= tamanho);
+            }
+        }
+        assert_eq!(feature_payload(&[0x51], 22), None);
+        assert_eq!(feature_payload(&[0x51, 0, 0], 22), None);
+        assert_eq!(input_slice(&[0x54, 0xE4], 99), &[0x54, 0xE4]);
     }
 }

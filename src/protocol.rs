@@ -275,6 +275,21 @@ mod tests {
     }
 
     #[test]
+    fn quadros_curtos_nao_derrubam() {
+        for tamanho in 0..21usize {
+            let quadro = vec![0xFFu8; tamanho];
+            let _ = parse_snapshot(&quadro);
+            let _ = parse_identity(&quadro);
+            let _ = parse_bond_linked(&quadro);
+            let _ = parse_ack(&quadro);
+        }
+        assert_eq!(parse_snapshot(&[OP_SNAPSHOT; 18]), None);
+        assert_eq!(parse_identity(&[OP_IDENTITY; 10]), None);
+        assert!(!parse_bond_linked(&[OP_BOND; 6]));
+        assert_eq!(parse_ack(&[REPORT_INPUT_ACK, 0xE4]), None);
+    }
+
+    #[test]
     fn confirmacoes_do_receptor() {
         assert_eq!(parse_ack(&[0x54, 0xE4, 0x02, 0x00]), Some(2));
         assert_eq!(parse_ack(&[0x54, 0xE4, 0x01, 0x00]), Some(1));

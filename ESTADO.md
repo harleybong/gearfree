@@ -133,3 +133,15 @@ própria; esconder auxiliares não roda sem o HWND da principal e
 nunca esconde janela com título GearFree; mostrar restaura antes
 de exibir; abertura e pânico registrados em abertura.log na pasta
 de configuração.
+
+## 1.2.3, 2026-12-19
+
+Causa provada do abre e fecha pelo abertura.log no PC do Harley:
+janela aberta e pânico em src/device.rs:190, range end index 22
+out of range for slice of length 21, três vezes. O hidapi no
+Windows devolve n maior que o buffer e buf[1..n] derrubava o app,
+com panic abort levando o processo inteiro. Correção: limite de
+todos os fatiamentos HID pelo tamanho do buffer, testes de quadro
+de 21 bytes com n 22 e quadros curtos, thread do aparelho com
+catch_unwind e sem panic abort, leitura do mouse nunca derruba o
+app.
