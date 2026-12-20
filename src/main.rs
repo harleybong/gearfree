@@ -1791,21 +1791,55 @@ fn wide(text: &str) -> Vec<u16> {
 /// Instância única: segunda abertura traz a janela existente para
 /// frente e encerra, sem processo novo atrás da primeira, que era
 /// a moldura fantasma vista na captura.
+/// Registro de abertura em %APPDATA%\\GearFree\\abertura.log:
+/// app sem console não pode fechar em silêncio sem deixar rastro.
+fn registrar_abertura(etapa: &str) {
+    let caminho = Settings::path().with_file_name("abertura.log");
+    if let Some(dir) = caminho.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    use std::io::Write;
+    if let Ok(mut arquivo) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&caminho)
+    {
+        let _ = writeln!(arquivo, "{} {etapa}", now_secs());
+    }
+}
+
 #[cfg(windows)]
 fn instancia_unica() {
     unsafe {
         let nome = wide("GearFree-instancia-unica");
         win::CreateMutexW(std::ptr::null(), 0, nome.as_ptr());
-        if win::GetLastError() == 183 {
+        if win::GetLastError() != 183 {
+            registrar_abertura("instancia principal");
+            return;
+        }
+        // Já há um GearFree vivo, provavelmente na bandeja. A
+        // versão anterior encerrava aqui sem conferir se a janela
+        // existente apareceu: se ela estava escondida e o
+        // ShowWindow não a trazia, clicar no atalho parecia abrir
+        // e fechar na mesma hora. Agora só encerra depois de ver
+        // a janela visível; se ela não aparecer, esta abertura
+        // segue e abre a própria janela.
+        registrar_abertura("segunda abertura, trazendo a existente");
+        for _ in 0..40 {
             let titulo = wide("GearFree");
             let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
             if hwnd != 0 {
                 win::ShowWindow(hwnd, 9); // SW_RESTORE
                 win::ShowWindow(hwnd, 5); // SW_SHOW
                 win::SetForegroundWindow(hwnd);
+                if win::IsWindowVisible(hwnd) != 0 {
+                    registrar_abertura("janela existente visivel, encerrando a segunda");
+                    std::process::exit(0);
+                }
             }
-            std::process::exit(0);
+            std::thread::sleep(Duration::from_millis(50));
         }
+        registrar_abertura("janela existente nao apareceu, abrindo esta");
     }
 }
 
@@ -1898,8 +1932,13 @@ fn diagnostico_janelas() -> String {
 #[cfg(windows)]
 fn esconder_auxiliares() {
     let principal = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
+    // Sem o HWND da principal guardado, esconder auxiliares
+    // esconderia a própria janela do app: abre e some na hora.
+    if principal == 0 {
+        return;
+    }
     for j in listar_janelas() {
-        if j.hwnd == principal || !j.visivel {
+        if j.hwnd == principal || !j.visivel || j.titulo == "GearFree" {
             continue;
         }
         if j.rect[2] - j.rect[0] <= 0 || j.rect[3] - j.rect[1] <= 0 {
@@ -1938,6 +1977,9 @@ fn mostrar_janela(mostrar: bool) {
         unsafe {
             let politica: i32 = if mostrar { 0 } else { 1 };
             win::DwmSetWindowAttribute(hwnd, 2, &politica as *const i32 as *const u8, 4);
+            if mostrar {
+                win::ShowWindow(hwnd, 9); // SW_RESTORE
+            }
             win::ShowWindow(hwnd, if mostrar { 5 } else { 0 });
             if !mostrar {
                 win::SetWindowPos(
@@ -2008,6 +2050,10 @@ fn create_tray(app: &mut GearFree) {
 }
 
 fn main() {
+    std::panic::set_hook(Box::new(|info| {
+        registrar_abertura(&format!("panico: {info}"));
+    }));
+    registrar_abertura("abertura iniciada");
     #[cfg(windows)]
     instancia_unica();
     // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela
@@ -2100,6 +2146,7 @@ fn main() {
                 }
             });
         }
+        registrar_abertura("janela aberta");
         if !start_minimized {
             cx.activate(true);
         }

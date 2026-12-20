@@ -124,3 +124,12 @@ Português, inglês e espanhol em todas as telas, sistema por padrão e opção 
 ## 1.2.1, 2026-12-19
 
 Mesma base da 1.2.0 com autocura do autostart: ao abrir com iniciar com o Windows ligado, a chave Run é regravada apontando para o executável instalado, corrigindo entradas antigas para executável baixado. Idiomas, ícone da bandeja e janela transparente corrigidos mantidos.
+
+## 1.2.2, 2026-12-19
+
+Correção de abre e fecha na mesma hora: a segunda abertura só
+encerra depois de ver a janela existente visível, senão abre a
+própria; esconder auxiliares não roda sem o HWND da principal e
+nunca esconde janela com título GearFree; mostrar restaura antes
+de exibir; abertura e pânico registrados em abertura.log na pasta
+de configuração.
