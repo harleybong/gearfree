@@ -974,17 +974,29 @@ fn quebrar_tokens_longos(texto: &str) -> String {
         .join(" ")
 }
 
+/// Largura mínima da maior palavra: quebra só entre palavras,
+/// nunca letra por letra nem no meio de uma palavra.
+fn largura_maior_palavra(texto: &str, tamanho: f32) -> f32 {
+    let maior = texto
+        .split(|c: char| c.is_whitespace() || c == '·')
+        .map(|p| p.chars().count())
+        .max()
+        .unwrap_or(0) as f32;
+    maior * tamanho * 0.58
+}
+
 fn texto(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
+    let t = t.into();
     div()
-        // Sem min_w(0) o texto impõe a frase inteira como largura
-        // mínima na linha flex e corta na direita sem quebrar.
-        .min_w(px(0.0))
+        // Mínimo é a maior palavra, não zero: com zero o flex
+        // espreme o texto e quebra letra por letra na vertical.
+        .min_w(px(largura_maior_palavra(&t, tamanho)))
         .max_w_full()
         .text_size(px(tamanho))
         .text_color(rgb(cor))
         .whitespace_normal()
         .line_height(relative(1.45))
-        .child(t.into())
+        .child(t)
 }
 
 fn texto_forte(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
@@ -1021,8 +1033,10 @@ fn barra_rel(fracao: f32, altura: f32) -> gpui::Div {
 }
 
 fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
+    let rotulo = rotulo.into();
     let base = div()
-        .min_w(px(0.0))
+        .flex_shrink_0()
+        .min_w(px(largura_maior_palavra(&rotulo, 13.0) + 32.0))
         .max_w_full()
         .rounded(px(999.0))
         .px(px(16.0))
@@ -1031,8 +1045,8 @@ fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
         .font_weight(FontWeight::BOLD)
         .cursor_pointer()
         .shadow_md()
-        .whitespace_normal()
-        .child(rotulo.into());
+        .whitespace_nowrap()
+        .child(rotulo);
     if primario {
         base.bg(degrade(90.0, ACENTO, 0x009e8c))
             .text_color(rgb(0xffffff))
@@ -1051,8 +1065,10 @@ fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
 }
 
 fn chip(rotulo: impl Into<String>, ativo: bool) -> gpui::Div {
+    let rotulo = rotulo.into();
     let base = div()
-        .min_w(px(0.0))
+        .flex_shrink_0()
+        .min_w(px(largura_maior_palavra(&rotulo, 12.5) + 26.0))
         .max_w_full()
         .rounded(px(999.0))
         .px(px(13.0))
@@ -1060,8 +1076,8 @@ fn chip(rotulo: impl Into<String>, ativo: bool) -> gpui::Div {
         .text_size(px(12.5))
         .cursor_pointer()
         .shadow_md()
-        .whitespace_normal()
-        .child(rotulo.into());
+        .whitespace_nowrap()
+        .child(rotulo);
     if ativo {
         base.bg(degrade(90.0, ACENTO, 0x009e8c))
             .text_color(rgb(0xffffff))
@@ -1555,6 +1571,7 @@ impl Perin {
             .shadow_xl()
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .items_center()
                     .gap(px(11.0))
@@ -1584,10 +1601,12 @@ impl Perin {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(texto_forte("Perin", 20.0, TEXTO))
-                            .child(texto(t("periféricos no PC"), 11.0, SUAVE)),
+                            .child(texto_forte("Perin", 20.0, TEXTO).whitespace_nowrap())
+                            .child(texto(t("periféricos no PC"), 11.0, SUAVE).whitespace_nowrap()),
                     ),
             )
             .child(
@@ -1789,7 +1808,18 @@ impl Perin {
                                     .flex_col()
                                     .gap(px(4.0))
                                     .child(texto_forte(rotulo, 11.0, SUAVE))
-                                    .child(texto_forte(valor.clone(), 27.0, TEXTO))
+                                    .child(
+                                        texto_forte(
+                                            valor.clone(),
+                                            if valor.chars().count() > 7 {
+                                                20.0
+                                            } else {
+                                                27.0
+                                            },
+                                            TEXTO,
+                                        )
+                                        .whitespace_nowrap(),
+                                    )
                                     .child(texto(sub.clone(), 12.5, SUAVE)),
                             )
                     },
@@ -5775,8 +5805,9 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             let sair = MenuItem::with_id("perin-sair", t("Sair"), true, None);
             let _ = menu.append(&abrir);
             let _ = menu.append(&sair);
-            let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 128);
-            match tray_icon::Icon::from_rgba(rgba, 128, 128) {
+            let tamanho = tamanho_icone_bandeja();
+            let rgba = tray_battery_rgba(info.device, info.battery, info.charging, tamanho);
+            match tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
                 Ok(icon) => {
                     match tray_icon::TrayIconBuilder::new()
                         .with_id(format!("perin-{:?}", info.device))
@@ -5813,8 +5844,9 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             }
         } else if slot.last_key != chave {
             if let Some(tray) = &slot.icon {
-                let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 128);
-                if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, 128, 128) {
+                let tamanho = tamanho_icone_bandeja();
+                let rgba = tray_battery_rgba(info.device, info.battery, info.charging, tamanho);
+                if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
                     let _ = tray.set_icon(Some(icon));
                 }
             }
@@ -5974,8 +6006,24 @@ const TRACOS_DIGITO: [&[(f32, f32, f32, f32)]; 10] = [
 /// controle, anel proporcional na cor do nível, percentual em
 /// traço grosso embaixo e selo de raio quando carregando. O disco
 /// escuro com contorno claro lê em barra clara e escura.
+/// Tamanho exato que a bandeja usa na escala atual, para o
+/// Windows não reduzir um ícone grande com perda. SM_CXSMICON.
+fn tamanho_icone_bandeja() -> usize {
+    #[cfg(windows)]
+    unsafe {
+        extern "system" {
+            fn GetSystemMetrics(indice: i32) -> i32;
+        }
+        let t = GetSystemMetrics(49);
+        if t > 0 {
+            return (t as usize).clamp(16, 64);
+        }
+    }
+    32
+}
+
 fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: usize) -> Vec<u8> {
-    const SUPER: usize = 4;
+    const SUPER: usize = 8;
     let ss = size * SUPER;
     let ssf = ss as f32;
     let nivel_cor: [u8; 3] = match battery {

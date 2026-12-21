@@ -574,3 +574,8 @@ aviso honesto ao tentar. Família pelo receptor só pelo id do
 compilando e build release Windows. Zip 2.0.1 remontado com
 programa e instalador. Falta teste no PC e aparelhos reais:
 receptor, bandeja, texto e grade.
+
+
+## 2.0.2 layout (2026-12-21)
+
+Capturas reais dele na 2.0.1: marca Perin, subtítulo, Carregando e botões Todas, Nenhuma, Ko-fi e Verificar quebrando letra por letra. Causa: min_w(0) no texto e botão deixava o flex espremer abaixo da maior palavra. Correção: largura mínima da maior palavra, botão e chip sem encolher e sem quebrar, marca em linha de largura total, valor grande com fonte menor quando longo. A 2.0.1 já tinha saído, correção como 2.0.2.
