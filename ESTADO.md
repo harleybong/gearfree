@@ -590,3 +590,89 @@ janela, independente da seleção de baterias e sem duplicar
 quando nenhuma está selecionada. A 2.0.2 já estava em release
 no navegador, então a correção vai como 2.0.3 para não misturar
 com o workflow em andamento.
+
+## Fechamento de 2026-12-21, releases
+
+- v2.0.0 publicada como Latest, commit 284a111, CI verde.
+- v2.0.1 publicada como Latest, commit 3a0885a, CI verde, com
+  bateria do K86 pelo receptor, temperatura da CPU na tela LCD,
+  K86 parcial pelo receptor e correções visuais das capturas.
+- Nas capturas reais dele da 2.0.1, marca, subtítulo, Carregando
+  e botões quebravam letra por letra e a bandeja seguia pixelada.
+  Correção de layout como 2.0.2, commit 5731e95, CI verde, mas a
+  release v2.0.2 falhou no passo do zip porque a 2.0.3 entrou na
+  main durante o workflow e o instalador mudou de nome. A 2.0.2
+  foi pulada, sem release no GitHub.
+- v2.0.3 publicada como Latest em 2026-12-21, commit 3bca887,
+  CI verde, release https://github.com/harleybong/gearfree/releases/tag/v2.0.3
+  com instalador e zip. Contém tudo da 2.0.2 e o ícone próprio
+  do Perin sempre na bandeja.
+- Ele aprovou a conferência visual da correção com "ta otimo",
+  pediu o ícone do app na bandeja e mandou deixar o app por
+  aquele dia. Falta o teste real dele da 2.0.3: bandeja no
+  tamanho real com ícone do app e baterias, marca e botões,
+  reiniciar o PC, sair e voltar pelo Nightjar, carga do mouse
+  e leitura e gravação no K86 pelo receptor e pelo cabo.
+- Sexta 2026-12-25 não repete o pacote antecipado. Só auditar
+  o que faltar do teste real e corrigir o que ele relatar.
+
+## 2.0.4 correção urgente, moldura, transporte ao vivo e TFT (2026-12-21)
+
+Relato dele na 2.0.3: moldura transparente fantasma voltou,
+janela 1026 por 712. Auditoria contra o Farol achou as metades
+que faltavam no Perin e todas entraram: minimizar pelo botão
+converte em esconder de verdade para a bandeja quando fechar
+para a bandeja está ligado e há ícone, com IsIconic no poll;
+correção da área cliente para 1024 por 680 lógicos na escala
+da tela a cada poll e na restauração, com centragem na
+primeira restauração de janela que nasceu escondida e em
+janela degenerada ou fora da tela; esconder com
+WS_EX_TOOLWINDOW sem WS_EX_APPWINDOW e SWP_FRAMECHANGED,
+mostrar devolvendo o estilo de aplicativo; vigia refazendo o
+esconder quando as métricas da tela mudam com a janela
+escondida, mesmo sem WS_VISIBLE, para a moldura do DWM não
+ficar sobre a área de trabalho; auxiliares sem exceção
+permanente por título, menu da bandeja e dono de ícone só em
+tamanho próprio e diálogo do sistema nunca escondido;
+segunda abertura só sinaliza, quem mostra é o processo
+existente pelo caminho completo. DirectComposition desligado,
+guarda de WM_DISPLAYCHANGE no GPUI vendorizado, instância
+única, fechar para a bandeja, menu da bandeja no botão
+direito e ícones múltiplos conferidos sem quebrar.
+
+Pedido novo dele na mesma correção: troca de método de
+conexão ao vivo nos dois sentidos. Sonda leve de presença nas
+threads do mouse e do teclado, só enumerando o USB a cada
+segundo e meio, assinatura cabo e receptor estável em duas
+observações dispara leitura nova. Receptor para cabo, cabo
+para receptor e plugar e desplugar carregando atualizam
+pílula, menu lateral, tooltip da bandeja e leitura sem
+reabrir. Teclado no receptor voltou a relêer a cada 20
+segundos, a exclusão antiga impedia a troca de aparecer, e as
+marcas de bateria do receptor não somam mais com o valor
+velho. Controle 8BitDo Pro 3 ainda não tem leitura, então
+não há transporte para reconhecer nele nesta versão.
+
+Tela TFT por cabo, captura dele: estatísticas não aceitas,
+resposta sem eco do opcode 22, 00 8F 90 04. Fonte aberta do
+K86, ashk86 e K86-Software-Linux: estatísticas 0x22, relógio
+0x28 e páginas de imagem 0x25 são envio sem resposta, só o
+anúncio 0xA5 e o apagar 0xAC respondem. A resposta vista era
+o eco velho da identificação 0x8F no buffer. Estatísticas e
+relógio viraram envio sem leitura depois, com teste do
+recorte da captura.
+
+Enviar imagem travava o programa. Causas provadas no código:
+seletor de arquivos síncrono sem janela pai, decodificação na
+thread da interface, página de imagem esperando eco com pausa
+de 10 ms na ida e 10 ms na leitura em 1158 páginas por
+quadro, anúncio repetido a cada quadro com a caixa da imagem
+nos bytes errados e foto completa do teclado relida depois de
+cada estatística de 5 segundos saturando a thread. Correção:
+seletor assíncrono com a janela como pai, leitura e
+decodificação fora da interface com teto de 32 MiB e erro com
+motivo, anúncio uma vez com a caixa nos bytes da fonte,
+páginas só enviando a 1 ms, progresso visível com barra e
+percentual, cancelamento a cada página, prazo total por
+quadro, atraso de GIF em milissegundos e comando de tela sem
+relêer a foto completa depois.

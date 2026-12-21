@@ -28,6 +28,10 @@ pub struct MouseState {
     /// Cabo USB-C presente, mesmo com a leitura vindo pelo receptor:
     /// é o sinal de carregamento, separado da conexão ativa.
     pub cable_present: bool,
+    /// Receptor 2,4 GHz enumerado no USB, mesmo sem ligação com
+    /// o mouse. Junto do cabo, é a assinatura que a sonda de
+    /// troca de transporte observa.
+    pub receiver_present: bool,
     /// Percentual escolhido para a tela: o do cabo quando ele lê,
     /// senão o do receptor. Vazio quer dizer que nenhuma identidade
     /// leu nesta rodada, mesmo se a foto veio; nesse caso a tela
@@ -52,6 +56,7 @@ impl Default for MouseState {
         Self {
             connection: Connection::None,
             cable_present: false,
+            receiver_present: false,
             battery: None,
             last_read_secs: 0,
             charging_evidence: false,
@@ -83,11 +88,43 @@ pub struct Report {
     pub notice: Option<(bool, String)>,
 }
 
+/// Sonda leve de presença do mouse: só enumera o USB, sem abrir
+/// aparelho nem mandar comando. Cabo é qualquer aparelho do
+/// fabricante que não seja o receptor, receptor é FF30 ou FF31.
+fn sonda_presenca() -> Option<(bool, bool)> {
+    let api = HidApi::new().ok()?;
+    let mut cabo = false;
+    let mut receptor = false;
+    for d in api.device_list().filter(|d| d.vendor_id() == VID) {
+        if d.product_id() == PID_RECEIVER || d.product_id() == 0xFF31 {
+            receptor = true;
+        } else {
+            cabo = true;
+        }
+    }
+    Some((cabo, receptor))
+}
+
 pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
     let (rep_tx, rep_rx) = std::sync::mpsc::channel::<Report>();
     std::thread::spawn(move || {
-        while let Ok(first) = cmd_rx.recv() {
+        // Sem comando, sonda a presença a cada segundo e meio:
+        // troca de método de conexão ao vivo, receptor para cabo
+        // e cabo para receptor, e plugar ou desplugar o cabo
+        // carregando, disparam leitura nova sozinhos, sem
+        // reabrir o programa. Pílula, menu lateral e bandeja
+        // seguem o estado novo no próximo relatório.
+        let mut vigia = crate::k86::VigiaTransporte::default();
+        loop {
+            let first = match cmd_rx.recv_timeout(Duration::from_millis(1500)) {
+                Ok(command) => command,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match sonda_presenca() {
+                    Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
+                    _ => continue,
+                },
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            };
             // Drena o que já está pendente e junta Refresh repetidos
             // seguidos num só: a leitura periódica não acumula fila
             // atrás de uma leitura lenta. Comandos de escrita ficam
@@ -96,6 +133,10 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
             while let Ok(command) = cmd_rx.try_recv() {
                 pending.push(command);
             }
+            // Assinatura de antes da leitura: troca durante uma
+            // leitura longa continua diferente dela e a sonda
+            // dispara a leitura nova depois.
+            let assinatura_antes = sonda_presenca();
             for command in coalesce_commands(pending) {
                 // Leitura do mouse nunca derruba o app: pânico aqui vira
                 // relatório vazio com diagnóstico e a thread segue viva.
@@ -111,6 +152,9 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
                 if rep_tx.send(report).is_err() {
                     return;
                 }
+            }
+            if let Some(assinatura) = assinatura_antes {
+                vigia.confirmar(assinatura);
             }
         }
     });
@@ -630,6 +674,7 @@ fn refresh() -> MouseState {
             return MouseState {
                 connection: Connection::Receiver,
                 cable_present,
+                receiver_present: true,
                 battery,
                 last_read_secs: read_secs,
                 charging_evidence,
@@ -659,6 +704,7 @@ fn refresh() -> MouseState {
             return MouseState {
                 connection: Connection::Cable,
                 cable_present: true,
+                receiver_present: receiver_seen,
                 battery: Some(battery),
                 last_read_secs: read_secs,
                 charging_evidence: true,
@@ -672,6 +718,7 @@ fn refresh() -> MouseState {
         return MouseState {
             connection: Connection::Cable,
             cable_present: true,
+            receiver_present: receiver_seen,
             charging_evidence: true,
             diagnostic: diag.join("\n"),
             ..Default::default()
@@ -684,6 +731,7 @@ fn refresh() -> MouseState {
     diag_battery(&mut diag, None, None, None, 0, cable_present);
     MouseState {
         cable_present,
+        receiver_present: receiver_seen,
         charging_evidence: cable_present,
         connection: if receiver_seen {
             Connection::ReceiverNoLink

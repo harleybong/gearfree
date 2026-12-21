@@ -1000,6 +1000,58 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Round icon with the percentage, color by level and the device in the center. One switch per device; the Perin icon always stays in the tray to open and quit.",
         "Icono circular con el porcentaje, color por nivel y el dispositivo en el centro. Un interruptor por dispositivo; el icono de Perin queda siempre en la bandeja para abrir y salir.",
     ),
+    // Correção urgente 2.0.4: troca de transporte ao vivo,
+    // estatísticas da tela e envio de imagem sem travar.
+    ("Mouse · {} · {}%", "Mouse · {} · {}%", "Mouse · {} · {}%"),
+    (
+        "Mouse · {} · carregando · {}%",
+        "Mouse · {} · charging · {}%",
+        "Mouse · {} · cargando · {}%",
+    ),
+    ("cabo USB-C", "USB-C cable", "cable USB-C"),
+    (
+        "receptor 2,4 GHz, carregando",
+        "2.4 GHz receiver, charging",
+        "receptor de 2,4 GHz, cargando",
+    ),
+    (
+        "Perin · Darmoshark M3 · {} · {}% · {}{}",
+        "Perin · Darmoshark M3 · {} · {}% · {}{}",
+        "Perin · Darmoshark M3 · {} · {}% · {}{}",
+    ),
+    (
+        "Perin · Attack Shark K86 · {} · {}% · {}{}",
+        "Perin · Attack Shark K86 · {} · {}% · {}{}",
+        "Perin · Attack Shark K86 · {} · {}% · {}{}",
+    ),
+    (
+        "Estatísticas paradas: pelo receptor 2,4 GHz elas não entram, só pelo cabo USB.",
+        "Stats stopped: they do not go through the 2.4 GHz receiver, only through the USB cable.",
+        "Estadísticas paradas: por el receptor de 2,4 GHz no entran, solo por el cable USB.",
+    ),
+    (
+        "Enviando para a tela do teclado: {}%",
+        "Sending to the keyboard screen: {}%",
+        "Enviando a la pantalla del teclado: {}%",
+    ),
+    ("Preparando a imagem…", "Preparing the image…", "Preparando la imagen…"),
+    ("Cancelar envio", "Cancel sending", "Cancelar envío"),
+    ("Cancelando o envio…", "Cancelling the sending…", "Cancelando el envío…"),
+    (
+        "Já há um envio de imagem em andamento. Cancele ou espere terminar.",
+        "An image sending is already in progress. Cancel it or wait for it to finish.",
+        "Ya hay un envío de imagen en curso. Cancélalo o espera a que termine.",
+    ),
+    (
+        "Envio cancelado. Nenhuma imagem foi enviada.",
+        "Sending cancelled. No image was sent.",
+        "Envío cancelado. No se envió ninguna imagen.",
+    ),
+    (
+        "Não consegui converter essa imagem: {}. Envie PNG, GIF ou BMP; JPG ainda não entra.",
+        "Could not convert that image: {}. Send PNG, GIF or BMP; JPG is not supported yet.",
+        "No pude convertir esa imagen: {}. Envía PNG, GIF o BMP; JPG todavía no entra.",
+    ),
 ];
 
 #[cfg(test)]

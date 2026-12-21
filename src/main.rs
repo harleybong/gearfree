@@ -303,6 +303,14 @@ struct TraySlot {
     last_tooltip: String,
 }
 
+/// Estado do envio de imagem para a tela TFT na interface.
+struct EnvioImagem {
+    percentual: u8,
+    preparando: bool,
+    progresso_rx: Receiver<k86::ProgressoImagem>,
+    cancelado: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
 struct Perin {
     page: Page,
     device: Device,
@@ -372,6 +380,9 @@ struct Perin {
     /// O que a tela TFT está mostrando, pelo último comando que
     /// deu certo nesta sessão.
     kb_screen_label: &'static str,
+    /// Envio de imagem em andamento: progresso, canal e
+    /// cancelamento. A interface nunca espera o envio.
+    kb_imagem: Option<EnvioImagem>,
     kb_debounce_dirty: bool,
     kb_debounce_ms: u8,
     autostart_status: String,
@@ -486,6 +497,7 @@ impl Perin {
             kb_macro_recording: false,
             kb_macro_last: None,
             kb_screen_label: "relógio e bateria",
+            kb_imagem: None,
             kb_debounce_dirty: false,
             kb_debounce_ms: 0,
             autostart_status,
@@ -612,6 +624,19 @@ impl Perin {
             }
         }
         while let Ok(report) = self.kb_rep_rx.try_recv() {
+            if report.manter_estado {
+                // Comando de tela: aviso entra, estado do teclado
+                // fica o que já estava, sem relêer a foto
+                // completa a cada estatística.
+                if let Some((ok, texto)) = report.notice {
+                    self.notice = Some((Some(Device::Keyboard), ok, texto));
+                }
+                // Envio de imagem terminou: progresso sai da tela.
+                if self.kb_imagem.is_some() {
+                    self.kb_imagem = None;
+                }
+                continue;
+            }
             self.kb_last_refresh = Instant::now();
             if !self.kb_light_dirty {
                 if let Some(lighting) = report.state.lighting {
@@ -655,10 +680,33 @@ impl Perin {
                 self.kb_battery_known = Some((b, hora));
                 record_kb_battery(self, b);
             }
-            self.kb_battery_online = self.kb_battery_online || self.kb.battery_online;
-            self.kb_battery_receiver = self.kb_battery_receiver || self.kb.battery_receiver;
+            // Sem somar com o valor velho: receptor que sumiu ou
+            // teclado que trocou para o cabo precisa apagar a
+            // marca antiga, senão a bandeja mostra receptor para
+            // sempre depois da troca ao vivo.
+            self.kb_battery_online = self.kb.battery_online;
+            self.kb_battery_receiver = self.kb.battery_receiver;
             if let Some((ok, texto)) = report.notice {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
+            }
+        }
+        // Progresso do envio de imagem: drena o canal e mostra
+        // o percentual mais novo, sem travar a interface.
+        if let Some(envio) = &mut self.kb_imagem {
+            let mut ultimo = None;
+            while let Ok(progresso) = envio.progresso_rx.try_recv() {
+                ultimo = Some(progresso);
+            }
+            if let Some(progresso) = ultimo {
+                envio.percentual = progresso.percentual();
+                self.notice = Some((
+                    Some(Device::Keyboard),
+                    true,
+                    tf(
+                        "Enviando para a tela do teclado: {}%",
+                        &[&envio.percentual.to_string()],
+                    ),
+                ));
             }
         }
         if let Some(rx) = &self.update_rx {
@@ -674,9 +722,11 @@ impl Perin {
             if sinal_mostrar_pendente() {
                 mostrar_janela(true);
             }
-            vigia_visibilidade();
-            esconder_auxiliares();
+            // Bandeja conferida antes da vigia: minimizar só
+            // vira fechar para a bandeja com ícone presente.
             atualizar_bandeja(self);
+            let tem_bandeja = self.tray_slots.iter().any(|slot| slot.icon.is_some());
+            vigia_visibilidade(tem_bandeja);
         }
         if self.last_refresh.elapsed() > Duration::from_secs(10) {
             self.last_refresh = Instant::now();
@@ -684,9 +734,13 @@ impl Perin {
         }
         // Leitura do teclado é mais pesada, matriz e cores: 20 s,
         // e só com a janela visível ou o teclado selecionado, para
-        // não acordar o aparelho à toa na bandeja.
+        // não acordar o aparelho à toa na bandeja. Receptor entra
+        // igual ao cabo: excluir o receptor daqui era o teclado
+        // nunca relêer sem fio e a troca de método de conexão
+        // não aparecer. A sonda de presença da thread do teclado
+        // dispara a leitura na hora da troca, esta é a rede de
+        // segurança.
         if self.kb_last_refresh.elapsed() > Duration::from_secs(20)
-            && self.kb.transport != Some(k86::Transport::Receiver)
             && (self.device == Device::Keyboard || visibilidade_desejada())
         {
             self.kb_last_refresh = Instant::now();
@@ -697,6 +751,21 @@ impl Perin {
         // seguro. A fonte aberta manda a cada 1 s.
         if self.kb_stats_stream
             && self.kb.connected
+            && self.kb.transport == Some(k86::Transport::Receiver)
+        {
+            // Trocou para o receptor com as estatísticas ligadas:
+            // para com aviso uma vez, em vez de erro a cada 5 s.
+            self.kb_stats_stream = false;
+            self.notice = Some((
+                Some(Device::Keyboard),
+                false,
+                t("Estatísticas paradas: pelo receptor 2,4 GHz elas não entram, só pelo cabo USB.")
+                    .into(),
+            ));
+        }
+        if self.kb_stats_stream
+            && self.kb.connected
+            && self.kb.transport == Some(k86::Transport::Cable)
             && self.kb_stats_last.elapsed() > Duration::from_secs(5)
         {
             self.kb_stats_last = Instant::now();
@@ -1436,9 +1505,18 @@ impl Perin {
             self.mouse.connection,
             Connection::Receiver | Connection::Cable
         );
+        let mouse_transporte = match self.mouse.connection {
+            Connection::Receiver => t("receptor 2,4 GHz"),
+            Connection::Cable => t("cabo USB-C"),
+            Connection::ReceiverNoLink => t("receptor sem ligação"),
+            Connection::None => t("sem ligação"),
+        };
         let mouse_sub = match self.mouse_battery_display() {
-            Some(b) if self.charging() => tf("Mouse · carregando · {}%", &[&b.to_string()]),
-            Some(b) => tf("Mouse · {}%", &[&b.to_string()]),
+            Some(b) if self.charging() => tf(
+                "Mouse · {} · carregando · {}%",
+                &[mouse_transporte, &b.to_string()],
+            ),
+            Some(b) => tf("Mouse · {} · {}%", &[mouse_transporte, &b.to_string()]),
             None => match self.mouse.connection {
                 Connection::Receiver => t("Mouse · receptor 2,4 GHz").into(),
                 Connection::Cable => t("Mouse · cabo USB-C").into(),
@@ -3863,16 +3941,16 @@ impl Perin {
                             .child(
                                 botao(t("Enviar imagem"), true)
                                     .id("kb-tela-imagem")
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.kb_enviar_imagem(false);
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.kb_enviar_imagem(false, window, cx);
                                         cx.notify();
                                     })),
                             )
                             .child(
                                 botao(t("Enviar GIF"), false)
                                     .id("kb-tela-gif")
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.kb_enviar_imagem(true);
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        app.kb_enviar_imagem(true, window, cx);
                                         cx.notify();
                                     })),
                             )
@@ -3928,6 +4006,60 @@ impl Perin {
                                     })),
                             ),
                     )
+                    .children(self.kb_imagem.as_ref().map(|envio| {
+                        let percentual = envio.percentual;
+                        let preparando = envio.preparando;
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(texto_forte(
+                                if preparando {
+                                    t("Preparando a imagem…").into()
+                                } else {
+                                    tf(
+                                        "Enviando para a tela do teclado: {}%",
+                                        &[&percentual.to_string()],
+                                    )
+                                },
+                                13.0,
+                                ACENTO_CLARO,
+                            ))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(px(8.0))
+                                    .rounded_full()
+                                    .bg(rgb(0x1b2740))
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .rounded_full()
+                                            .bg(rgb(ACENTO))
+                                            .w(gpui::relative(
+                                                percentual as f32 / 100.0,
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                botao(t("Cancelar envio"), false)
+                                    .id("kb-tela-cancelar")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        if let Some(envio) = &app.kb_imagem {
+                                            envio.cancelado.store(
+                                                true,
+                                                std::sync::atomic::Ordering::SeqCst,
+                                            );
+                                        }
+                                        app.notice = Some((
+                                            Some(Device::Keyboard),
+                                            true,
+                                            t("Cancelando o envio…").into(),
+                                        ));
+                                        cx.notify();
+                                    })),
+                            )
+                    }))
                     .child(item_linha(
                         t("Mostrar na tela"),
                         t(self.kb_screen_label),
@@ -3949,44 +4081,122 @@ impl Perin {
             )))
     }
 
-    fn kb_enviar_imagem(&mut self, gif: bool) {
+    /// Enviar imagem sem travar a interface: seletor de arquivos
+    /// assíncrono com a janela do Perin como pai, para o diálogo
+    /// nunca abrir escondido atrás dela com o programa parecendo
+    /// travado; leitura e decodificação fora da thread da
+    /// interface, com tamanho conferido e erro com motivo; envio
+    /// na thread do teclado com progresso e cancelamento. Antes
+    /// tudo isso rodava aqui dentro, no clique, e imagem grande
+    /// ou GIF com muitos quadros congelava a janela.
+    fn kb_enviar_imagem(&mut self, gif: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kb_imagem.is_some() {
+            self.notice = Some((
+                Some(Device::Keyboard),
+                false,
+                t("Já há um envio de imagem em andamento. Cancele ou espere terminar.").into(),
+            ));
+            return;
+        }
         #[cfg(windows)]
         {
-            let dialogo = rfd::FileDialog::new();
+            let (progresso_tx, progresso_rx) = std::sync::mpsc::channel::<k86::ProgressoImagem>();
+            let cancelado = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            self.kb_imagem = Some(EnvioImagem {
+                percentual: 0,
+                preparando: true,
+                progresso_rx,
+                cancelado: cancelado.clone(),
+            });
+            self.kb_screen_label = if gif { "GIF" } else { "imagem" };
+            self.notice = Some((
+                Some(Device::Keyboard),
+                true,
+                t("Preparando a imagem…").into(),
+            ));
+            let dialogo = rfd::AsyncFileDialog::new().set_parent(window);
             let dialogo = if gif {
                 dialogo.add_filter("GIF", &["gif"])
             } else {
                 dialogo.add_filter(t("Imagem"), &["png", "gif", "bmp"])
             };
-            if let Some(path) = dialogo.pick_file() {
-                self.kb_screen_label = if gif { "GIF" } else { "imagem" };
-                // Decodifica aqui para o erro aparecer na tela com
-                // motivo, em vez de sumir numa thread.
-                match std::fs::read(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|bytes| quadros_para_tela(&bytes))
-                {
-                    Ok((frames, atraso)) => {
-                        self.kb_send(
-                            k86::Command::ScreenImage {
-                                frames,
-                                frame_delay: atraso,
-                            },
-                            "Enviando para a tela do teclado…",
-                        );
-                    }
-                    Err(_) => {
-                        self.notice = Some((Some(Device::Keyboard), false,
-                            t("Não consegui converter essa imagem. Envie PNG, GIF ou BMP; JPG ainda não entra.")
-                                .into(),
+            cx.spawn(async move |this, cx| {
+                let escolhido = dialogo.pick_file().await;
+                let Some(arquivo) = escolhido else {
+                    let _ = this.update(cx, |app, cx| {
+                        app.kb_imagem = None;
+                        app.notice = Some((
+                            Some(Device::Keyboard),
+                            true,
+                            t("Envio cancelado. Nenhuma imagem foi enviada.").into(),
                         ));
+                        cx.notify();
+                    });
+                    return;
+                };
+                let caminho = arquivo.path().to_path_buf();
+                // Ler e decodificar fora da interface: PNG grande
+                // e GIF com muitos quadros levam tempo de verdade.
+                let convertido = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let bytes = std::fs::read(&caminho)
+                            .map_err(|e| format!("não consegui ler o arquivo: {e}"))?;
+                        if bytes.len() > 32 * 1024 * 1024 {
+                            return Err(
+                                "arquivo acima de 32 MiB, grande demais para a telinha"
+                                    .to_string(),
+                            );
+                        }
+                        quadros_para_tela(&bytes)
+                    })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    if cancelado.load(std::sync::atomic::Ordering::SeqCst) {
+                        app.kb_imagem = None;
+                        app.notice = Some((
+                            Some(Device::Keyboard),
+                            true,
+                            t("Envio cancelado. Nenhuma imagem foi enviada.").into(),
+                        ));
+                        cx.notify();
+                        return;
                     }
-                }
-            }
+                    match convertido {
+                        Ok((frames, atraso)) => {
+                            if let Some(envio) = &mut app.kb_imagem {
+                                envio.preparando = false;
+                            }
+                            app.kb_send(
+                                k86::Command::ScreenImage {
+                                    frames,
+                                    frame_delay: atraso,
+                                    progresso: Some(progresso_tx),
+                                    cancelado: cancelado.clone(),
+                                },
+                                "Enviando para a tela do teclado…",
+                            );
+                        }
+                        Err(motivo) => {
+                            app.kb_imagem = None;
+                            app.notice = Some((
+                                Some(Device::Keyboard),
+                                false,
+                                tf(
+                                    "Não consegui converter essa imagem: {}. Envie PNG, GIF ou BMP; JPG ainda não entra.",
+                                    &[&motivo],
+                                ),
+                            ));
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         #[cfg(not(windows))]
         {
-            let _ = gif;
+            let _ = (gif, window, cx);
             self.notice = Some((
                 Some(Device::Keyboard),
                 false,
@@ -4762,8 +4972,12 @@ impl Perin {
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ = clip.set_text(format!(
-                                                "mouse:\n{}\n\nteclado:\n{}\n\n{}",
+                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}",
+                                                app.mouse.connection,
+                                                app.mouse.cable_present,
+                                                app.mouse.receiver_present,
                                                 app.mouse.diagnostic,
+                                                app.kb.transport,
                                                 app.kb.diagnostic,
                                                 diagnostico_janelas()
                                             ));
@@ -4884,6 +5098,144 @@ static VISIBILIDADE_DESEJADA: std::sync::atomic::AtomicBool =
 static HWND_ATUAL: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 #[cfg(windows)]
 static EVENTO_MOSTRAR: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Janela nasceu escondida no início minimizado: a primeira
+/// restauração centra no tamanho do layout, porque o GPUI ainda
+/// não aplicou tamanho e posição dela.
+#[cfg(windows)]
+static NASCEU_ESCONDIDA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+static PLACEMENT_PRONTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Métricas da tela na última vigia, largura, altura e DPI:
+/// mudança nelas com a janela escondida é o sair e voltar pelo
+/// Nightjar, e a moldura do DWM é refeita na hora.
+#[cfg(windows)]
+static METRICAS_TELA: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+/// Até quando a varredura de auxiliares roda com a janela
+/// visível: só nos primeiros segundos, para nunca esconder o
+/// seletor de arquivos nem outro diálogo aberto depois.
+#[cfg(windows)]
+static AUXILIARES_ATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Tamanho lógico da área cliente, o tamanho do layout.
+const JANELA_LARGURA: f32 = 1024.0;
+const JANELA_ALTURA: f32 = 680.0;
+
+/// Área cliente alvo em pixels físicos na escala da tela.
+/// Função pura para testar sem janela.
+fn tamanho_cliente_alvo(dpi: u32) -> (i32, i32) {
+    let escala = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    (
+        (JANELA_LARGURA * escala).round() as i32,
+        (JANELA_ALTURA * escala).round() as i32,
+    )
+}
+
+/// Correção da área cliente: devolve posição e tamanho novos da
+/// janela inteira quando o cliente está fora do alvo por mais de
+/// um pixel, e nada quando já está certo. Cliente menor corta
+/// cartão na direita, cliente maior deixa faixa transparente
+/// dentro da janela, a moldura fantasma de 1026 por 712.
+/// Função pura para testar sem janela.
+fn correcao_cliente(
+    janela: [i32; 4],
+    cliente: (i32, i32),
+    dpi: u32,
+) -> Option<(i32, i32, i32, i32)> {
+    let (alvo_l, alvo_a) = tamanho_cliente_alvo(dpi);
+    let dif_l = alvo_l - cliente.0;
+    let dif_a = alvo_a - cliente.1;
+    if dif_l.abs() <= 1 && dif_a.abs() <= 1 {
+        return None;
+    }
+    Some((
+        janela[0] - dif_l / 2,
+        janela[1] - dif_a / 2,
+        (janela[2] - janela[0]) + dif_l,
+        (janela[3] - janela[1]) + dif_a,
+    ))
+}
+
+/// Posição e tamanho para centrar a janela na tela com a área
+/// cliente no alvo mais a moldura medida na janela real, barra
+/// de título e bordas. Usar o tamanho do layout como tamanho da
+/// janela encolhia o cliente e cortava o conteúdo. Função pura.
+fn janela_centrada(tela: (i32, i32), dpi: u32, moldura: (i32, i32)) -> (i32, i32, i32, i32) {
+    let (cliente_l, cliente_a) = tamanho_cliente_alvo(dpi);
+    let largura = cliente_l + moldura.0.max(0);
+    let altura = cliente_a + moldura.1.max(0);
+    (
+        ((tela.0 - largura) / 2).max(0),
+        ((tela.1 - altura) / 2).max(0),
+        largura,
+        altura,
+    )
+}
+
+/// Janela degenerada ou fora da tela depois de restaurar:
+/// tamanho quase zero, posição de minimizada ou retângulo sem
+/// interseção com a tela. Função pura para testar.
+fn janela_fora_da_tela(rect: [i32; 4], tela: (i32, i32)) -> bool {
+    rect[2] - rect[0] < 100
+        || rect[3] - rect[1] < 100
+        || rect[2] <= 0
+        || rect[3] <= 0
+        || rect[0] >= tela.0
+        || rect[1] >= tela.1
+}
+
+/// Auxiliar que pode ficar visível: só o popup do menu da
+/// bandeja e a janela dona do ícone, e só em tamanho de menu e
+/// de dono de ícone. Exceção permanente por título saiu: janela
+/// chamada Perin que não é a principal é auxiliar e some, e
+/// moldura grande com classe de menu ou de bandeja também some.
+/// Função pura para testar.
+fn auxiliar_permitido(classe: &str, largura: i32, altura: i32) -> bool {
+    match classe {
+        // Diálogo do sistema, seletor de arquivos e caixa de
+        // mensagem: nunca esconder, senão o programa parece
+        // travado esperando um diálogo invisível.
+        "#32770" => true,
+        "#32768" => largura <= 512 && altura <= 512,
+        "tray_icon_app" => largura <= 128 && altura <= 128,
+        _ => false,
+    }
+}
+
+/// Decisão pura da vigia de visibilidade: o que fazer com a
+/// janela principal neste poll, a partir do desejado, do estado
+/// real e das métricas da tela. Minimizar com fechar para a
+/// bandeja ligado e ícone presente vira esconder de verdade,
+/// que era a metade que faltava: minimizada, a janela seguia
+/// desejada visível e a moldura transparente ficava na tela.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AcaoJanela {
+    Nada,
+    Esconder,
+    CorrigirCliente,
+}
+
+fn acao_janela(
+    desejada: bool,
+    visivel: bool,
+    minimizada: bool,
+    fechar_para_bandeja: bool,
+    tem_bandeja: bool,
+    metricas_mudaram: bool,
+) -> AcaoJanela {
+    if !desejada {
+        if visivel || minimizada || metricas_mudaram {
+            AcaoJanela::Esconder
+        } else {
+            AcaoJanela::Nada
+        }
+    } else if minimizada && fechar_para_bandeja && tem_bandeja {
+        AcaoJanela::Esconder
+    } else if visivel && !minimizada {
+        AcaoJanela::CorrigirCliente
+    } else {
+        AcaoJanela::Nada
+    }
+}
 
 fn visibilidade_desejada() -> bool {
     VISIBILIDADE_DESEJADA.load(std::sync::atomic::Ordering::SeqCst)
@@ -4912,7 +5264,13 @@ mod win {
         pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
         pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
         pub fn IsWindowVisible(hwnd: Hwnd) -> i32;
+        pub fn IsIconic(hwnd: Hwnd) -> i32;
         pub fn GetWindowRect(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        pub fn GetClientRect(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
+        pub fn GetDpiForWindow(hwnd: Hwnd) -> u32;
+        pub fn GetSystemMetrics(indice: i32) -> i32;
+        pub fn BringWindowToTop(hwnd: Hwnd) -> i32;
+        pub fn SetFocus(hwnd: Hwnd) -> Hwnd;
         pub fn FindWindowW(class: *const u16, title: *const u16) -> Hwnd;
     }
     #[link(name = "kernel32")]
@@ -5375,24 +5733,23 @@ fn instancia_unica() {
             return;
         }
         registrar_abertura("segunda abertura, sinalizando a existente");
-        if evento != 0 {
-            win::SetEvent(evento);
-        }
-        for _ in 0..40 {
+        // Só sinaliza: quem mostra é o processo existente, pelo
+        // mostrar_janela completo, com estilo da barra de
+        // tarefas, moldura do DWM, área cliente e visibilidade
+        // desejada. Mostrar direto daqui com SW_RESTORE e
+        // SW_SHOW ressuscitava a janela sem nada disso e a
+        // moldura fantasma voltava junto.
+        for _ in 0..60 {
+            if evento != 0 {
+                win::SetEvent(evento);
+            }
             for titulo_texto in ["Perin", "GearFree"] {
                 let titulo = wide(titulo_texto);
                 let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
-                if hwnd != 0 {
-                    if evento != 0 {
-                        win::SetEvent(evento);
-                    }
-                    win::ShowWindow(hwnd, 9); // SW_RESTORE
-                    win::ShowWindow(hwnd, 5); // SW_SHOW
+                if hwnd != 0 && win::IsWindowVisible(hwnd) != 0 && win::IsIconic(hwnd) == 0 {
                     win::SetForegroundWindow(hwnd);
-                    if win::IsWindowVisible(hwnd) != 0 {
-                        registrar_abertura("janela existente visivel, encerrando a segunda");
-                        std::process::exit(0);
-                    }
+                    registrar_abertura("janela existente visivel, encerrando a segunda");
+                    std::process::exit(0);
                 }
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -5412,22 +5769,142 @@ fn sinal_mostrar_pendente() -> bool {
     unsafe { win::WaitForSingleObject(evento, 0) == 0 }
 }
 
-/// Vigia da visibilidade desejada: se algo mostrou a janela sem
-/// pedido, mudança de tela do GPUI ao sair e voltar pelo
-/// Nightjar por exemplo, reesconde na hora e registra.
+/// Métricas da tela empacotadas para comparar entre polls.
 #[cfg(windows)]
-fn vigia_visibilidade() {
-    if visibilidade_desejada() {
-        return;
+fn metricas_tela(hwnd: isize) -> i64 {
+    unsafe {
+        let largura = win::GetSystemMetrics(0) as i64;
+        let altura = win::GetSystemMetrics(1) as i64;
+        let dpi = win::GetDpiForWindow(hwnd) as i64;
+        (largura << 32) | (altura << 16) | dpi
     }
+}
+
+/// Tira ou devolve o botão da barra de tarefas: escondida, a
+/// janela vira janela de ferramenta sem botão; mostrada, volta
+/// a janela de aplicativo. Sem isso, esconder deixava presença
+/// na barra e na moldura do DWM. O SWP_FRAMECHANGED aplica o
+/// estilo novo na hora.
+#[cfg(windows)]
+fn ajustar_barra_tarefas(hwnd: isize, mostrar: bool) {
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    unsafe {
+        let atual = win::GetWindowLongPtrW(hwnd, -20);
+        let novo = if mostrar {
+            (atual & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW
+        } else {
+            (atual | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW
+        };
+        if novo != atual {
+            win::SetWindowLongPtrW(hwnd, -20, novo);
+            win::SetWindowPos(
+                hwnd,
+                0,
+                0,
+                0,
+                0,
+                0,
+                // SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                // SWP_NOACTIVATE | SWP_FRAMECHANGED
+                0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020,
+            );
+        }
+    }
+}
+
+/// Moldura do DWM ligada ou desligada: desligada tira sombra e
+/// renderização da moldura da janela escondida.
+#[cfg(windows)]
+fn politica_moldura_dwm(hwnd: isize, renderizar: bool) {
+    let politica: i32 = if renderizar { 0 } else { 1 };
+    unsafe {
+        win::DwmSetWindowAttribute(
+            hwnd,
+            2, // DWMWA_NCRENDERING_POLICY
+            &politica as *const i32 as *const u8,
+            4,
+        );
+    }
+}
+
+/// Garante a área cliente em 1024 por 680 lógicos na escala da
+/// tela, medindo janela e cliente reais. Idempotente: certo,
+/// não mexe. Cobre nascimento escondido, restauração da bandeja
+/// e troca de monitor com outra escala.
+#[cfg(windows)]
+fn corrigir_tamanho_cliente(hwnd: isize) {
+    unsafe {
+        if hwnd == 0 || win::IsWindowVisible(hwnd) == 0 || win::IsIconic(hwnd) != 0 {
+            return;
+        }
+        let mut janela = [0i32; 4];
+        let mut cliente = [0i32; 4];
+        if win::GetWindowRect(hwnd, &mut janela) == 0 || win::GetClientRect(hwnd, &mut cliente) == 0
+        {
+            return;
+        }
+        let dpi = win::GetDpiForWindow(hwnd);
+        if let Some((x, y, largura, altura)) = correcao_cliente(
+            janela,
+            (cliente[2] - cliente[0], cliente[3] - cliente[1]),
+            dpi,
+        ) {
+            // Sem ativar e sem mudar a ordem das janelas.
+            win::SetWindowPos(hwnd, 0, x, y, largura, altura, 0x0004 | 0x0010);
+        }
+    }
+}
+
+/// Vigia da visibilidade desejada, a cada poll: janela escondida
+/// que apareceu sem pedido, minimizada ou visível, reesconde;
+/// mudança de métricas da tela com a janela escondida refaz o
+/// esconder para a moldura do DWM não ficar sobre a área de
+/// trabalho mesmo sem WS_VISIBLE; minimizar pelo botão com
+/// fechar para a bandeja ligado e ícone presente converte em
+/// esconder de verdade; visível e normal, corrige a área
+/// cliente. Sem ícone na bandeja, minimizar fica minimizado,
+/// para nunca prender a janela sem volta.
+#[cfg(windows)]
+fn vigia_visibilidade(tem_bandeja: bool) {
     let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
     if hwnd == 0 {
         return;
     }
-    let visivel = unsafe { win::IsWindowVisible(hwnd) != 0 };
-    if visivel {
-        registrar_abertura("janela apareceu sem pedido na bandeja, reescondendo");
-        mostrar_janela(false);
+    let metricas = metricas_tela(hwnd);
+    let anteriores = METRICAS_TELA.swap(metricas, std::sync::atomic::Ordering::SeqCst);
+    let metricas_mudaram = anteriores != 0 && anteriores != metricas;
+    let (visivel, minimizada) =
+        unsafe { (win::IsWindowVisible(hwnd) != 0, win::IsIconic(hwnd) != 0) };
+    let desejada = visibilidade_desejada();
+    match acao_janela(
+        desejada,
+        visivel,
+        minimizada,
+        CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::SeqCst),
+        tem_bandeja,
+        metricas_mudaram,
+    ) {
+        AcaoJanela::Esconder => {
+            if !desejada && (visivel || minimizada) {
+                registrar_abertura("janela apareceu sem pedido na bandeja, reescondendo");
+            } else if !desejada && metricas_mudaram {
+                registrar_abertura("tela mudou com a janela na bandeja, refazendo o esconder");
+            } else if desejada && minimizada {
+                registrar_abertura("minimizar convertido em fechar para a bandeja");
+            }
+            mostrar_janela(false);
+        }
+        AcaoJanela::CorrigirCliente => corrigir_tamanho_cliente(hwnd),
+        AcaoJanela::Nada => {}
+    }
+    // Auxiliares: com a janela escondida, varre sempre; visível,
+    // só nos primeiros segundos, para diálogo aberto depois
+    // nunca sumir pela varredura.
+    if !visibilidade_desejada()
+        || now_secs() <= AUXILIARES_ATE.load(std::sync::atomic::Ordering::SeqCst)
+    {
+        esconder_auxiliares();
     }
 }
 
@@ -5519,11 +5996,11 @@ fn diagnostico_janelas() -> String {
 
 /// Esconde toda janela visível do processo que não seja a
 /// principal: auxiliar do GPUI não pode deixar moldura
-/// transparente sobre a área de trabalho. O menu da bandeja
-/// fica fora: a classe #32768 é o popup do menu e a
-/// tray_icon_app é a janela dona do ícone; esconder qualquer
-/// uma fecha o menu da bandeja na hora, que era o erro da
-/// 1.2.4 com o botão direito.
+/// transparente sobre a área de trabalho. Só o popup do menu da
+/// bandeja e a janela dona do ícone ficam, em tamanho de menu e
+/// de dono de ícone, porque esconder qualquer um fecha o menu
+/// ou mata o ícone. Título não é exceção: outra janela chamada
+/// Perin é auxiliar e some.
 #[cfg(windows)]
 fn esconder_auxiliares() {
     let principal = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
@@ -5533,31 +6010,18 @@ fn esconder_auxiliares() {
         return;
     }
     for j in listar_janelas() {
-        if j.hwnd == principal
-            || !j.visivel
-            || j.titulo == "Perin"
-            || j.titulo == "GearFree"
-            || j.classe == "#32768"
-            || j.classe == "tray_icon_app"
-        {
+        if j.hwnd == principal || !j.visivel {
             continue;
         }
-        if j.rect[2] - j.rect[0] <= 0 || j.rect[3] - j.rect[1] <= 0 {
+        let largura = j.rect[2] - j.rect[0];
+        let altura = j.rect[3] - j.rect[1];
+        if largura <= 0 || altura <= 0 || auxiliar_permitido(&j.classe, largura, altura) {
             continue;
         }
+        ajustar_barra_tarefas(j.hwnd, false);
+        politica_moldura_dwm(j.hwnd, false);
         unsafe {
-            // WS_EX_TOOLWINDOW e DWM sem renderização de moldura
-            // tiram sombra e presença na barra de tarefas.
-            let ex = win::GetWindowLongPtrW(j.hwnd, -20);
-            win::SetWindowLongPtrW(j.hwnd, -20, ex | 0x80);
-            let politica: i32 = 1; // DWMNCRP_DISABLED
-            win::DwmSetWindowAttribute(
-                j.hwnd,
-                2, // DWMWA_NCRENDERING_POLICY
-                &politica as *const i32 as *const u8,
-                4,
-            );
-            win::ShowWindow(j.hwnd, 0);
+            win::ShowWindow(j.hwnd, 0); // SW_HIDE
             win::SetWindowPos(
                 j.hwnd,
                 0,
@@ -5565,6 +6029,8 @@ fn esconder_auxiliares() {
                 0,
                 0,
                 0,
+                // SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE |
+                // SWP_NOSIZE | SWP_NOZORDER
                 0x0080 | 0x0010 | 0x0002 | 0x0001 | 0x0004,
             );
         }
@@ -5577,13 +6043,54 @@ fn mostrar_janela(mostrar: bool) {
     let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
     if hwnd != 0 {
         unsafe {
-            let politica: i32 = if mostrar { 0 } else { 1 };
-            win::DwmSetWindowAttribute(hwnd, 2, &politica as *const i32 as *const u8, 4);
             if mostrar {
-                win::ShowWindow(hwnd, 9); // SW_RESTORE
-            }
-            win::ShowWindow(hwnd, if mostrar { 5 } else { 0 });
-            if !mostrar {
+                // Estilo de aplicativo e moldura de volta antes
+                // de mostrar, para nascer com botão na barra e
+                // sombra certa.
+                ajustar_barra_tarefas(hwnd, true);
+                politica_moldura_dwm(hwnd, true);
+                if win::IsIconic(hwnd) != 0 {
+                    win::ShowWindow(hwnd, 9); // SW_RESTORE
+                } else {
+                    win::ShowWindow(hwnd, 5); // SW_SHOW
+                }
+                // Primeira restauração de janela que nasceu
+                // escondida, ou janela degenerada e fora da
+                // tela: centra com a área cliente no tamanho do
+                // layout mais a moldura medida na janela real.
+                let mut janela = [0i32; 4];
+                let mut cliente = [0i32; 4];
+                let tela = (win::GetSystemMetrics(0), win::GetSystemMetrics(1));
+                let primeira = NASCEU_ESCONDIDA.load(std::sync::atomic::Ordering::SeqCst)
+                    && !PLACEMENT_PRONTO.swap(true, std::sync::atomic::Ordering::SeqCst);
+                if win::GetWindowRect(hwnd, &mut janela) != 0
+                    && (primeira || janela_fora_da_tela(janela, tela))
+                {
+                    let _ = win::GetClientRect(hwnd, &mut cliente);
+                    let moldura = (
+                        ((janela[2] - janela[0]) - (cliente[2] - cliente[0])).max(0),
+                        ((janela[3] - janela[1]) - (cliente[3] - cliente[1])).max(0),
+                    );
+                    let dpi = win::GetDpiForWindow(hwnd);
+                    let (x, y, largura, altura) = janela_centrada(tela, dpi, moldura);
+                    win::SetWindowPos(hwnd, 0, x, y, largura, altura, 0x0004);
+                }
+                corrigir_tamanho_cliente(hwnd);
+                // Topo temporário contorna a trava de primeiro
+                // plano do Windows sem deixar sempre no topo.
+                win::SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0002 | 0x0001);
+                win::SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0002 | 0x0001);
+                win::BringWindowToTop(hwnd);
+                win::SetForegroundWindow(hwnd);
+                win::SetFocus(hwnd);
+            } else {
+                // Estilo de ferramenta primeiro, moldura do DWM
+                // desligada, depois esconder de verdade com
+                // confirmação para o DWM redesenhar a área de
+                // trabalho sem a sombra antiga.
+                ajustar_barra_tarefas(hwnd, false);
+                politica_moldura_dwm(hwnd, false);
+                win::ShowWindow(hwnd, 0); // SW_HIDE
                 win::SetWindowPos(
                     hwnd,
                     0,
@@ -5593,8 +6100,6 @@ fn mostrar_janela(mostrar: bool) {
                     0,
                     0x0080 | 0x0010 | 0x0002 | 0x0001 | 0x0004,
                 );
-            } else {
-                win::SetForegroundWindow(hwnd);
             }
         }
     }
@@ -5646,9 +6151,16 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
             } else {
                 String::new()
             };
+            let transporte = match app.mouse.connection {
+                Connection::Receiver if app.charging() => t("receptor 2,4 GHz, carregando"),
+                Connection::Receiver => t("receptor 2,4 GHz"),
+                Connection::Cable => t("cabo USB-C, carregando"),
+                Connection::ReceiverNoLink => t("receptor sem ligação"),
+                Connection::None => t("sem ligação"),
+            };
             tf(
-                "Perin · Darmoshark M3 · {}% · {}{}",
-                &[&b.to_string(), &previsao, &antiga],
+                "Perin · Darmoshark M3 · {} · {}% · {}{}",
+                &[transporte, &b.to_string(), &previsao, &antiga],
             )
         }
         None => t("Perin · Darmoshark M3 · sem leitura de bateria").into(),
@@ -5680,9 +6192,15 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
                     Some((_, hora)) => tf(" · última leitura às {}", &[&hora_local(hora)]),
                     None => String::new(),
                 };
+                let transporte = match app.kb.transport {
+                    Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
+                    Some(k86::Transport::Cable) => t("cabo USB"),
+                    None if app.kb_battery_online => t("receptor 2,4 GHz"),
+                    None => t("sem ligação"),
+                };
                 tf(
-                    "Perin · Attack Shark K86 · {}% · {}{}",
-                    &[&b.to_string(), &previsao, &hora],
+                    "Perin · Attack Shark K86 · {} · {}% · {}{}",
+                    &[transporte, &b.to_string(), &previsao, &hora],
                 )
             }
             None if app.kb_battery_receiver && !app.kb_battery_online => {
@@ -6280,6 +6798,11 @@ fn main() {
     std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
     let start_minimized = std::env::args().any(|a| a == "--minimized");
     VISIBILIDADE_DESEJADA.store(!start_minimized, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        NASCEU_ESCONDIDA.store(start_minimized, std::sync::atomic::Ordering::SeqCst);
+        AUXILIARES_ATE.store(now_secs() + 10, std::sync::atomic::Ordering::SeqCst);
+    }
     let (settings, config_existia) = Settings::load();
     // Autocura do autostart com conferência e limpeza do legado
     // MouseFree e GearFree de pasta temporária, sempre na
@@ -6305,7 +6828,7 @@ fn main() {
                 &include_bytes!(concat!(env!("OUT_DIR"), "/Inter-Bold.otf"))[..],
             ),
         ]);
-        let bounds = Bounds::centered(None, size(px(1024.0), px(680.0)), cx);
+        let bounds = Bounds::centered(None, size(px(JANELA_LARGURA), px(JANELA_ALTURA)), cx);
         let janela = cx
             .open_window(
                 WindowOptions {
@@ -6317,7 +6840,7 @@ fn main() {
                     is_resizable: false,
                     show: !start_minimized,
                     focus: !start_minimized,
-                    window_min_size: Some(size(px(1024.0), px(680.0))),
+                    window_min_size: Some(size(px(JANELA_LARGURA), px(JANELA_ALTURA))),
                     ..Default::default()
                 },
                 |window, cx| {
@@ -6369,7 +6892,11 @@ fn main() {
                     // enquanto ninguém pediu para abrir, reesconde.
                     if !visibilidade_desejada() {
                         let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
-                        if hwnd != 0 && unsafe { win::IsWindowVisible(hwnd) } != 0 {
+                        if hwnd != 0
+                            && unsafe {
+                                win::IsWindowVisible(hwnd) != 0 || win::IsIconic(hwnd) != 0
+                            }
+                        {
                             mostrar_janela(false);
                         }
                     }
@@ -6947,14 +7474,19 @@ fn quadros_para_tela(bytes: &[u8]) -> Result<(Vec<k86::ScreenFrame>, u8), String
     if quadros.is_empty() {
         return Err("nenhum quadro na imagem".into());
     }
-    // Atraso entre quadros em centésimos, o byte cru do
-    // protocolo, a partir do atraso do GIF quando houver.
-    let atraso_ms = quadros
-        .iter()
-        .map(|q| q.delay_ms)
-        .find(|d| *d > 0)
-        .unwrap_or(100);
-    let frame_delay = (atraso_ms / 10).clamp(1, 255) as u8;
+    // Atraso entre quadros em milissegundos no byte do
+    // protocolo, como na fonte aberta: GIF manda o atraso dele
+    // limitado a 255 ms, imagem parada manda zero.
+    let frame_delay = if quadros.len() <= 1 {
+        0
+    } else {
+        quadros
+            .iter()
+            .map(|q| q.delay_ms)
+            .find(|d| *d > 0)
+            .unwrap_or(100)
+            .clamp(1, 255) as u8
+    };
     let frames = quadros.iter().take(48).map(quadro_para_tela).collect();
     Ok((frames, frame_delay))
 }
@@ -7802,5 +8334,93 @@ mod tests {
         assert!(is_newer("2.0.0", "1.2.4"));
         assert!(!is_newer("1.2.4", "1.2.4"));
         assert!(!is_newer("1.2.3", "1.2.4"));
+    }
+
+    #[test]
+    fn minimizar_vira_bandeja_e_escondida_nao_ressuscita() {
+        // Minimizar pelo botão com fechar para a bandeja e ícone
+        // presente: esconde de verdade, a metade que faltava.
+        assert_eq!(
+            acao_janela(true, true, true, true, true, false),
+            AcaoJanela::Esconder
+        );
+        // Sem ícone na bandeja, minimizar fica minimizado.
+        assert_eq!(
+            acao_janela(true, true, true, true, false, false),
+            AcaoJanela::Nada
+        );
+        // Fechar para a bandeja desligado: minimizar é do usuário.
+        assert_eq!(
+            acao_janela(true, true, true, false, true, false),
+            AcaoJanela::Nada
+        );
+        // Escondida desejada que apareceu visível ou minimizada
+        // sem pedido: reesconde.
+        assert_eq!(
+            acao_janela(false, true, false, true, true, false),
+            AcaoJanela::Esconder
+        );
+        assert_eq!(
+            acao_janela(false, true, true, true, true, false),
+            AcaoJanela::Esconder
+        );
+        // Escondida e invisível, mas a tela mudou: refaz o
+        // esconder para a moldura do DWM não ficar na área de
+        // trabalho mesmo sem janela visível.
+        assert_eq!(
+            acao_janela(false, false, false, true, true, true),
+            AcaoJanela::Esconder
+        );
+        assert_eq!(
+            acao_janela(false, false, false, true, true, false),
+            AcaoJanela::Nada
+        );
+        // Visível normal: só corrige a área cliente.
+        assert_eq!(
+            acao_janela(true, true, false, true, true, false),
+            AcaoJanela::CorrigirCliente
+        );
+    }
+
+    #[test]
+    fn area_cliente_exata_sem_faixa_transparente() {
+        assert_eq!(tamanho_cliente_alvo(96), (1024, 680));
+        assert_eq!(tamanho_cliente_alvo(144), (1536, 1020));
+        assert_eq!(tamanho_cliente_alvo(0), (1024, 680));
+        // Janela de 1026 por 712 com cliente maior que o layout
+        // pela moldura: correção encolhe para o cliente exato.
+        let janela = [100, 100, 100 + 1026, 100 + 712];
+        assert_eq!(correcao_cliente(janela, (1024, 680), 96), None);
+        assert_eq!(
+            correcao_cliente(janela, (1010, 648), 96),
+            Some((93, 84, 1040, 744))
+        );
+        // Um pixel de diferença é tolerância, não correção.
+        assert_eq!(correcao_cliente(janela, (1023, 681), 96), None);
+        // Centrada: cliente mais moldura medida, no meio da tela.
+        assert_eq!(
+            janela_centrada((1920, 1080), 96, (16, 32)),
+            (440, 184, 1040, 712)
+        );
+        assert!(janela_fora_da_tela(
+            [-32000, -32000, -31840, -31968],
+            (1920, 1080)
+        ));
+        assert!(janela_fora_da_tela([2000, 100, 3000, 800], (1920, 1080)));
+        assert!(!janela_fora_da_tela([100, 100, 1140, 812], (1920, 1080)));
+    }
+
+    #[test]
+    fn auxiliar_so_menu_e_dono_de_icone_em_tamanho_proprio() {
+        assert!(auxiliar_permitido("#32768", 220, 90));
+        assert!(auxiliar_permitido("tray_icon_app", 0, 0));
+        assert!(auxiliar_permitido("tray_icon_app", 32, 32));
+        assert!(auxiliar_permitido("#32770", 900, 600));
+        // Moldura grande não ganha exceção pela classe.
+        assert!(!auxiliar_permitido("#32768", 1026, 712));
+        assert!(!auxiliar_permitido("tray_icon_app", 1026, 712));
+        // Classe comum de auxiliar do GPUI nunca fica.
+        assert!(!auxiliar_permitido("Window Class", 1026, 712));
+        assert!(!auxiliar_permitido("", 300, 200));
     }
 }

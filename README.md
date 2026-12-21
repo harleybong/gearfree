@@ -112,6 +112,18 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.0.4
+
+Correção urgente da moldura transparente que voltava ao
+minimizar: minimizar agora esconde de verdade para a bandeja,
+com área cliente exata no tamanho do layout. Troca de método
+de conexão reconhecida ao vivo nos dois sentidos, receptor
+2,4 GHz para cabo e cabo para receptor, no mouse e no teclado,
+atualizando pílula, menu lateral e bandeja sem reabrir.
+Estatísticas da tela TFT aceitas pelo cabo, envio de imagem e
+GIF sem travar a interface, com progresso, cancelamento e
+prazo.
+
 ## Versão 2.0.3
 
 Ícone próprio do Perin sempre na bandeja, com abrir e sair,

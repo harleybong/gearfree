@@ -27,7 +27,14 @@
 //! da tela, com gravação conferida por leitura de volta. Perfil,
 //! lateral, debounce, remapeamento, macros, cor por tecla,
 //! estatísticas, imagem e apagar tela ficam pelo cabo até prova
-//! no aparelho real, e a interface diz isso por função. Família
+//! no aparelho real, e a interface diz isso por função.
+//!
+//! Tela TFT: relógio 0x28, estatísticas 0x22 e páginas de imagem
+//! 0x25 são envio sem resposta na fonte aberta, sem eco para
+//! conferir; ler depois deles devolve o eco velho do comando
+//! anterior, como o 0x8F da identificação. Só o anúncio 0xA5 e o
+//! apagar 0xAC respondem. O anúncio vai uma vez, do primeiro
+//! quadro, e as páginas de todos os quadros seguem em sequência. Família
 //! pelo receptor só pelo id do 8F, nunca pelo pid do receptor, e
 //! escrita pelo receptor só na YC3121 de id 1168.
 //!
@@ -399,7 +406,6 @@ pub struct K86State {
 /// `SetKey` com ação `action_macro(índice, tipo)`, sem comando
 /// separado. Imagem estática é `ScreenImage` com um quadro só e
 /// GIF é a lista de quadros já convertidos.
-#[derive(Clone, Debug)]
 pub enum Command {
     Refresh,
     SetLighting(Lighting),
@@ -429,10 +435,16 @@ pub enum Command {
     ScreenStats(ScreenStats),
     ScreenImage {
         frames: Vec<ScreenFrame>,
-        /// Byte de atraso entre quadros, cru como documentado.
-        /// A unidade não está fechada na documentação, então quem
-        /// chama manda o byte e a tela não promete milissegundos.
+        /// Atraso entre quadros em milissegundos, 1 a 255 no
+        /// byte do protocolo; imagem parada manda zero.
         frame_delay: u8,
+        /// Progresso página a página para a interface mostrar
+        /// sem travar, enquanto o envio roda nesta thread.
+        progresso: Option<Sender<ProgressoImagem>>,
+        /// Cancelamento pedido na interface, conferido a cada
+        /// página: parar no meio deixa a imagem parcial na tela
+        /// e o aviso diz isso.
+        cancelado: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     ScreenErase,
 }
@@ -441,6 +453,80 @@ pub struct Report {
     pub state: K86State,
     /// Aviso para mostrar na tela: (deu certo, texto).
     pub notice: Option<(bool, String)>,
+    /// Verdadeiro nos comandos de tela: eles não relêem a foto
+    /// completa do teclado depois, então a interface mantém o
+    /// estado que já tinha em vez de trocar pelo vazio daqui.
+    /// Relêer tudo a cada estatística de 5 segundos saturava a
+    /// thread do teclado e enfileirava o envio de imagem atrás
+    /// de leituras pesadas.
+    pub manter_estado: bool,
+}
+
+/// Vigia de troca de transporte ao vivo, lógica pura: observa a
+/// assinatura de presença, cabo e receptor enumerados no USB, e
+/// só dispara leitura nova quando a assinatura muda e fica
+/// estável em duas observações seguidas. Troca de chave ou de
+/// cabo enumera e desenumera por instantes, e disparar na
+/// primeira observação leria o aparelho no meio da troca. Vale
+/// nos dois sentidos, receptor para cabo e cabo para receptor,
+/// e também para plugar e desplugar o cabo carregando.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VigiaTransporte {
+    confirmado: Option<(bool, bool)>,
+    candidato: Option<(bool, bool)>,
+}
+
+impl VigiaTransporte {
+    /// Registra a assinatura sem disparar, depois de uma leitura
+    /// completa que já reflete o estado atual.
+    pub fn confirmar(&mut self, assinatura: (bool, bool)) {
+        self.confirmado = Some(assinatura);
+        self.candidato = None;
+    }
+
+    /// Observa a assinatura da sonda. Verdadeiro uma única vez,
+    /// quando a troca estabilizou e pede leitura nova.
+    pub fn observar(&mut self, assinatura: (bool, bool)) -> bool {
+        match self.confirmado {
+            None => {
+                self.confirmado = Some(assinatura);
+                false
+            }
+            Some(atual) if atual == assinatura => {
+                self.candidato = None;
+                false
+            }
+            Some(_) => {
+                if self.candidato == Some(assinatura) {
+                    self.confirmar(assinatura);
+                    true
+                } else {
+                    self.candidato = Some(assinatura);
+                    false
+                }
+            }
+        }
+    }
+}
+
+/// Progresso do envio de imagem ou GIF para a tela TFT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgressoImagem {
+    pub quadro: usize,
+    pub quadros: usize,
+    pub pagina: usize,
+    pub paginas: usize,
+}
+
+impl ProgressoImagem {
+    /// Percentual de 0 a 100 pelo total de páginas de todos os
+    /// quadros, função pura para testar sem teclado.
+    pub fn percentual(&self) -> u8 {
+        let total = self.quadros.max(1) * self.paginas.max(1);
+        let feito =
+            self.quadro.min(self.quadros) * self.paginas.max(1) + self.pagina.min(self.paginas);
+        ((feito * 100) / total).min(100) as u8
+    }
 }
 
 /// Slots documentados da YC3121: índice e nome da tecla física.
@@ -1203,11 +1289,21 @@ fn screen_announce_packet(
     packet[4] = (len & 0xFF) as u8;
     packet[5] = ((len >> 8) & 0xFF) as u8;
     packet[6] = 0;
-    put_u16_le(&mut packet, 8, 0);
-    put_u16_le(&mut packet, 10, 0);
-    put_u16_le(&mut packet, 12, frame.width);
-    put_u16_le(&mut packet, 14, frame.height);
-    put_u16_le(&mut packet, 16, (len >> 16) as u16);
+    // Caixa da imagem na fonte aberta: esquerda, topo, direita e
+    // baixo com o byte baixo nos bytes 8 a 11 e o alto nos 12 a
+    // 15. Quadro inteiro: esquerda e topo zero, direita e baixo
+    // no tamanho do quadro. Gravar largura e altura como u16 nos
+    // bytes 12 e 14 punha a caixa errada no fio.
+    packet[8] = 0;
+    packet[9] = 0;
+    packet[10] = (frame.width & 0xFF) as u8;
+    packet[11] = (frame.height & 0xFF) as u8;
+    packet[12] = (frame.width >> 8) as u8;
+    packet[13] = (frame.height >> 8) as u8;
+    packet[14] = 0;
+    packet[15] = 0;
+    packet[16] = ((len >> 16) & 0xFF) as u8;
+    packet[17] = ((len >> 24) & 0xFF) as u8;
     with_bit7(packet)
 }
 
@@ -1285,10 +1381,19 @@ fn hex(bytes: &[u8]) -> String {
 /// Envia um pacote como relatório de recurso com report ID 0:
 /// buffer de 65 bytes, 0x00 na frente e o pacote de 64 atrás.
 fn send_packet(dev: &HidDevice, packet: &Packet) -> Result<(), String> {
+    send_packet_com_pausa(dev, packet, PAUSE_MS)
+}
+
+/// Envio com pausa escolhida: página de imagem 0x25 espera só
+/// 1 ms antes de cada envio na fonte aberta, sem ler resposta.
+/// Com a pausa comum de 10 ms e leitura de eco a cada página,
+/// um quadro de 1158 páginas levava dezenas de segundos e o
+/// programa parecia travado.
+fn send_packet_com_pausa(dev: &HidDevice, packet: &Packet, pausa_ms: u64) -> Result<(), String> {
     let mut buf = [0u8; PACKET_LEN + 1];
     buf[0] = 0;
     buf[1..].copy_from_slice(packet);
-    pause();
+    std::thread::sleep(Duration::from_millis(pausa_ms));
     dev.send_feature_report(&buf)
         .map(|_| ())
         .map_err(|e| format!("envio falhou: {e}"))
@@ -1452,11 +1557,14 @@ impl Session {
         }
     }
 
-    /// Envio sem esperar eco, para comando que não responde pelo
-    /// receptor. No cabo mantém a transação com eco de sempre.
+    /// Envio sem esperar eco, para comando que a fonte aberta
+    /// mostra sem resposta: relógio 0x28 e estatísticas 0x22.
+    /// Ler depois deles devolve o eco velho do comando anterior,
+    /// o 0x8F da identificação, e dar isso como recusa era o erro
+    /// das estatísticas na tela. No receptor, envio pela ponte.
     fn send_only(&self, packet: &Packet) -> Result<(), String> {
         match self.transport {
-            Transport::Cable => transact(&self.dev, packet).map(|_| ()),
+            Transport::Cable => send_packet(&self.dev, packet),
             Transport::Receiver => receiver_send(&self.dev, packet, &self.receiver_ready),
         }
     }
@@ -2663,8 +2771,12 @@ fn screen_stats(stats: ScreenStats) -> OpOutcome {
     if let Err(e) = session.require_cable("As estatísticas da tela") {
         return OpOutcome::fail(e);
     }
-    match transact(&session.dev, &screen_stats_packet(&stats)) {
-        Ok(_) => OpOutcome::new(
+    // Estatísticas 0x22 não respondem: a fonte aberta só envia,
+    // a cada 600 ms no máximo no programa original. A resposta
+    // 00 8F 90 04 vista no aparelho real era o eco velho da
+    // identificação 0x8F ainda no buffer, não recusa da tela.
+    match session.send_only(&screen_stats_packet(&stats)) {
+        Ok(()) => OpOutcome::new(
             true,
             "Estatísticas enviadas para a tela do teclado. Não há leitura de volta para conferir."
                 .into(),
@@ -2673,7 +2785,41 @@ fn screen_stats(stats: ScreenStats) -> OpOutcome {
     }
 }
 
-fn screen_image(frames: Vec<ScreenFrame>, frame_delay: u8) -> OpOutcome {
+/// Prazo total do envio de imagem: base para abrir e anunciar,
+/// mais folga por quadro bem acima do ritmo da fonte aberta,
+/// cerca de 1,2 s por quadro cheio a 1 ms por página. Passou
+/// disso, o envio para com motivo em vez de prender a thread do
+/// teclado para sempre. Função pura para testar.
+fn prazo_imagem(quadros: usize) -> Duration {
+    Duration::from_secs(15 + 5 * quadros.max(1) as u64)
+}
+
+/// Decisão pura a cada página do envio: seguir, parar por
+/// cancelamento ou parar por prazo. Separada para testar a
+/// lógica sem teclado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PassoImagem {
+    Seguir,
+    Cancelado,
+    PrazoEsgotado,
+}
+
+fn passo_imagem(cancelado: bool, decorrido: Duration, prazo: Duration) -> PassoImagem {
+    if cancelado {
+        PassoImagem::Cancelado
+    } else if decorrido > prazo {
+        PassoImagem::PrazoEsgotado
+    } else {
+        PassoImagem::Seguir
+    }
+}
+
+fn screen_image(
+    frames: Vec<ScreenFrame>,
+    frame_delay: u8,
+    progresso: Option<Sender<ProgressoImagem>>,
+    cancelado: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> OpOutcome {
     if frames.is_empty() || frames.len() > 255 {
         return OpOutcome::fail("A imagem precisa ter de 1 a 255 quadros.".into());
     }
@@ -2703,45 +2849,70 @@ fn screen_image(frames: Vec<ScreenFrame>, frame_delay: u8) -> OpOutcome {
     if let Err(e) = session.require_cable("A imagem da tela") {
         return OpOutcome::fail(e);
     }
+    let inicio = Instant::now();
+    let prazo = prazo_imagem(frames.len());
     let count = frames.len() as u8;
-    for (index, frame) in frames.iter().enumerate() {
-        // Anuncia o quadro e repete até a tela aceitar, com o byte
-        // 1 da resposta diferente de zero, até 10 vezes a cada
-        // 100 ms. Depois espera 100 ms e manda os dados.
-        let announce = screen_announce_packet(index as u8, count, frame_delay, frame);
-        let mut accepted = false;
-        let mut last_error = String::new();
-        for _ in 0..10 {
-            match transact(&session.dev, &announce) {
-                Ok(response) => {
-                    if response[1] != 0 {
-                        accepted = true;
-                        break;
-                    }
-                }
-                Err(e) => last_error = e,
-            }
-            std::thread::sleep(Duration::from_millis(100));
+    // Anúncio uma vez só, do primeiro quadro, como na fonte
+    // aberta: imagem parada anuncia o quadro zero com contagem
+    // um, GIF anuncia contagem e atraso e as páginas de todos
+    // os quadros seguem em sequência. Anunciar cada quadro de
+    // novo reiniciava a gravação na tela a cada quadro.
+    let announce = screen_announce_packet(0, count, frame_delay, &frames[0]);
+    let mut accepted = false;
+    let mut last_error = String::new();
+    for _ in 0..10 {
+        if cancelado.load(std::sync::atomic::Ordering::SeqCst) {
+            return OpOutcome::fail(
+                "Envio cancelado antes de começar. Nada foi enviado para a tela.".into(),
+            );
         }
-        if !accepted {
-            return OpOutcome::fail(format!(
-                "A tela não aceitou o anúncio do quadro {} depois de 10 tentativas. {}{}",
-                index + 1,
-                if index == 0 {
-                    "Nada foi enviado.".to_string()
-                } else {
-                    format!("Os {} quadro(s) anteriores já tinham sido enviados.", index)
-                },
-                if last_error.is_empty() {
-                    String::new()
-                } else {
-                    format!(" Último erro: {last_error}")
+        match transact(&session.dev, &announce) {
+            Ok(response) => {
+                if response[1] == 1 {
+                    accepted = true;
+                    break;
                 }
-            ));
+                last_error = format!("resposta do anúncio com byte 1 igual a {}", response[1]);
+            }
+            Err(e) => last_error = e,
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if !accepted {
+        return OpOutcome::fail(format!(
+            "A tela não aceitou o anúncio da imagem depois de 10 tentativas. Nada foi enviado. Último erro: {last_error}"
+        ));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    for (index, frame) in frames.iter().enumerate() {
         let pages = frame.rgb565_be_col_major.len().div_ceil(PAGE_DATA);
         for page in 0..pages {
+            match passo_imagem(
+                cancelado.load(std::sync::atomic::Ordering::SeqCst),
+                inicio.elapsed(),
+                prazo,
+            ) {
+                PassoImagem::Seguir => {}
+                PassoImagem::Cancelado => {
+                    return OpOutcome::fail(format!(
+                        "Envio cancelado na página {} de {} do quadro {} de {}. A imagem pode ter ficado pela metade na tela.",
+                        page + 1,
+                        pages,
+                        index + 1,
+                        frames.len()
+                    ));
+                }
+                PassoImagem::PrazoEsgotado => {
+                    return OpOutcome::fail(format!(
+                        "Envio parado por prazo de {} segundos na página {} de {} do quadro {} de {}. A imagem pode ter ficado pela metade na tela. Confira o cabo e tente de novo.",
+                        prazo.as_secs(),
+                        page + 1,
+                        pages,
+                        index + 1,
+                        frames.len()
+                    ));
+                }
+            }
             let start = page * PAGE_DATA;
             let end = (start + PAGE_DATA).min(frame.rgb565_be_col_major.len());
             let packet = screen_data_packet(
@@ -2751,13 +2922,27 @@ fn screen_image(frames: Vec<ScreenFrame>, frame_delay: u8) -> OpOutcome {
                 page as u16,
                 &frame.rgb565_be_col_major[start..end],
             );
-            if let Err(e) = transact(&session.dev, &packet) {
+            // Página 0x25 é envio sem resposta, 1 ms antes de
+            // cada uma na fonte aberta. Esperar eco aqui, com
+            // pausa de 10 ms na ida e 10 ms na leitura, era o
+            // travamento: 1158 páginas por quadro cheio.
+            if let Err(e) = send_packet_com_pausa(&session.dev, &packet, 1) {
                 return OpOutcome::fail(format!(
                     "Parei na página {} de {} do quadro {}: {e}. A imagem pode ter ficado pela metade na tela.",
                     page + 1,
                     pages,
                     index + 1
                 ));
+            }
+            if let Some(tx) = &progresso {
+                if page % 16 == 0 || page + 1 == pages {
+                    let _ = tx.send(ProgressoImagem {
+                        quadro: index,
+                        quadros: frames.len(),
+                        pagina: page + 1,
+                        paginas: pages,
+                    });
+                }
             }
         }
     }
@@ -2806,11 +2991,23 @@ fn screen_erase() -> OpOutcome {
 }
 
 fn handle(command: Command) -> Report {
+    // Comandos de tela não relêem a foto completa depois: a
+    // estatística de 5 em 5 segundos relendo matriz e cores
+    // saturava esta thread e o envio de imagem ficava na fila
+    // atrás dela, com o programa parecendo travado.
+    let de_tela = matches!(
+        command,
+        Command::ScreenClock(_)
+            | Command::ScreenStats(_)
+            | Command::ScreenImage { .. }
+            | Command::ScreenErase
+    );
     let outcome = match command {
         Command::Refresh => {
             return Report {
                 state: refresh(),
                 notice: None,
+                manter_estado: false,
             };
         }
         Command::SetLighting(lighting) => set_lighting(false, lighting),
@@ -2836,9 +3033,21 @@ fn handle(command: Command) -> Report {
         Command::ScreenImage {
             frames,
             frame_delay,
-        } => screen_image(frames, frame_delay),
+            progresso,
+            cancelado,
+        } => screen_image(frames, frame_delay, progresso, cancelado),
         Command::ScreenErase => screen_erase(),
     };
+    if de_tela {
+        return Report {
+            state: K86State {
+                diagnostic: outcome.diagnostic,
+                ..K86State::default()
+            },
+            notice: Some(outcome.notice),
+            manter_estado: true,
+        };
+    }
     let mut state = refresh();
     if !outcome.diagnostic.is_empty() {
         state.diagnostic = format!("{}\n{}", outcome.diagnostic, state.diagnostic);
@@ -2847,6 +3056,7 @@ fn handle(command: Command) -> Report {
     Report {
         state,
         notice: Some(outcome.notice),
+        manter_estado: false,
     }
 }
 
@@ -2854,17 +3064,49 @@ fn handle(command: Command) -> Report {
 /// comando por vez, pânico contido virando relatório com aviso e
 /// leituras repetidas pendentes juntadas numa só, para a tela não
 /// enfileirar atualização atrás de atualização.
+/// Sonda leve de presença do teclado: só enumera o USB, sem
+/// abrir aparelho nem mandar comando. Cabo é pid de família,
+/// receptor é o 3151:4011. Sem hidapi, sem sonda nesta rodada.
+fn sonda_presenca() -> Option<(bool, bool)> {
+    let api = HidApi::new().ok()?;
+    let mut cabo = false;
+    let mut receptor = false;
+    for d in api.device_list().filter(|d| d.vendor_id() == VID) {
+        if Family::from_pid(d.product_id()).is_some() {
+            cabo = true;
+        }
+        if d.product_id() == PID_RECEIVER {
+            receptor = true;
+        }
+    }
+    Some((cabo, receptor))
+}
+
+/// Sobe a thread serial do K86, no mesmo padrão do mouse: um
+/// comando por vez, pânico contido virando relatório com aviso e
+/// leituras repetidas pendentes juntadas numa só, para a tela não
+/// enfileirar atualização atrás de atualização. Sem comando, a
+/// thread sonda a presença a cada segundo e meio: troca de
+/// método de conexão ao vivo, cabo para receptor e receptor
+/// para cabo, dispara leitura nova sozinha, sem reabrir o
+/// programa, e pílula, menu lateral e bandeja seguem o estado
+/// novo no próximo relatório.
 pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
     let (rep_tx, rep_rx) = std::sync::mpsc::channel::<Report>();
     std::thread::spawn(move || {
         let mut pending: Option<Command> = None;
+        let mut vigia = VigiaTransporte::default();
         loop {
             let command = match pending.take() {
                 Some(command) => command,
-                None => match cmd_rx.recv() {
+                None => match cmd_rx.recv_timeout(Duration::from_millis(1500)) {
                     Ok(command) => command,
-                    Err(_) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match sonda_presenca() {
+                        Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
+                        _ => continue,
+                    },
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 },
             };
             if matches!(command, Command::Refresh) {
@@ -2879,6 +3121,10 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
                     }
                 }
             }
+            // Assinatura de antes da leitura: troca de conexão
+            // durante uma leitura longa continua diferente dela
+            // e a sonda dispara a leitura nova depois.
+            let assinatura_antes = sonda_presenca();
             let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(command)))
                 .unwrap_or_else(|_| Report {
                     state: K86State {
@@ -2889,9 +3135,16 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
                         false,
                         "A leitura do teclado falhou e foi contida. Tente de novo.".into(),
                     )),
+                    manter_estado: true,
                 });
             if rep_tx.send(report).is_err() {
                 break;
+            }
+            // A leitura que acabou de sair já reflete a presença
+            // atual: confirma a assinatura para a sonda só
+            // disparar na próxima troca de verdade.
+            if let Some(assinatura) = assinatura_antes {
+                vigia.confirmar(assinatura);
             }
         }
     });
@@ -3222,9 +3475,12 @@ mod tests {
         let len = 240u32 * 135 * 2;
         assert_eq!(packet[4], (len & 0xFF) as u8);
         assert_eq!(packet[5], ((len >> 8) & 0xFF) as u8);
-        assert_eq!(get_u16_le(&packet, 12), 240);
-        assert_eq!(get_u16_le(&packet, 14), 135);
-        assert_eq!(get_u16_le(&packet, 16), (len >> 16) as u16);
+        // Caixa na fonte aberta: byte baixo de esquerda, topo,
+        // direita e baixo nos bytes 8 a 11, alto nos 12 a 15.
+        assert_eq!(&packet[8..12], &[0, 0, 240, 135]);
+        assert_eq!(&packet[12..16], &[0, 0, 0, 0]);
+        assert_eq!(packet[16], ((len >> 16) & 0xFF) as u8);
+        assert_eq!(packet[17], ((len >> 24) & 0xFF) as u8);
 
         let packet = screen_data_packet(0, 1, 5, 0x0102, &[7u8; 56]);
         assert_eq!(&packet[0..4], &[0x25, 0, 1, 5]);
@@ -3568,6 +3824,89 @@ mod tests {
                 .unwrap()
                 .keyboard_battery,
             72
+        );
+    }
+
+    #[test]
+    fn troca_de_transporte_ao_vivo_nos_dois_sentidos() {
+        // Assinatura é cabo, receptor. Começa no receptor.
+        let mut vigia = VigiaTransporte::default();
+        assert!(!vigia.observar((false, true)));
+        assert!(!vigia.observar((false, true)));
+        // Pluga o cabo e troca para cabo: primeira observação é
+        // candidata, segunda estável dispara a leitura nova.
+        assert!(!vigia.observar((true, true)));
+        assert!(vigia.observar((true, true)));
+        assert!(!vigia.observar((true, true)));
+        // Despluga e volta para o receptor: mesmo caminho.
+        assert!(!vigia.observar((false, true)));
+        assert!(vigia.observar((false, true)));
+        // Cabo sozinho para receptor sozinho, receptor tirado.
+        assert!(!vigia.observar((true, false)));
+        assert!(vigia.observar((true, false)));
+        assert!(!vigia.observar((false, true)));
+        assert!(vigia.observar((false, true)));
+        // Tremida de enumeração no meio da troca não dispara:
+        // candidato que volta ao confirmado é esquecido.
+        assert!(!vigia.observar((true, true)));
+        assert!(!vigia.observar((false, true)));
+        assert!(!vigia.observar((true, true)));
+        assert!(vigia.observar((true, true)));
+        // Confirmar depois de leitura completa não dispara de
+        // novo na mesma assinatura.
+        vigia.confirmar((false, false));
+        assert!(!vigia.observar((false, false)));
+    }
+
+    #[test]
+    fn estatisticas_sem_eco_e_resposta_velha_do_8f() {
+        // Recorte da captura real: depois de enviar 0x22, ler
+        // devolveu o eco velho da identificação. Isso não é eco
+        // do 22 nem recusa: 0x22 é envio sem resposta, e o
+        // caminho certo é send_only, sem ler depois.
+        let velha = [
+            0x00, 0x8F, 0x90, 0x04, 0, 0, 0, 0, 0, 0x70, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        assert!(parse_response_buffer(&velha, velha.len(), 0x22).is_err());
+        let id = parse_response_buffer(&velha, velha.len(), 0x8F).expect("eco do 8F");
+        assert_eq!(id[0], 0x8F);
+        assert_eq!(parse_firmware_id(&id), 0x0490);
+    }
+
+    #[test]
+    fn imagem_progresso_cancelamento_e_prazo() {
+        let meio = ProgressoImagem {
+            quadro: 0,
+            quadros: 2,
+            pagina: 579,
+            paginas: 1158,
+        };
+        assert_eq!(meio.percentual(), 25);
+        let fim = ProgressoImagem {
+            quadro: 1,
+            quadros: 2,
+            pagina: 1158,
+            paginas: 1158,
+        };
+        assert_eq!(fim.percentual(), 100);
+        assert_eq!(prazo_imagem(1), Duration::from_secs(20));
+        assert_eq!(prazo_imagem(48), Duration::from_secs(255));
+        assert_eq!(
+            passo_imagem(false, Duration::from_secs(1), prazo_imagem(1)),
+            PassoImagem::Seguir
+        );
+        assert_eq!(
+            passo_imagem(true, Duration::from_secs(1), prazo_imagem(1)),
+            PassoImagem::Cancelado
+        );
+        assert_eq!(
+            passo_imagem(false, Duration::from_secs(21), prazo_imagem(1)),
+            PassoImagem::PrazoEsgotado
+        );
+        // Cancelamento manda mesmo com o prazo estourado.
+        assert_eq!(
+            passo_imagem(true, Duration::from_secs(99), prazo_imagem(1)),
+            PassoImagem::Cancelado
         );
     }
 }
