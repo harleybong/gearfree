@@ -2135,22 +2135,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gearfree"
-version = "1.2.4"
-dependencies = [
- "arboard",
- "gpui",
- "hidapi",
- "notify-rust",
- "raw-window-handle",
- "rfd",
- "serde",
- "serde_json",
- "tray-icon",
- "ureq",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4270,6 +4254,22 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "perin"
+version = "2.0.0"
+dependencies = [
+ "arboard",
+ "gpui",
+ "hidapi",
+ "notify-rust",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tray-icon",
+ "ureq",
+]
 
 [[package]]
 name = "pico-args"

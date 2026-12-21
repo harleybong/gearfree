@@ -143,7 +143,7 @@ component ActionButton inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "GearFree";
+    title: "Perin";
     icon: @image-url("icon.png");
     preferred-width: 1024px;
     preferred-height: 680px;
@@ -232,7 +232,7 @@ export component AppWindow inherits Window {
                     VerticalBox {
                         alignment: center;
                         spacing: 0px;
-                        Text { text: "GearFree"; color: #eef1ff; font-size: 19px; font-weight: 800; }
+                        Text { text: "Perin"; color: #eef1ff; font-size: 19px; font-weight: 800; }
                         Text { text: "Darmoshark M3"; color: #8b93b8; font-size: 12px; }
                     }
                 }
@@ -517,7 +517,7 @@ export component AppWindow inherits Window {
                             alignment: space-between;
                             VerticalBox {
                                 Text { text: "Fechar deixa na bandeja"; color: #eef1ff; font-size: 15px; font-weight: 700; }
-                                Text { text: "desligado, fechar encerra o GearFree"; color: #8b93b8; font-size: 12.5px; }
+                                Text { text: "desligado, fechar encerra o Perin"; color: #8b93b8; font-size: 12.5px; }
                             }
                             Switch { checked <=> close-tray; toggled => { root.toggle-close-tray(self.checked); } }
                         }
@@ -553,7 +553,7 @@ export component AppWindow inherits Window {
                         }
                     }
                 }
-                Text { text: "Fechar deixa o GearFree na bandeja. Sair de vez: botão direito no ícone, Sair."; color: #6b7288; font-size: 12px; }
+                Text { text: "Fechar deixa o Perin na bandeja. Sair de vez: botão direito no ícone, Sair."; color: #6b7288; font-size: 12px; }
             }
 
             if page == 5 : VerticalBox {
@@ -563,7 +563,7 @@ export component AppWindow inherits Window {
                         padding: 22px;
                         spacing: 8px;
                         Text { text: "8BitDo Pro 3"; color: #eef1ff; font-size: 26px; font-weight: 800; }
-                        Text { text: "Próximo módulo do GearFree. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."; color: #8b93b8; font-size: 13.5px; wrap: word-wrap; }
+                        Text { text: "Próximo módulo do Perin. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."; color: #8b93b8; font-size: 13.5px; wrap: word-wrap; }
                     }
                 }
             }

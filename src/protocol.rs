@@ -295,4 +295,68 @@ mod tests {
         assert_eq!(parse_ack(&[0x54, 0xE4, 0x01, 0x00]), Some(1));
         assert_eq!(parse_ack(&[0x54, 0x00, 0x00]), None);
     }
+
+    #[test]
+    fn limites_exatos_de_cada_leitura() {
+        // Um byte a menos que o mínimo não lê; no mínimo exato lê.
+        let mut snapshot = [0u8; 19];
+        snapshot[0] = OP_SNAPSHOT;
+        assert!(parse_snapshot(&snapshot).is_some());
+        assert_eq!(parse_snapshot(&snapshot[..18]), None);
+
+        let mut identidade = [0u8; 11];
+        identidade[0] = OP_IDENTITY;
+        identidade[1] = 1;
+        identidade[3..5].copy_from_slice(&VID.to_le_bytes());
+        identidade[5..7].copy_from_slice(&PID_MOUSE.to_le_bytes());
+        identidade[10] = 100;
+        assert_eq!(parse_identity(&identidade).map(|i| i.0), Some(100));
+        assert_eq!(parse_identity(&identidade[..10]), None);
+        // Bateria acima de 100 e marcador diferente de 1 não valem.
+        identidade[10] = 101;
+        assert_eq!(parse_identity(&identidade), None);
+        identidade[10] = 50;
+        identidade[1] = 2;
+        assert_eq!(parse_identity(&identidade), None);
+
+        let bond = [OP_BOND, 6, 0x8A, 0x24, 0x12, 0xFF, 1];
+        assert!(parse_bond_linked(&bond));
+        assert!(!parse_bond_linked(&bond[..6]));
+        assert_eq!(parse_ack(&[REPORT_INPUT_ACK, 0xE4, 2]), Some(2));
+    }
+
+    #[test]
+    fn snapshot_com_nibbles_no_maximo_nao_estoura() {
+        // Slot 0xFF: nível 15 e taxa 15 crus, acessores limitados.
+        let mut payload = [0xFFu8; 20];
+        payload[0] = OP_SNAPSHOT;
+        let s = parse_snapshot(&payload).expect("snapshot válido");
+        assert_eq!(s.active_level, 15);
+        assert_eq!(s.rate_index, 15);
+        assert_eq!(s.rate_hz(), 1000);
+        assert_eq!(s.active_dpi(), 0xFFFF);
+        assert!(s.lift_off_high());
+    }
+
+    #[test]
+    fn pacotes_limitam_valores_fora_da_faixa() {
+        let p = payload_set_dpi(&[0, 49, 50, 26_000, 65_535], 99);
+        assert_eq!(&p[1..4], &[4, 4, 4]);
+        let niveis: Vec<u16> = (0..DPI_LEVELS)
+            .map(|i| u16::from_le_bytes([p[4 + i * 2], p[5 + i * 2]]))
+            .collect();
+        assert_eq!(niveis, [DPI_MIN, DPI_MIN, 50, DPI_MAX, DPI_MAX]);
+        assert_eq!(payload_set_rate(99)[1], 2);
+        assert_eq!(payload_set_rate(0)[1], 0);
+        assert_eq!(payload_set_debounce(255)[1], DEBOUNCE_MAX_MS);
+        assert_eq!(payload_set_debounce(0)[1], 0);
+        assert_eq!(payload_profile_switch(3), {
+            let mut esperado = [0u8; 20];
+            esperado[0] = OP_PROFILE_SWITCH;
+            esperado[1] = 3;
+            esperado
+        });
+        assert_eq!(payload_read(OP_BOND)[0], OP_BOND);
+        assert!(payload_read(OP_BOND)[1..].iter().all(|&b| b == 0));
+    }
 }

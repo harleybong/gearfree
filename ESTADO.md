@@ -157,3 +157,367 @@ importações idênticas às da 1.2.2. A 1.2.4 restaura o perfil que
 abria, mantém o limite dos fatiamentos HID que era a correção de
 verdade, e registra a abertura na primeira linha do main, com
 versão, sincronizada e com reserva na pasta temporária.
+
+## Bateria carregando sem atualizar a porcentagem, relato de 2026-12-20
+
+Captura do Harley: 4%, carregando, 100% em cerca de 3 h 50 min
+aprendendo, e a porcentagem não sobe na tela. Investigação no
+código, sem versão nova, correção para sexta 2026-12-25 junto da
+carga ao conectar o cabo e do menu da bandeja.
+
+O que o código faz hoje: a interface roda poll a cada 400 ms e
+manda Command::Refresh quando passam 10 s da última leitura; a
+thread do aparelho faz refresh completo, acordar o canal, foto
+opcode 7, identidade opcode 6 com a bateria no byte 10 do
+payload, vínculo opcode 3, e a tela redesenha a cada relatório.
+Não há cache do percentual na interface. Com receptor presente, a
+leitura volta pelo receptor e a identidade do cabo nunca é lida,
+mesmo com o cabo ligado e carregando. Se a identidade pelo
+receptor falhar, a bateria vira None e a tela mostra traços, não
+congela no valor velho. Percentual parado em 4% com a tela viva
+significa, pelo código, uma de duas coisas: as leituras chegam e o
+mouse devolve sempre 4% pelo receptor durante a carga, ou a
+thread do aparelho está atrasada enfileirando Refresh, porque cada
+refresh completo pode levar muitos segundos quando alguma leitura
+tenta os seis tamanhos de quadro com prazo de 700 ms cada, e a
+fila de comandos não tem limite nem descarte de pedido repetido.
+
+Limite do aparelho, com evidência externa: programa que lê o M3
+pelo receptor do mesmo jeito do driver oficial mostra carregando
+sem porcentagem durante a carga, e a porcentagem só volta ao tirar
+o cabo. Isso combina com o firmware segurando ou atualizando
+devagar o percentual enquanto carrega. Na velocidade da reserva
+atual, 25 pontos por hora, um ponto leva cerca de 2 min e meio,
+então poucos minutos parado pode ser só o passo do percentual.
+
+Correção desenhada para sexta: com cabo presente, ler também a
+identidade pelo cabo e preferir o percentual do cabo quando ele
+responder, registrando os dois valores e a hora de cada leitura no
+diagnóstico; limitar a fila a um Refresh pendente, descartando
+pedido repetido enquanto um está em andamento; guardar o tamanho
+de quadro que o receptor já provou responder, para o refresh não
+tentar seis tamanhos toda vez; mostrar na tela a hora da última
+leitura de bateria, para percentual parado ficar visível como
+leitura velha ou valor do aparelho; teste no M3 real dele
+carregando por pelo menos 15 minutos, comparando receptor e cabo
+no diagnóstico. Se os dois caminhos devolverem o mesmo valor
+parado, o limite é do firmware e a tela passa a dizer isso com
+honestidade, sem inventar subida estimada como se fosse leitura.
+
+## Aviso de segurança do MouseFree antigo ao ligar o PC, 2026-12-20
+
+Harley relatou em 2026-12-20, com captura: ao ligar o PC aparece
+aviso de segurança do Windows, fornecedor desconhecido, para
+MouseFree.exe antigo em pasta temporária de zip extraído, caminho
+em AppData Local Temp com sufixo de zip. É a entrada de autostart
+legada do MouseFree, separada da entrada do GearFree. A autocura
+atual só reescreve a chave do GearFree para o executável instalado
+e não toca na entrada legada, por isso o aviso volta a cada início
+do Windows.
+
+Correção para sexta 2026-12-25, junto da carga ao conectar o cabo,
+do menu da bandeja e da porcentagem carregando: na abertura,
+remover entradas legadas de autostart MouseFree e GearFree
+apontando para Temp ou zip extraído, mantendo só a entrada do
+executável instalado em AppData Local GearFree. Sem lançar versão
+antes de sexta por causa disso.
+
+## Não inicia com o Windows mesmo com a opção ligada, 2026-12-20
+
+Harley relatou em 2026-12-20 que o GearFree não inicia com o
+Windows mesmo com a opção ligada nos Ajustes. Investigação no
+código, sem lançar versão agora:
+
+- A opção salva `start_with_windows` no `config.json` e chama
+  `set_start_with_windows`, que grava a chave Run com
+  `"GearFree.exe" --minimized` apontando para o executável
+  instalado quando ele existe. O caminho e o argumento estão
+  certos no código.
+- A gravação usa `reg add` e o resultado é descartado sem
+  conferência. Se o `reg` falhar, nada avisa e a tela continua
+  mostrando a opção ligada.
+- O código nunca lê nem limpa o estado de inicialização
+  desativada do Windows em `StartupApproved\Run`. Se o GearFree
+  foi desativado em Configurações, Aplicativos, Inicialização,
+  a chave Run pode existir e mesmo assim o Windows não executa.
+  É a causa mais provável junto do aviso legado do MouseFree,
+  porque mexer na inicialização para desligar o MouseFree pode
+  ter desligado o GearFree junto, e ligar a opção no app não
+  desfaz esse estado.
+- A leitura das configurações é frágil: `start_with_windows`,
+  `low_battery_alert` e `profile_names` não têm valor padrão no
+  serde, então um `config.json` antigo sem um desses campos
+  falha inteiro e volta tudo para o padrão, com a opção
+  desligada, sem aviso. Erros ao salvar também são descartados.
+- O ícone da bandeja é criado com `.ok()` sem conferência. Se
+  ele falhar no início minimizado, o app pode até estar rodando
+  invisível, sem janela e sem bandeja, parecendo que não
+  iniciou.
+- O instalador só apaga a chave Run na desinstalação e abre o
+  app no fim da instalação, o que dispara a autocura. Ele não
+  é a causa.
+
+Correção desenhada para sexta 2026-12-25, junto da limpeza do
+legado MouseFree: gravar a chave Run pela API do Windows com
+conferência de leitura de volta e erro visível nos Ajustes e no
+diagnóstico; ao ligar a opção, limpar o estado desativado em
+`StartupApproved\Run` para o GearFree; valores padrão no serde
+para todos os campos das configurações e erro ao salvar
+registrado; conferir a criação do ícone da bandeja no início
+minimizado e registrar no `abertura.log`; teste real reiniciando
+o PC dele com a opção ligada, conferindo processo, bandeja e
+log. Sem lançar versão antes de sexta por causa disso.
+
+## Ajustes cortados embaixo, corrigir na sexta
+
+Captura do Harley em 2026-12-20: a interface dos Ajustes está
+cortada na borda inferior da janela fixa. Os cartões Apoie o
+projeto, Atualização e Diagnóstico da leitura aparecem com os
+botões cortados embaixo, Ko-fi, Verificar e Copiar pela metade.
+
+Correção para sexta 2026-12-25: conferir a altura do conteúdo
+em todas as telas e nos três idiomas, português, inglês e
+espanhol, porque texto mais longo muda a altura. Ajustar com
+rolagem na área de conteúdo ou espaçamento menor para nada
+cortar na janela fixa, sem quebrar o visual aprovado nem as
+animações. Teste visual nos três idiomas antes de entregar,
+tela por tela, conferindo a borda inferior.
+
+## Controle cortado na direita, mesma correção de sexta
+
+Captura do Harley em 2026-12-20: a tela Controle mostra o
+texto do cartão 8BitDo Pro 3 cortado na direita, a frase
+sobre mapear o protocolo termina fora do cartão, sem quebra
+de linha.
+
+Mesma correção de sexta 2026-12-25 dos Ajustes cortados:
+conferir largura e quebra de texto em todas as telas e nos
+três idiomas, português, inglês e espanhol, porque texto
+mais longo muda a largura. Nenhum texto pode passar da borda
+do cartão nem da janela fixa. Teste visual nos três idiomas
+antes de entregar, tela por tela, conferindo as bordas
+inferior e direita.
+
+## GearFree aparece ao voltar do Nightjar, relato de 2026-12-20
+
+Harley relatou em 2026-12-20: toda vez que sai da tela do PC
+pelo Nightjar e volta, o GearFree aparece na tela do PC, mesmo
+estando na bandeja. Investigação no código, sem lançar versão
+agora, correção para sexta 2026-12-25 junto do pacote.
+
+Causa mais provável, com evidência no código: o GPUI
+vendorizado trata mudança de tela em
+vendor/gpui/src/platform/windows/events.rs,
+handle_display_change_msg, respondendo a WM_DISPLAYCHANGE.
+Quando o monitor onde a janela estava sai de cena, o código
+chama ShowWindow com SW_SHOWNORMAL sem conferir se a janela
+estava escondida de propósito na bandeja. O comentário do
+próprio GPUI diz que o sistema move a janela para outro
+monitor e a minimiza, e que ele desminimiza. Sair e voltar
+pelo Nightjar mexe com a tela do PC, resolução ou monitor
+virtual, que é exatamente o evento que dispara esse caminho.
+Janela escondida com SW_HIDE pelo mostrar_janela(false) volta
+visível e ativa pelo SW_SHOWNORMAL, sem clique na bandeja e
+sem segunda abertura.
+
+O que não é, conferido no código: o poll de 400 ms só lê o
+mouse, redesenha com cx.notify e chama esconder_auxiliares,
+que pula a janela principal e qualquer janela com título
+GearFree, então ele nunca mostra a principal, mas também
+nunca reesconde se algo a mostrar. A bandeja só mostra em
+clique esquerdo, clique duplo ou item Abrir. A instância
+única só mostra quando um segundo processo abre. O
+cx.activate(true) só roda na abertura sem --minimized. Não
+há no app estado de visibilidade desejada: esconder é só um
+ShowWindow solto, e nenhum vigia confere depois se a janela
+voltou a aparecer sem pedido.
+
+Correção desenhada para sexta 2026-12-25, junto do pacote:
+no GPUI vendorizado, handle_display_change_msg só desminimiza
+se a janela estava visível ou minimizada antes, nunca se
+estava escondida com SW_HIDE, conferindo IsWindowVisible e
+IsIconic antes do ShowWindow. No app, estado explícito de
+visibilidade desejada, atualizado só por mostrar_janela,
+fechar para a bandeja, início minimizado e clique na
+bandeja; o poll confere a janela principal e reesconde na
+hora se ela estiver visível sem pedido, registrando a
+ocorrência no abertura.log e no diagnóstico. A segunda
+abertura da instância única precisa sinalizar o processo
+existente, por evento nomeado conferido no poll, para o
+vigia não desfazer o clique no atalho. Teste real no PC
+dele: GearFree na bandeja, sair e voltar pelo Nightjar
+algumas vezes e conferir que não aparece; depois abrir pela
+bandeja e pelo atalho e conferir que abre normal. A mesma
+conferência vale para os outros apps GPUI com bandeja,
+Farol incluído, porque o caminho é do GPUI vendorizado.
+
+## Teclado Attack Shark K86 antes do controle, pedido de 2026-12-20
+
+Harley disse em 2026-12-20 que o teclado dele é um Attack
+Shark K86 e que quer integração no GearFree antes do módulo
+do controle 8BitDo Pro 3. Sem lançar versão agora; entra
+como próximo módulo, com prévia aprovada antes de construir
+a tela, leitura primeiro e teste no teclado real antes de
+qualquer gravação virar padrão.
+
+Plano com evidência: o protocolo do K86 está documentado em
+projeto aberto, com duas famílias de aparelho, 3151:4015 e
+3151:5002. Primeiro passo é identificar qual família é a
+dele pela leitura dos descritores, sem escrever nada.
+
+O que dá para implementar, por cabo USB: iluminação das
+teclas e das laterais, cor por tecla, remapeamento em 3
+perfis e na camada Fn, macros com 50 slots, tela TFT com
+imagem, GIF, relógio e estatísticas, leitura de bateria e
+do modo de conexão.
+
+Fora por enquanto: configuração por 2,4 GHz e por
+Bluetooth. Firmware só pelo programa oficial, com botão no
+GearFree para a página oficial se fizer sentido, sem gravar
+firmware com chute.
+
+## Previsão de bateria aprendida e exceção de dock, ordem de 2026-12-20
+
+Harley ordenou em 2026-12-20: todo dispositivo com bateria
+nos apps dele mostra tempo previsto para a bateria acabar e
+para carregar até 100%, calculado por algoritmo aprendendo o
+desgaste e o padrão de uso real, igual ao que já existe para
+o mouse, nunca fator fixo inventado. Vale para o GearFree
+inteiro, o teclado Attack Shark K86, o controle 8BitDo
+Pro 3 e dispositivos futuros.
+
+Exceção: dispositivo com dock de carregamento, como o
+Pro 3 dele, onde a previsão não faz sentido se o aparelho
+fica no dock carregando. Nesses, o usuário escolhe nos
+ajustes se usa com dock ou não. Com dock: sem previsão, só
+percentual e estado carregando. Sem dock: previsão aprendida
+normal, de descarga e de carga até 100%.
+
+Sem lançar versão agora. Entra na construção dos módulos do
+K86 e do controle, reaproveitando o algoritmo do mouse com
+histórico próprio por dispositivo.
+
+## K86 na sexta 2026-12-25, ordem de 2026-12-20
+
+Harley mandou em 2026-12-20 fazer a integração do teclado
+Attack Shark K86 na sexta-feira 2026-12-25, junto do pacote
+de correções já agendado. O agendamento existente
+gearfree-correcoes-sexta-2026-12-25, sexta 2026-12-25 por
+volta das 11h07 nesta conversa, foi atualizado e passou a
+se chamar GearFree: correções e teclado K86 de sexta, sem
+agendamento duplicado.
+
+Na sexta, junto das correções: prévia da tela do teclado
+aprovada antes de construir, leitura primeiro identificando
+a família do K86 dele entre 3151:4015 e 3151:5002, e depois
+em fases com leitura de volta iluminação e laterais, cor por
+tecla, remapeamento em 3 perfis e camada Fn, macros nos 50
+espaços, tela TFT com imagem, GIF, relógio e estatísticas,
+e bateria com previsão aprendida igual ao mouse. Teclado
+antes do controle 8BitDo Pro 3, como ele pediu.
+
+## Notificação de bateria baixa como PowerShell, relato de 2026-12-21
+
+Em 2026-12-21, a notificação de bateria baixa no PC dele
+apareceu nomeada como Windows PowerShell 5.1, com título
+GearFree e texto da bateria do M3 em 4%.
+
+Causa conferida na fonte: o aviso sai por notify-rust em
+src/main.rs sem app_id definido, e o app não registra
+AppUserModelID próprio em atalho nem instalador. Sem
+identidade própria, o toast do Windows cai no caminho do
+PowerShell e o cabeçalho mostra PowerShell em vez do app.
+
+Correção no pacote de sexta 2026-12-25, junto da
+renomeação GearFree para Perin: registrar AUMID do Perin
+no atalho do menu Iniciar e no instalador, enviar o toast
+por esse AUMID com nome e ícone do Perin, nunca PowerShell,
+e conferir no PC real o cabeçalho Perin com ícone na
+notificação de bateria baixa. Padrão para todo app de PC
+dele que notifica, registrado no AGENTS. Sem lançar versão
+agora.
+
+## Perin antecipado, condicionado ao ok no Sonin, 2026-12-21
+
+Em 2026-12-21, Harley disse que quando der o ok no Sonin,
+pode começar a fazer o Perin, antecipando o pacote que
+estava para sexta 2026-12-25. Não começar agora, só quando
+ele der o ok no Sonin. O pacote é o já registrado:
+renomeação GearFree para Perin, correções pendentes e
+teclado Attack Shark K86 com prévia aprovada e leitura
+primeiro, antes do controle 8BitDo Pro 3.
+
+Correção dele ainda em 2026-12-21, na mesma hora: o Perin
+só depois de assinar o Sonin 2.0. Aguardar liberação, não
+começar ainda. O início que tinha sido liberado foi
+cancelado.
+
+## Prévia do K86 aprovada, 2026-12-21
+
+Em 2026-12-21, Harley aprovou a prévia do teclado
+Attack Shark K86 em previa/previa-k86.html com "está
+ótimo", incluindo a configuração da tela LCD/TFT:
+imagem e GIF, relógio, estatísticas e apagar. A prévia
+aprovada é a especificação da tela do teclado, idêntica,
+não apenas parecida.
+
+Trabalhar no pacote do Perin assim que assinar o Sonin
+2.0, sem começar antes.
+
+## Ícone na bandeja com bateria em porcentagem, pedido de 2026-12-21
+
+Harley pediu em 2026-12-21, com captura: ícone na bandeja
+mostrando a bateria do periférico em porcentagem, circular
+com o número no meio. Entra no pacote do Perin em andamento,
+sem código neste registro.
+
+Desenho: ícone gerado dinamicamente com o percentual do
+aparelho principal, cor mudando com o nível e carregando
+indicado no próprio ícone. Tooltip com aparelho, percentual
+e previsão aprendida. Atualização junto da leitura de
+bateria, sem redesenhar à toa quando nada mudou. Escolha do
+aparelho mostrado nos Ajustes se houver mais de um. Conferir
+a legibilidade no tamanho real da bandeja, em barra clara e
+escura, antes de entregar.
+
+Refino dele ainda em 2026-12-21: opção de aparecer todas
+as baterias, um ícone na bandeja por aparelho conectado,
+com o ícone do dispositivo no centro do círculo (teclado,
+mouse, controle). Nos Ajustes, escolha entre um aparelho só
+ou todas as baterias. Cada ícone com o percentual, cor por
+nível, carregando indicado e tooltip próprio do aparelho.
+
+## Perin 2.0 em andamento, liberação de 2026-12-21
+
+Em 2026-12-21, o Sonin 2.0 foi assinado e publicado e o
+Harley liberou começar o Perin na hora, antecipando o
+pacote de sexta 2026-12-25, sem repetir na sexta o que já
+tiver sido feito. A prévia do K86 foi aprovada por ele
+como especificação, incluindo a tela LCD/TFT. Etapa 2
+fechada no mesmo dia: módulo do K86, leitura do mouse
+corrigida e guarda do GPUI contra a janela ressuscitar.
+Etapa 3 em andamento: interface completa igual à prévia,
+correções de janela e bandeja com ícone de bateria e
+renomeação para Perin. Pedido dele no mesmo dia: lançar
+como 2.0. Os agendamentos de sexta foram conferidos e
+ganharam a guarda de não repetir Sonin e Perin já
+lançados, só conferir e executar o que faltar.
+
+## Perin 2.0.0, 2026-12-21
+
+Pacote antecipado concluído no código e verde local: renomeação
+GearFree para Perin, módulo Attack Shark K86 pela prévia aprovada
+(iluminação, cor por tecla, remapeamento 3 perfis e Fn, macros,
+tela TFT PNG/GIF/BMP, relógio e estatísticas, configuração por
+cabo), correções de bandeja, carga, porcentagem, autostart e
+legado, janela que ressuscitava, notificação com identidade Perin,
+ícone circular de bateria na bandeja com opção de todas e ícone
+central por aparelho, menu inteligente, animação de aba e três
+idiomas com 343 chaves. Limite honesto: K86 sem leitura de bateria
+neste protocolo, sem percentual inventado; JPG não entra na tela
+TFT. Verde local: cargo check e clippy alvo Windows, 39 testes de
+k86/device/protocol em harness, build release Windows
+Perin.exe 15.862.784 bytes, instalador NSIS e zip
+Perin-2.0.0.zip SHA-256
+275422302ac19c5609918a82098156ad1efcc08566c89ff3e25636679943882d.
+Falta teste no PC e aparelhos reais dele.

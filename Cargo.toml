@@ -1,11 +1,15 @@
 [package]
-name = "gearfree"
-version = "1.2.4"
+name = "perin"
+version = "2.0.0"
 edition = "2021"
 license = "MIT"
-description = "Configurador leve e aberto para periféricos, começando pelo Darmoshark M3, sem conta e sem nuvem"
+description = "Configurador leve e aberto para periféricos no PC, Darmoshark M3 e Attack Shark K86, sem conta e sem nuvem"
 
 [workspace]
+
+[[bin]]
+name = "Perin"
+path = "src/main.rs"
 
 [dependencies]
 # Sem windows-manifest: o GPUI embutia o manifesto dele e colidia

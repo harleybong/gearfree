@@ -1,10 +1,19 @@
-# GearFree
+# Perin
 
-Configurador leve e aberto para periféricos, começando pelo mouse
-**Darmoshark M3** e crescendo para o controle 8BitDo Pro 3, em
-português, inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no aparelho.
+Configurador leve e aberto para periféricos no PC, em português,
+inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no
+aparelho e no seu computador.
 
-## O que faz
+Na versão 2.0 o Perin, que antes se chamava GearFree, configura
+dois aparelhos:
+
+- o mouse **Darmoshark M3**, pelo receptor 2,4 GHz e pelo cabo
+  USB-C;
+- o teclado **Attack Shark K86**, pelo cabo USB.
+
+O controle 8BitDo Pro 3 é o próximo módulo.
+
+## Mouse Darmoshark M3
 
 - Bateria, DPI atual, taxa de resposta e conexão na tela inicial,
   lidos do mouse pelo receptor 2,4 GHz
@@ -12,22 +21,79 @@ português, inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no aparel
   100 a 26.000 em passos de 50, taxa de 125, 500 ou 1000 Hz
 - Distância de levantamento baixa ou alta e debounce de 0 a 20 ms
 - Perfis guardados no mouse, com exportação e importação em arquivo
-- Aviso de bateria fraca, início com o Windows direto na bandeja e
-  atualização pelo GitHub que baixa e abre o instalador
+- Previsão de bateria aprendendo o desgaste real do seu uso e, com
+  o cabo ligado, previsão de carga até 100%
+- Aviso de bateria fraca com nome e ícone do Perin na notificação
+  do Windows
 
 Pelo receptor, toda gravação é lida de volta e só é dada como feita
 quando o mouse mostra o valor novo. Pelo cabo USB-C o mouse aceita
-gravar, mas não deixa ler a configuração guardada, então a confirmação
-é pela cor do LED. No Bluetooth o programa oficial também não
-configura, e o GearFree segue o mesmo limite do aparelho.
+gravar, mas não deixa ler a configuração guardada, então a
+confirmação é pela cor do LED. No Bluetooth o programa oficial
+também não configura, e o Perin segue o mesmo limite do aparelho.
+
+## Teclado Attack Shark K86
+
+- Conexão, modo e perfil ativo lidos do teclado pelo cabo
+- Iluminação das teclas e das laterais, com efeito, brilho,
+  velocidade e cor
+- Cor por tecla no efeito personalizado, pintando no desenho do
+  teclado
+- Remapeamento em três perfis e na camada Fn, com restaurar o
+  padrão de fábrica sempre à mão
+- Macros nos 50 espaços do teclado, gravadas, editadas e ligadas
+  a uma tecla
+- Tela TFT com imagem PNG, GIF animado ou BMP, relógio e
+  estatísticas do PC. JPG ainda não entra: converta para PNG, GIF
+  ou BMP antes de enviar
+- Sem leitura de bateria do K86 neste protocolo: nada de
+  percentual nem de previsão até haver uma leitura real
+  documentada. Quando houver, a previsão aprendida do seu uso
+  entra igual à do mouse
+
+A configuração do K86 é pelo cabo USB. Por 2,4 GHz e Bluetooth o
+teclado continua digitando normal, mas configurar por esses modos
+fica para depois. Firmware só pelo programa oficial; o Perin não
+grava firmware.
+
+Salvar grava no teclado e lê de volta para confirmar. Sem
+confirmação, o Perin avisa em vez de fingir que salvou.
+
+## No Windows
+
+- Fecha para a bandeja de verdade, com ícone mostrando a bateria
+  do mouse, e volta com um clique. O teclado não tem leitura de
+  bateria neste protocolo, então o ícone dele não mostra
+  percentual
+- Inicia minimizado com o Windows, direto na bandeja, se você
+  ligar a opção nos Ajustes
+- Instância única: abrir de novo só traz a janela que já existe
+- Atalhos no menu Iniciar também por função, para achar buscando
+  periféricos, mouse, teclado, DPI ou bateria, nos três idiomas
+- Atualização pelo GitHub que baixa e abre o instalador, com
+  progresso e tentar de novo se falhar
+- Quem vem do GearFree ou do MouseFree não perde o início com o
+  Windows: o instalador limpa o autostart e os atalhos dos nomes
+  antigos e migra o início automático para o Perin
+
+Interface em GPUI, com animações de entrada, hover com elevação,
+barras e números animando, fonte Inter embutida e paleta verde-água
+e grafite. Janela fixa, sem maximizar nem tela cheia, e sem janela
+de console.
 
 ## Protocolo
 
-O protocolo de configuração do M3 foi documentado pelo projeto aberto
+O protocolo de configuração do M3 foi documentado pelo projeto
+aberto
 [darmoshark-m3-configurator](https://github.com/Barba2k2/darmoshark-m3-configurator)
 (MIT), confirmado lá em um M3 real, com a leitura de bateria também
-presente no Wireless-Device-Battery-Monitor. O GearFree implementa
-esses fatos de forma independente, só com comandos documentados.
+presente no Wireless-Device-Battery-Monitor. O protocolo do K86
+segue a documentação aberta da família do aparelho. O Perin
+implementa esses fatos de forma independente, só com comandos
+documentados, leitura primeiro e confirmação por leitura de volta.
+
+Projeto independente, sem ligação com a Darmoshark nem com a
+Attack Shark. Licença MIT.
 
 ## Compilar
 
@@ -35,19 +101,21 @@ esses fatos de forma independente, só com comandos documentados.
 cargo build --release
 ```
 
-Interface em GPUI, com animações de entrada, hover com elevação,
-barras e números animando, fonte Inter embutida e paleta verde-água
-e grafite. No Windows o executável sai sem janela de console, com
-manifesto de controles comuns versão 6 embutido, ícone de
-egrenagem, bandeja de verdade ao fechar, sumindo da barra de
-tarefas, e janela fixa sem redimensionar, maximizar nem tela cheia.
-
-Projeto independente, sem ligação com a Darmoshark. Licença MIT.
+O executável sai como `Perin.exe` no Windows. O instalador é o
+`installer/perin.nsi`, compilado com o NSIS a partir do executável
+em `dist/Perin.exe`.
 
 ## Apoie o projeto
 
-O GearFree é gratuito e aberto. Se ele te ajudou, um café no [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o projeto.
+O Perin é gratuito e aberto. Se ele te ajudou, um café no
+[Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
+projeto.
 
-## Versão 1.2.4
+## Versão 2.0.0
 
-Três idiomas, português, inglês e espanhol, seguindo o idioma do sistema com opção manual nos Ajustes, aplicada na hora. Instalador também nos três idiomas. Ícone da bandeja é a engrenagem do GearFree, janela nasce escondida ao iniciar minimizado e o autostart aponta para o executável instalado.
+Renomeação completa de GearFree para Perin e chegada do teclado
+Attack Shark K86, com iluminação, cor por tecla, remapeamento,
+macros e tela TFT. Notificação de bateria com identidade própria
+do Perin, atalhos pesquisáveis por função no menu Iniciar e
+limpeza do legado MouseFree e GearFree no instalador, migrando o
+início com o Windows de quem já usava.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera assets/icon.ico sem depender de biblioteca de imagem.
+"""Gera assets/icon.ico do Perin sem depender de biblioteca de imagem.
 
 O desenho é o mouse da prévia, simplificado: corpo escuro com borda
 roxa, roda verde-azulada e ponto de luz. Gerar por código mantém o

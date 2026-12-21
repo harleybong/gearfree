@@ -1,31 +1,51 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-//! GearFree: configurador leve e aberto para periféricos,
-//! começando pelo mouse Darmoshark M3 e crescendo para o
-//! controle 8BitDo Pro 3. Sem conta, sem nuvem, tudo fica
-//! no aparelho. Interface GPUI viva, janela fixa e bandeja
+//! Perin: configurador leve e aberto para periféricos no PC,
+//! mouse Darmoshark M3, teclado Attack Shark K86 e, em breve, o
+//! controle 8BitDo Pro 3. Sem conta, sem nuvem, tudo fica no
+//! aparelho. Interface GPUI idêntica à prévia aprovada do K86
+//! (previa/previa-k86.html): menu lateral inteligente por
+//! aparelho, cartões em grade, janela fixa sem maximizar nem
+//! tela cheia, rolagem interna sem conteúdo cortado e bandeja
 //! de verdade, sumindo da barra de tarefas ao fechar.
+//!
+//! Renomeação GearFree para Perin: nome visível novo em janela,
+//! bandeja, notificações e perfil exportado, mantendo a leitura
+//! da configuração antiga em %APPDATA%\GearFree quando a pasta
+//! do Perin ainda não existe, e a atualização tentando primeiro
+//! o repositório novo e depois o antigo.
 
 mod device;
 mod i18n;
 use i18n::{apply_preference, t, tf};
+mod k86;
 mod protocol;
 
 use device::{Command, Connection, MouseState};
 use gpui::{
-    div, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px, rgb, size, Animation,
-    AnimationExt, App, Application, Bounds, Context, FontWeight, TitlebarOptions, Window,
-    WindowBounds, WindowOptions,
+    div, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, size,
+    Animation, AnimationExt, App, Application, Bounds, Context, FontWeight, Point, ScrollHandle,
+    TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
+use k86::{K86State, Lighting, MacroEvent};
 use protocol::{DPI_LEVELS, RATES_HZ};
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Repositório do GitHub, mantido por compatibilidade na
+/// renomeação; o instalador novo é Perin-<versão>-instalador.exe.
 const REPO: &str = "harleybong/gearfree";
+/// Identidade própria nas notificações do Windows. Sem AUMID o
+/// toast caía no caminho do PowerShell e o cabeçalho mostrava
+/// Windows PowerShell em vez do app, relato de 2026-12-21.
+const APP_ID: &str = "HarleyNascimento.Perin";
+/// Página oficial de downloads da Darmoshark para o M3, para
+/// firmware só pelo programa oficial, sem gravar com chute.
+const DARMOSHARK_DOWNLOADS: &str = "https://www.darmoshark.cn/qudongxiazai/45.html";
 
-// Paleta verde-água e grafite do GearFree.
+// Paleta verde-água e grafite da prévia aprovada.
 const FUNDO: u32 = 0x071018;
 const CARTAO: u32 = 0x101827;
 const CARTAO_ALTO: u32 = 0x16202e;
@@ -38,17 +58,58 @@ const ACENTO: u32 = 0x00bfa6;
 const ACENTO_CLARO: u32 = 0x35e0b0;
 const VERDE_ESCURO: u32 = 0x0c3a34;
 const AMARELO: u32 = 0xffd166;
+const VERMELHO: u32 = 0xff5c5c;
 const NIVEL_CORES: [u32; DPI_LEVELS] = [0xff5c5c, 0x4da3ff, 0x35d07f, 0xc084fc, 0xffd166];
 const NIVEL_NOMES: [&str; DPI_LEVELS] = ["vermelho", "azul", "verde", "roxo", "amarelo"];
+/// Cores oferecidas para iluminação e pintura de teclas, as da
+/// prévia aprovada.
+const CORES_K86: [(u8, u8, u8); 6] = [
+    (0x00, 0xbf, 0xa6),
+    (0x35, 0xe0, 0xb0),
+    (0x4d, 0xa3, 0xff),
+    (0xc0, 0x84, 0xfc),
+    (0xff, 0x5c, 0x5c),
+    (0xff, 0xd1, 0x66),
+];
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Device {
+    Mouse,
+    Keyboard,
+    Controller,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Inicio,
     Dpi,
     Botoes,
     Perfis,
+    KbGeral,
+    KbLuz,
+    KbTeclas,
+    KbMapa,
+    KbMacros,
+    KbTela,
     Ajustes,
     Controle,
+}
+
+impl Page {
+    fn device(self) -> Device {
+        match self {
+            Page::Inicio | Page::Dpi | Page::Botoes | Page::Perfis => Device::Mouse,
+            Page::KbGeral
+            | Page::KbLuz
+            | Page::KbTeclas
+            | Page::KbMapa
+            | Page::KbMacros
+            | Page::KbTela => Device::Keyboard,
+            Page::Controle => Device::Controller,
+            // Ajustes é compartilhado e segue o aparelho escolhido.
+            Page::Ajustes => Device::Mouse,
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -59,15 +120,55 @@ fn default_language() -> String {
     "system".into()
 }
 
-#[derive(Serialize, Deserialize)]
+fn default_profile_names() -> Vec<String> {
+    vec!["Trabalho".into(), "Jogo".into(), "Edição".into()]
+}
+
+fn default_tray_mode() -> String {
+    "all".into()
+}
+
+fn default_tray_device() -> String {
+    "mouse".into()
+}
+
+fn default_low_battery_threshold() -> u8 {
+    20
+}
+
+/// Configurações com padrão em todos os campos: um config.json
+/// antigo, sem um campo novo, nunca mais derruba a leitura
+/// inteira e volta tudo ao padrão sem aviso, que era uma das
+/// causas prováveis do não iniciar com o Windows.
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(default)]
 struct Settings {
+    #[serde(default)]
     start_with_windows: bool,
     #[serde(default = "default_true")]
     close_to_tray: bool,
+    #[serde(default = "default_true")]
     low_battery_alert: bool,
+    #[serde(default = "default_low_battery_threshold")]
+    low_battery_threshold: u8,
     #[serde(default = "default_language")]
     language: String,
+    #[serde(default = "default_profile_names")]
     profile_names: Vec<String>,
+    /// Bandeja: "all" mostra um ícone por aparelho conectado;
+    /// "single" mostra só o aparelho de `tray_device`.
+    #[serde(default = "default_tray_mode")]
+    tray_battery_mode: String,
+    #[serde(default = "default_tray_device")]
+    tray_device: String,
+    /// Controle com dock de carregamento: com dock, sem previsão
+    /// de bateria, só percentual e carregando; sem dock, previsão
+    /// aprendida normal. Escolha do usuário, ordem de 2026-12-20.
+    #[serde(default = "default_true")]
+    controller_use_dock: bool,
+    /// Previsão de bateria aprendida ligada ou desligada.
+    #[serde(default = "default_true")]
+    battery_forecast_enabled: bool,
 }
 
 impl Default for Settings {
@@ -76,14 +177,19 @@ impl Default for Settings {
             start_with_windows: false,
             close_to_tray: true,
             low_battery_alert: true,
+            low_battery_threshold: default_low_battery_threshold(),
             language: default_language(),
-            profile_names: vec!["Trabalho".into(), "Jogo".into(), "Edição".into()],
+            profile_names: default_profile_names(),
+            tray_battery_mode: default_tray_mode(),
+            tray_device: default_tray_device(),
+            controller_use_dock: true,
+            battery_forecast_enabled: true,
         }
     }
 }
 
 impl Settings {
-    fn path() -> std::path::PathBuf {
+    fn base_dir() -> std::path::PathBuf {
         #[cfg(windows)]
         let base = std::env::var_os("APPDATA")
             .map(std::path::PathBuf::from)
@@ -92,23 +198,60 @@ impl Settings {
         let base = std::env::var_os("HOME")
             .map(|h| std::path::PathBuf::from(h).join(".config"))
             .unwrap_or_else(|| std::path::PathBuf::from("."));
-        base.join("GearFree").join("config.json")
+        base
     }
 
-    fn load() -> Self {
-        std::fs::read_to_string(Self::path())
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+    /// Pasta nova do Perin. É aqui que tudo é gravado daqui em
+    /// diante.
+    fn dir() -> std::path::PathBuf {
+        Self::base_dir().join("Perin")
     }
 
-    fn save(&self) {
+    /// Pasta antiga do GearFree, só para leitura de migração.
+    fn dir_antiga() -> std::path::PathBuf {
+        Self::base_dir().join("GearFree")
+    }
+
+    fn path() -> std::path::PathBuf {
+        Self::dir().join("config.json")
+    }
+
+    fn path_antigo() -> std::path::PathBuf {
+        Self::dir_antiga().join("config.json")
+    }
+
+    /// Lê a configuração do Perin; se ela ainda não existe, lê a
+    /// do GearFree para a renomeação não perder nada. Devolve
+    /// também se algum arquivo existia, para a autocura do
+    /// autostart não apagar escolha de quem nunca abriu o app.
+    fn load() -> (Self, bool) {
+        for caminho in [Self::path(), Self::path_antigo()] {
+            if let Ok(texto) = std::fs::read_to_string(&caminho) {
+                if let Ok(settings) = serde_json::from_str::<Settings>(&texto) {
+                    return (settings, true);
+                }
+                registrar_abertura("config ilegivel, usando padroes sem apagar o arquivo");
+                return (Settings::default(), true);
+            }
+        }
+        (Settings::default(), false)
+    }
+
+    /// Grava sempre na pasta do Perin e devolve o erro em vez de
+    /// descartar em silêncio.
+    fn save(&self) -> Result<(), String> {
         let path = Self::path();
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        if let Ok(text) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, text);
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&path, text).map_err(|e| e.to_string())
+    }
+
+    fn save_or_notice(&self, notice: &mut Option<(bool, String)>) {
+        if let Err(e) = self.save() {
+            registrar_abertura(&format!("erro ao salvar config: {e}"));
+            *notice = Some((false, t("Não consegui salvar as configurações.").into()));
         }
     }
 }
@@ -120,15 +263,34 @@ struct ProfileFile {
     rate_hz: u16,
     lift_off_high: bool,
     debounce_ms: u8,
+    #[serde(default)]
     profile_names: Vec<String>,
 }
 
-struct GearFree {
+/// Um ícone da bandeja por aparelho, com a última chave desenhada
+/// para não redesenhar à toa quando nada mudou.
+#[cfg(windows)]
+struct TraySlot {
+    device: Device,
+    icon: Option<tray_icon::TrayIcon>,
+    last_key: String,
+    last_tooltip: String,
+}
+
+struct Perin {
     page: Page,
+    device: Device,
+    /// Sobe a cada troca de aba ou aparelho e reinicia a animação
+    /// de entrada da tela, igual à prévia.
+    page_seq: u64,
+    scroll: ScrollHandle,
     settings: Settings,
     cmd_tx: Sender<Command>,
     rep_rx: Receiver<device::Report>,
+    kb_cmd_tx: Sender<k86::Command>,
+    kb_rep_rx: Receiver<k86::Report>,
     mouse: MouseState,
+    kb: K86State,
     levels: [u16; DPI_LEVELS],
     active_level: usize,
     rate_index: usize,
@@ -140,22 +302,88 @@ struct GearFree {
     update_status: String,
     update_rx: Option<Receiver<String>>,
     last_refresh: Instant,
+    kb_last_refresh: Instant,
     low_battery_warned: bool,
     battery_history: Vec<(u64, u8, bool)>,
+    /// Histórico próprio do teclado para a previsão aprendida,
+    /// pronto para quando houver leitura de bateria do K86. Hoje
+    /// o protocolo documentado não traz percentual, então nada é
+    /// inventado e a tela diz isso com honestidade.
+    kb_battery_history: Vec<(u64, u8, bool)>,
     /// Carga inferida por evidência: bateria subiu entre leituras
     /// com o receptor ativo, mesmo sem aparelho cabo enumerado.
     charging_inferred: bool,
     last_battery_seen: Option<u8>,
+    /// Última bateria conhecida do mouse com a hora da leitura.
+    /// Quando uma rodada não lê a identidade, a tela mantém o
+    /// valor marcado como leitura antiga em vez de fingir novo.
+    mouse_battery_known: Option<(u8, u64)>,
+    mouse_battery_stale: bool,
+    /// Rascunhos do teclado: edição pendente manda e a leitura
+    /// periódica não desfaz o que ainda não foi salvo.
+    kb_light: Lighting,
+    kb_side: Lighting,
+    kb_light_dirty: bool,
+    kb_side_dirty: bool,
+    kb_paint_color: (u8, u8, u8),
+    kb_painted: Vec<(u8, (u8, u8, u8))>,
+    kb_paint_dirty: bool,
+    kb_fn_layer: bool,
+    kb_selected_slot: Option<u8>,
+    kb_pending_action: Option<[u8; 4]>,
+    kb_macro_index: u8,
+    kb_macro_events: Vec<MacroEvent>,
+    kb_macro_repeat: u16,
+    kb_macro_dirty: bool,
+    kb_macro_recording: bool,
+    kb_macro_last: Option<Instant>,
+    /// O que a tela TFT está mostrando, pelo último comando que
+    /// deu certo nesta sessão.
+    kb_screen_label: &'static str,
+    kb_debounce_dirty: bool,
+    kb_debounce_ms: u8,
+    autostart_status: String,
     #[cfg(windows)]
-    tray: Option<tray_icon::TrayIcon>,
+    tray_slots: Vec<TraySlot>,
 }
 
-impl GearFree {
-    fn new(cx: &mut Context<Self>) -> Self {
+impl Perin {
+    fn new(cx: &mut Context<Self>, settings: Settings, autostart_status: String) -> Self {
         let (cmd_tx, rep_rx) = device::spawn();
         let _ = cmd_tx.send(Command::Refresh);
-        // Laço de leitura: relatórios do aparelho, atualização
-        // e vigia de bateria, sem travar a interface.
+        let (kb_cmd_tx, kb_rep_rx) = k86::spawn();
+        let _ = kb_cmd_tx.send(k86::Command::Refresh);
+        // Captura de macro pelo teclado do PC, só enquanto a
+        // gravação está ligada na tela de macros do K86.
+        cx.observe_keystrokes(|app: &mut Perin, event, _window, cx| {
+            if !app.kb_macro_recording {
+                return;
+            }
+            if let Some(usage) = usage_from_key(&event.keystroke.key) {
+                let agora = Instant::now();
+                let delay = app
+                    .kb_macro_last
+                    .map(|antes| agora.duration_since(antes).as_millis().min(60_000) as u16)
+                    .unwrap_or(0);
+                app.kb_macro_last = Some(agora);
+                app.kb_macro_events.push(MacroEvent {
+                    code: usage,
+                    pressed: true,
+                    delay_ms: delay,
+                });
+                app.kb_macro_events.push(MacroEvent {
+                    code: usage,
+                    pressed: false,
+                    delay_ms: 50,
+                });
+                app.kb_macro_dirty = true;
+                cx.notify();
+            }
+        })
+        .detach();
+        // Laço de leitura: relatórios dos aparelhos, atualização,
+        // vigia de bateria, visibilidade desejada e bandeja, sem
+        // travar a interface.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(400))
@@ -173,10 +401,16 @@ impl GearFree {
         .detach();
         Self {
             page: Page::Inicio,
-            settings: Settings::load(),
+            device: Device::Mouse,
+            page_seq: 0,
+            scroll: ScrollHandle::new(),
+            settings,
             cmd_tx,
             rep_rx,
+            kb_cmd_tx,
+            kb_rep_rx,
             mouse: MouseState::default(),
+            kb: K86State::default(),
             levels: [400, 800, 1600, 3200, 4800],
             active_level: 2,
             rate_index: 2,
@@ -188,13 +422,65 @@ impl GearFree {
             update_status: tf("versão {}", &[VERSION]),
             update_rx: None,
             last_refresh: Instant::now(),
+            kb_last_refresh: Instant::now(),
             low_battery_warned: false,
-            battery_history: load_battery_history(),
+            battery_history: load_battery_history("battery-history.json"),
+            kb_battery_history: load_battery_history("battery-history-k86.json"),
             charging_inferred: false,
             last_battery_seen: None,
+            mouse_battery_known: None,
+            mouse_battery_stale: false,
+            kb_light: Lighting::default(),
+            kb_side: Lighting::default(),
+            kb_light_dirty: false,
+            kb_side_dirty: false,
+            kb_paint_color: CORES_K86[1],
+            kb_painted: Vec::new(),
+            kb_paint_dirty: false,
+            kb_fn_layer: false,
+            kb_selected_slot: None,
+            kb_pending_action: None,
+            kb_macro_index: 0,
+            kb_macro_events: Vec::new(),
+            kb_macro_repeat: 1,
+            kb_macro_dirty: false,
+            kb_macro_recording: false,
+            kb_macro_last: None,
+            kb_screen_label: "relógio e bateria",
+            kb_debounce_dirty: false,
+            kb_debounce_ms: 0,
+            autostart_status,
             #[cfg(windows)]
-            tray: None,
+            tray_slots: Vec::new(),
         }
+    }
+
+    fn go(&mut self, page: Page) {
+        if page != Page::Ajustes {
+            self.device = page.device();
+        }
+        if self.page != page {
+            self.page = page;
+            self.page_seq += 1;
+            self.scroll.set_offset(Point::new(px(0.0), px(0.0)));
+        }
+        if self.device == Device::Keyboard
+            && self.kb_last_refresh.elapsed() > Duration::from_secs(5)
+        {
+            self.kb_last_refresh = Instant::now();
+            let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
+        }
+    }
+
+    fn select_device(&mut self, device: Device) {
+        self.device = device;
+        let page = match device {
+            Device::Mouse => Page::Inicio,
+            Device::Keyboard => Page::KbGeral,
+            Device::Controller => Page::Controle,
+        };
+        self.go(page);
+        self.device = device;
     }
 
     fn poll(&mut self) {
@@ -234,6 +520,25 @@ impl GearFree {
             if matches!(report.state.connection, Connection::None) {
                 self.charging_inferred = false;
             }
+            // Hora da última leitura de bateria: leitura nova
+            // atualiza, rodada sem identidade mantém a antiga
+            // marcada, nunca registrada como leitura nova.
+            match report.state.battery {
+                Some(b) => {
+                    let hora = if report.state.last_read_secs > 0 {
+                        report.state.last_read_secs
+                    } else {
+                        now_secs()
+                    };
+                    self.mouse_battery_known = Some((b, hora));
+                    self.mouse_battery_stale = false;
+                }
+                None => {
+                    if self.mouse_battery_known.is_some() {
+                        self.mouse_battery_stale = true;
+                    }
+                }
+            }
             self.mouse = report.state;
             record_battery(self);
             if let Some(notice) = report.notice {
@@ -241,27 +546,56 @@ impl GearFree {
             }
             if self.settings.low_battery_alert {
                 if let Some(b) = self.mouse.battery {
-                    if b < 20 && !self.low_battery_warned {
+                    let limite = self.settings.low_battery_threshold.max(5);
+                    if b < limite && !self.low_battery_warned {
                         self.low_battery_warned = true;
-                        let _ = notify_rust::Notification::new()
-                            .summary("GearFree")
-                            .body(&tf(
-                                "Bateria do M3 em {}%. Hora de carregar.",
-                                &[&b.to_string()],
-                            ))
-                            .show();
-                    } else if b >= 25 {
+                        notify_low_battery(&tf(
+                            "Bateria do M3 em {}%. Hora de carregar.",
+                            &[&b.to_string()],
+                        ));
+                    } else if b >= limite + 5 {
                         self.low_battery_warned = false;
                     }
                 }
             }
-            #[cfg(windows)]
-            if let Some(tray) = &self.tray {
-                let tip = match self.mouse.battery {
-                    Some(b) => tf("GearFree · bateria {}%", &[&b.to_string()]),
-                    None => "GearFree".to_string(),
-                };
-                let _ = tray.set_tooltip(Some(tip));
+        }
+        while let Ok(report) = self.kb_rep_rx.try_recv() {
+            self.kb_last_refresh = Instant::now();
+            if !self.kb_light_dirty {
+                if let Some(lighting) = report.state.lighting {
+                    self.kb_light = lighting;
+                }
+            }
+            if !self.kb_side_dirty {
+                if let Some(side) = report.state.side_lighting {
+                    self.kb_side = side;
+                }
+            }
+            if !self.kb_paint_dirty && !report.state.per_key_colors.is_empty() {
+                // A leitura traz os 112 slots, preto incluído:
+                // preto é tecla sem pintura para a tela.
+                self.kb_painted = report
+                    .state
+                    .per_key_colors
+                    .iter()
+                    .copied()
+                    .filter(|(_, cor)| *cor != (0, 0, 0))
+                    .collect();
+            }
+            if !self.kb_debounce_dirty {
+                if let Some(debounce) = report.state.debounce {
+                    self.kb_debounce_ms = debounce;
+                }
+            }
+            if let Some(macro_lida) = &report.state.last_macro {
+                if macro_lida.index == self.kb_macro_index && !self.kb_macro_dirty {
+                    self.kb_macro_events = macro_lida.events.clone();
+                    self.kb_macro_repeat = macro_lida.repeat.max(1);
+                }
+            }
+            self.kb = report.state;
+            if let Some(notice) = report.notice {
+                self.notice = Some(notice);
             }
         }
         if let Some(rx) = &self.update_rx {
@@ -271,17 +605,50 @@ impl GearFree {
             }
         }
         #[cfg(windows)]
-        esconder_auxiliares();
+        {
+            // Sinal da segunda abertura: mostrar é pedido do
+            // usuário, o vigia não pode desfazer o atalho.
+            if sinal_mostrar_pendente() {
+                mostrar_janela(true);
+            }
+            vigia_visibilidade();
+            esconder_auxiliares();
+            atualizar_bandeja(self);
+        }
         if self.last_refresh.elapsed() > Duration::from_secs(10) {
             self.last_refresh = Instant::now();
             let _ = self.cmd_tx.send(Command::Refresh);
+        }
+        // Leitura do teclado é mais pesada, matriz e cores: 20 s,
+        // e só com a janela visível ou o teclado selecionado, para
+        // não acordar o aparelho à toa na bandeja.
+        if self.kb_last_refresh.elapsed() > Duration::from_secs(20)
+            && (self.device == Device::Keyboard || visibilidade_desejada())
+        {
+            self.kb_last_refresh = Instant::now();
+            let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
         }
     }
 
     /// Carregando por evidência combinada: aparelho cabo presente
     /// ou bateria subindo entre leituras.
     fn charging(&self) -> bool {
-        self.mouse.cable_present || self.charging_inferred
+        self.mouse.cable_present || self.mouse.charging_evidence || self.charging_inferred
+    }
+
+    /// Bateria do mouse para a tela e a bandeja: a leitura nova
+    /// quando existe, senão a última conhecida marcada antiga.
+    fn mouse_battery_display(&self) -> Option<u8> {
+        self.mouse
+            .battery
+            .or_else(|| self.mouse_battery_known.map(|(b, _)| b))
+    }
+
+    fn mouse_forecast(&self, battery: u8) -> String {
+        if !self.settings.battery_forecast_enabled {
+            return t("previsão desligada nos Ajustes").into();
+        }
+        battery_forecast(&self.battery_history, self.charging(), battery, 0.60)
     }
 
     fn profile_index(&self) -> usize {
@@ -319,7 +686,169 @@ impl GearFree {
             sensor_bits,
         });
     }
+
+    fn kb_send(&mut self, command: k86::Command, aviso: &'static str) {
+        let _ = self.kb_cmd_tx.send(command);
+        self.notice = Some((true, t(aviso).into()));
+    }
 }
+
+/// Notificação com identidade do Perin: app_id próprio e nome do
+/// app, nunca o caminho do PowerShell.
+fn notify_low_battery(corpo: &str) {
+    let _ = notify_rust::Notification::new()
+        .app_id(APP_ID)
+        .appname("Perin")
+        .summary("Perin")
+        .body(corpo)
+        .show();
+}
+
+/// Tecla do PC para usage HID, para a gravação de macro e para o
+/// remapeamento. Só teclas documentadas do padrão HID.
+fn usage_from_key(key: &str) -> Option<u8> {
+    let usage = match key.to_ascii_lowercase().as_str() {
+        "a" => 0x04,
+        "b" => 0x05,
+        "c" => 0x06,
+        "d" => 0x07,
+        "e" => 0x08,
+        "f" => 0x09,
+        "g" => 0x0a,
+        "h" => 0x0b,
+        "i" => 0x0c,
+        "j" => 0x0d,
+        "k" => 0x0e,
+        "l" => 0x0f,
+        "m" => 0x10,
+        "n" => 0x11,
+        "o" => 0x12,
+        "p" => 0x13,
+        "q" => 0x14,
+        "r" => 0x15,
+        "s" => 0x16,
+        "t" => 0x17,
+        "u" => 0x18,
+        "v" => 0x19,
+        "w" => 0x1a,
+        "x" => 0x1b,
+        "y" => 0x1c,
+        "z" => 0x1d,
+        "1" => 0x1e,
+        "2" => 0x1f,
+        "3" => 0x20,
+        "4" => 0x21,
+        "5" => 0x22,
+        "6" => 0x23,
+        "7" => 0x24,
+        "8" => 0x25,
+        "9" => 0x26,
+        "0" => 0x27,
+        "enter" => 0x28,
+        "escape" | "esc" => 0x29,
+        "backspace" => 0x2a,
+        "tab" => 0x2b,
+        "space" => 0x2c,
+        "-" => 0x2d,
+        "=" => 0x2e,
+        "[" => 0x2f,
+        "]" => 0x30,
+        "\\" => 0x31,
+        ";" => 0x33,
+        "'" => 0x34,
+        "`" => 0x35,
+        "," => 0x36,
+        "." => 0x37,
+        "/" => 0x38,
+        "capslock" => 0x39,
+        "f1" => 0x3a,
+        "f2" => 0x3b,
+        "f3" => 0x3c,
+        "f4" => 0x3d,
+        "f5" => 0x3e,
+        "f6" => 0x3f,
+        "f7" => 0x40,
+        "f8" => 0x41,
+        "f9" => 0x42,
+        "f10" => 0x43,
+        "f11" => 0x44,
+        "f12" => 0x45,
+        "home" => 0x4a,
+        "pageup" => 0x4b,
+        "delete" => 0x4c,
+        "end" => 0x4d,
+        "pagedown" => 0x4e,
+        "right" => 0x4f,
+        "left" => 0x50,
+        "down" => 0x51,
+        "up" => 0x52,
+        _ => return None,
+    };
+    Some(usage)
+}
+
+fn usage_label(usage: u8) -> String {
+    const LETRAS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    match usage {
+        0x04..=0x1d => (LETRAS[(usage - 0x04) as usize] as char).to_string(),
+        0x1e..=0x26 => ((usage - 0x1e + 1) % 10).to_string(),
+        0x27 => "0".into(),
+        0x28 => "Enter".into(),
+        0x29 => "Esc".into(),
+        0x2a => "Backspace".into(),
+        0x2b => "Tab".into(),
+        0x2c => "Space".into(),
+        0x39 => "Caps".into(),
+        0x3a..=0x45 => format!("F{}", usage - 0x3a + 1),
+        0x4a => "Home".into(),
+        0x4b => "PgUp".into(),
+        0x4c => "Del".into(),
+        0x4d => "End".into(),
+        0x4e => "PgDn".into(),
+        0x4f => "Right".into(),
+        0x50 => "Left".into(),
+        0x51 => "Down".into(),
+        0x52 => "Up".into(),
+        0xe0 => "LCtrl".into(),
+        0xe1 => "LShift".into(),
+        0xe2 => "LAlt".into(),
+        0xe3 => "LWin".into(),
+        0xe4 => "RCtrl".into(),
+        0xe5 => "RShift".into(),
+        0xe6 => "RAlt".into(),
+        0xe7 => "RWin".into(),
+        outro => format!("usage {outro:#04x}"),
+    }
+}
+
+fn action_label(action: [u8; 4]) -> String {
+    match k86::decode_action(action) {
+        k86::Action::Disabled => t("desligada").into(),
+        k86::Action::Key(usage) => usage_label(usage),
+        k86::Action::Consumer(usage) => match usage {
+            0x00e9 => t("Volume mais").into(),
+            0x00ea => t("Volume menos").into(),
+            0x00e2 => t("Mudo").into(),
+            0x00cd => t("Tocar e pausar").into(),
+            0x00b5 => t("Próxima faixa").into(),
+            0x00b6 => t("Faixa anterior").into(),
+            outro => format!("mídia {outro:#06x}"),
+        },
+        k86::Action::Macro { index, .. } => tf("Macro {}", &[&(index + 1).to_string()]),
+        k86::Action::Raw(raw) => format!(
+            "{:02x} {:02x} {:02x} {:02x}",
+            raw[0], raw[1], raw[2], raw[3]
+        ),
+    }
+}
+
+// ----------------------------------------------------------------
+// Primitivas da interface, fiéis à prévia aprovada. Texto sempre
+// com quebra de linha e largura contida: conteúdo cortado na
+// direita ou embaixo é inaceitável em qualquer idioma, então
+// cartão é largura total, linha de chips quebra e a área de
+// conteúdo rola por dentro da janela fixa.
+// ----------------------------------------------------------------
 
 fn degrade(angulo: f32, de: u32, para: u32) -> gpui::Background {
     linear_gradient(
@@ -337,6 +866,8 @@ fn texto(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
     div()
         .text_size(px(tamanho))
         .text_color(rgb(cor))
+        .whitespace_normal()
+        .line_height(relative(1.45))
         .child(t.into())
 }
 
@@ -346,23 +877,26 @@ fn texto_forte(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
 
 fn cartao() -> gpui::Div {
     div()
+        .w_full()
         .bg(degrade(160.0, CARTAO_ALTO, CARTAO))
         .border_1()
         .border_color(rgb(BORDA))
-        .rounded(px(20.0))
+        .rounded(px(18.0))
         .shadow_lg()
         .hover(|s| s.border_color(rgb(BORDA_HOVER)).shadow_xl())
 }
 
-fn barra(fracao: f32, largura: f32, altura: f32) -> gpui::Div {
+/// Barra de fração em largura relativa: nunca passa do cartão,
+/// em nenhuma tela nem idioma.
+fn barra_rel(fracao: f32, altura: f32) -> gpui::Div {
     div()
-        .w(px(largura))
+        .w_full()
         .h(px(altura))
         .rounded_full()
         .bg(rgb(0x1e2a33))
         .child(
             div()
-                .w(px(largura * fracao.clamp(0.0, 1.0)))
+                .w(relative(fracao.clamp(0.0, 1.0)))
                 .h(px(altura))
                 .rounded_full()
                 .bg(degrade(90.0, ACENTO, ACENTO_CLARO))
@@ -370,16 +904,17 @@ fn barra(fracao: f32, largura: f32, altura: f32) -> gpui::Div {
         )
 }
 
-fn botao(rotulo: &'static str, primario: bool) -> gpui::Div {
+fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
     let base = div()
-        .rounded(px(12.0))
-        .px(px(18.0))
-        .py(px(10.0))
-        .text_size(px(14.0))
+        .rounded(px(999.0))
+        .px(px(16.0))
+        .py(px(9.0))
+        .text_size(px(13.0))
         .font_weight(FontWeight::BOLD)
         .cursor_pointer()
         .shadow_md()
-        .child(rotulo);
+        .whitespace_normal()
+        .child(rotulo.into());
     if primario {
         base.bg(degrade(90.0, ACENTO, 0x009e8c))
             .text_color(rgb(0xffffff))
@@ -397,10 +932,41 @@ fn botao(rotulo: &'static str, primario: bool) -> gpui::Div {
     }
 }
 
+fn chip(rotulo: impl Into<String>, ativo: bool) -> gpui::Div {
+    let base = div()
+        .rounded(px(999.0))
+        .px(px(13.0))
+        .py(px(8.0))
+        .text_size(px(12.5))
+        .cursor_pointer()
+        .shadow_md()
+        .whitespace_normal()
+        .child(rotulo.into());
+    if ativo {
+        base.bg(degrade(90.0, ACENTO, 0x009e8c))
+            .text_color(rgb(0xffffff))
+            .font_weight(FontWeight::BOLD)
+            .hover(|s| s.shadow_xl())
+    } else {
+        base.bg(rgb(CARTAO_ALTO))
+            .border_1()
+            .border_color(rgb(BORDA))
+            .text_color(rgb(0xdbe2ff))
+            .hover(|s| s.border_color(rgb(ACENTO)).shadow_xl())
+    }
+}
+
+/// Linha de chips que quebra para a linha de baixo em vez de
+/// cortar na direita, nos três idiomas.
+fn linha_chips() -> gpui::Div {
+    div().flex().flex_wrap().gap(px(8.0)).w_full()
+}
+
 fn interruptor(ligado: bool) -> gpui::Div {
     div()
         .w(px(48.0))
         .h(px(27.0))
+        .flex_shrink_0()
         .rounded_full()
         .cursor_pointer()
         .bg(if ligado {
@@ -422,213 +988,151 @@ fn interruptor(ligado: bool) -> gpui::Div {
         )
 }
 
-impl Render for GearFree {
+/// Linha rótulo e valor dos cartões da prévia, com quebra dos
+/// dois lados e respiro entre eles.
+fn item_linha(rotulo: impl Into<String>, valor: impl Into<String>) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .justify_between()
+        .items_center()
+        .gap(px(12.0))
+        .bg(rgb(0x0b1524))
+        .border_1()
+        .border_color(rgb(BORDA))
+        .rounded(px(12.0))
+        .px(px(12.0))
+        .py(px(10.0))
+        .child(texto(rotulo, 12.5, TEXTO))
+        .child(texto(valor, 12.5, SUAVE))
+}
+
+fn nota(texto_nota: impl Into<String>) -> gpui::Div {
+    div()
+        .w_full()
+        .border_1()
+        .border_color(rgb(BORDA_HOVER))
+        .bg(rgb(0x0c2b26))
+        .rounded(px(14.0))
+        .px(px(14.0))
+        .py(px(12.0))
+        .child(texto(texto_nota, 12.5, 0xa7f3d0))
+}
+
+fn titulo_cartao(rotulo: impl Into<String>) -> gpui::Div {
+    texto_forte(rotulo, 14.0, TEXTO)
+}
+
+/// Grade de dois cartões da prévia: cada metade com largura
+/// contida e texto quebrando dentro.
+fn grade2(esquerda: gpui::Div, direita: gpui::Div) -> gpui::Div {
+    div()
+        .w_full()
+        .flex()
+        .gap(px(14.0))
+        .child(div().flex_1().child(esquerda))
+        .child(div().flex_1().child(direita))
+}
+
+fn cor_rgb(cor: (u8, u8, u8)) -> u32 {
+    ((cor.0 as u32) << 16) | ((cor.1 as u32) << 8) | cor.2 as u32
+}
+
+fn cor_nivel_bateria(bateria: Option<u8>, carregando: bool) -> u32 {
+    match bateria {
+        None => 0x5b6378,
+        Some(b) if b <= 20 && !carregando => VERMELHO,
+        Some(b) if b <= 50 && !carregando => AMARELO,
+        Some(_) => ACENTO_CLARO,
+    }
+}
+
+impl Render for Perin {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page;
-        let (pill, conn_text, conn_big, conn_sub) = match self.mouse.connection {
-            Connection::Receiver if self.charging() => (
-                t("Carregando pelo cabo USB-C"),
-                t("receptor 2,4 GHz, carregando pelo cabo"),
-                t("Carregando"),
-                t("leitura pelo receptor, carga pelo cabo"),
-            ),
-            Connection::Receiver => (
-                t("Receptor 2,4 GHz ligado"),
-                t("receptor 2,4 GHz"),
-                t("Receptor"),
-                t("2,4 GHz, sem fio"),
-            ),
-            Connection::Cable => (
-                t("Carregando pelo cabo USB-C"),
-                t("cabo USB-C, carregando"),
-                t("Carregando"),
-                t("na bateria, pelo cabo"),
-            ),
-            Connection::ReceiverNoLink => (
-                t("Receptor sem ligação, mova o mouse"),
-                t("receptor sem ligação"),
-                t("Dormindo"),
-                t("mova o mouse para acordar"),
-            ),
-            Connection::None => (
-                t("Mouse não encontrado"),
-                t("sem ligação"),
-                t("Nenhuma"),
-                t("ligue o receptor ou o cabo"),
-            ),
-        };
-        let ligado = matches!(
-            self.mouse.connection,
-            Connection::Receiver | Connection::Cable
-        );
-        let battery = self.mouse.battery;
-        let battery_sub = match battery {
-            Some(b) => battery_forecast(self, b),
-            None => t("sem leitura agora").to_string(),
-        };
-        let dpi_now = self
-            .mouse
-            .snapshot
-            .as_ref()
-            .map(|s| s.active_dpi())
-            .unwrap_or(self.levels[self.active_level]);
-        let rate_now = self
-            .mouse
-            .snapshot
-            .as_ref()
-            .map(|s| s.rate_hz())
-            .unwrap_or(RATES_HZ[self.rate_index]);
-        let firmware = self.mouse.firmware.clone().unwrap_or_default();
-        let profile_name = self.profile_name();
-        let titulo = match page {
-            Page::Inicio => t("Início"),
-            Page::Dpi => t("DPI e taxa"),
-            Page::Botoes => t("Botões"),
-            Page::Perfis => t("Perfis"),
-            Page::Ajustes => t("Ajustes"),
-            Page::Controle => t("Controle"),
-        };
-
-        let menu = |rotulo: &'static str, destino: Page, cx: &mut Context<Self>| {
-            let ativo = page == destino;
-            let base = div()
-                .id(rotulo)
-                .rounded(px(13.0))
-                .px(px(16.0))
-                .py(px(11.0))
-                .text_size(px(14.5))
-                .cursor_pointer()
-                .child(rotulo)
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.page = destino;
-                    cx.notify();
-                }));
-            if ativo {
-                base.bg(degrade(90.0, 0x0e4a42, VERDE_ESCURO))
-                    .shadow_md()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(0xffffff))
-            } else {
-                base.text_color(rgb(0xaab2d5))
-                    .hover(|s| s.bg(rgb(CARTAO)).text_color(rgb(TEXTO)).shadow_md())
+        let device = self.device;
+        let (pill, ligado) = match device {
+            Device::Mouse => {
+                let texto = match self.mouse.connection {
+                    Connection::Receiver if self.charging() => t("Carregando pelo cabo USB-C"),
+                    Connection::Receiver => t("Receptor 2,4 GHz ligado"),
+                    Connection::Cable => t("Carregando pelo cabo USB-C"),
+                    Connection::ReceiverNoLink => t("Receptor sem ligação, mova o mouse"),
+                    Connection::None => t("Mouse não encontrado"),
+                };
+                (
+                    texto,
+                    matches!(
+                        self.mouse.connection,
+                        Connection::Receiver | Connection::Cable
+                    ),
+                )
             }
+            Device::Keyboard => {
+                if self.kb.connected {
+                    (t("Cabo USB ligado"), true)
+                } else {
+                    (t("Teclado não encontrado"), false)
+                }
+            }
+            Device::Controller => (t("Controle · em breve"), false),
+        };
+        let (titulo, subtitulo): (String, String) = match page {
+            Page::Inicio => (
+                "Darmoshark M3".into(),
+                t("Mouse do Perin, leitura e gravação conferidas no aparelho.").into(),
+            ),
+            Page::Dpi => (t("DPI e taxa").into(), String::new()),
+            Page::Botoes => (t("Botões").into(), String::new()),
+            Page::Perfis => (t("Perfis").into(), String::new()),
+            Page::KbGeral => (
+                "Attack Shark K86".into(),
+                t("Leitura primeiro no teclado real antes de gravar.").into(),
+            ),
+            Page::KbLuz => (t("Iluminação do K86").into(), String::new()),
+            Page::KbTeclas => (t("Cor por tecla").into(), String::new()),
+            Page::KbMapa => (t("Remapeamento").into(), String::new()),
+            Page::KbMacros => (t("Macros").into(), String::new()),
+            Page::KbTela => (t("Tela TFT").into(), String::new()),
+            Page::Ajustes => (t("Ajustes").into(), String::new()),
+            Page::Controle => ("8BitDo Pro 3".into(), String::new()),
         };
 
         let conteudo = match page {
-            Page::Inicio => self.tela_inicio(
-                cx,
-                conn_text,
-                conn_big,
-                conn_sub,
-                battery,
-                battery_sub.clone(),
-                dpi_now,
-                rate_now,
-                firmware.clone(),
-                profile_name.clone(),
-            ),
+            Page::Inicio => self.tela_inicio(cx),
             Page::Dpi => self.tela_dpi(cx),
             Page::Botoes => self.tela_botoes(),
             Page::Perfis => self.tela_perfis(cx),
+            Page::KbGeral => self.tela_kb_geral(cx),
+            Page::KbLuz => self.tela_kb_luz(cx),
+            Page::KbTeclas => self.tela_kb_teclas(cx),
+            Page::KbMapa => self.tela_kb_mapa(cx),
+            Page::KbMacros => self.tela_kb_macros(cx),
+            Page::KbTela => self.tela_kb_tela(cx),
             Page::Ajustes => self.tela_ajustes(cx),
-            Page::Controle => self.tela_controle(),
+            Page::Controle => self.tela_controle(cx),
         };
+        // Animação de troca de aba da prévia: sobe 10 px e entra
+        // em 380 ms, reiniciando a cada troca pelo page_seq.
+        let conteudo = std::rc::Rc::new(std::cell::RefCell::new(Some(conteudo)));
+        let conteudo_animado = div().w_full().with_animation(
+            ("pagina", self.page_seq as usize),
+            entrada(380),
+            move |el, delta| {
+                let el = el.relative().top(px((1.0 - delta) * 10.0)).opacity(delta);
+                match conteudo.borrow_mut().take() {
+                    Some(conteudo) => el.child(conteudo),
+                    None => el,
+                }
+            },
+        );
 
         div()
             .flex()
             .size_full()
             .bg(degrade(160.0, 0x0a1220, FUNDO))
             .font_family("Inter")
-            .child(
-                div()
-                    .w(px(212.0))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .p(px(20.0))
-                    .bg(degrade(180.0, 0x0d1626, 0x08101c))
-                    .shadow_xl()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(11.0))
-                            .mb(px(18.0))
-                            .child(
-                                div()
-                                    .w(px(44.0))
-                                    .h(px(44.0))
-                                    .rounded(px(13.0))
-                                    .bg(degrade(150.0, 0x123a3a, CARTAO))
-                                    .border_1()
-                                    .border_color(rgb(ACENTO))
-                                    .shadow_lg()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(26.0))
-                                    .text_color(rgb(0x5eead4))
-                                    .child("⚙")
-                                    .with_animation(
-                                        "engrenagem",
-                                        Animation::new(Duration::from_millis(9000))
-                                            .repeat()
-                                            .with_easing(gpui::linear),
-                                        |el, delta| el.opacity(0.85 + 0.15 * (1.0 - delta)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(texto_forte("GearFree", 19.0, TEXTO))
-                                    .child(texto(t("periféricos livres"), 12.0, SUAVE)),
-                            ),
-                    )
-                    .child(menu(t("Início"), Page::Inicio, cx))
-                    .child(menu(t("DPI e taxa"), Page::Dpi, cx))
-                    .child(menu(t("Botões"), Page::Botoes, cx))
-                    .child(menu(t("Perfis"), Page::Perfis, cx))
-                    .child(menu(t("Ajustes"), Page::Ajustes, cx))
-                    .child(
-                        div()
-                            .mt(px(14.0))
-                            .mb(px(4.0))
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(0x5b6378))
-                            .child(t("DISPOSITIVOS")),
-                    )
-                    .child(menu(t("Mouse · M3"), Page::Inicio, cx))
-                    .child(menu(t("Controle · em breve"), Page::Controle, cx))
-                    .child(div().flex_1())
-                    .child(texto(
-                        t("Sem conta, sem nuvem.\nTudo fica no aparelho."),
-                        11.5,
-                        0x6b7288,
-                    ))
-                    .child(
-                        div()
-                            .id("kofi-menu")
-                            .mt(px(10.0))
-                            .rounded(px(11.0))
-                            .py(px(9.0))
-                            .bg(rgb(0x12352e))
-                            .border_1()
-                            .border_color(rgb(0x1d5c4d))
-                            .shadow_md()
-                            .cursor_pointer()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(ACENTO_CLARO))
-                            .flex()
-                            .justify_center()
-                            .hover(|s| s.bg(rgb(0x17463b)).shadow_lg())
-                            .child(t("Apoie no Ko-fi"))
-                            .on_click(|_, _, _| open_url("https://ko-fi.com/harleynascimento")),
-                    ),
-            )
+            .child(self.menu_lateral(cx))
             .child(
                 div()
                     .flex_1()
@@ -656,36 +1160,40 @@ impl Render for GearFree {
                     )
                     .child(
                         div()
-                            .absolute()
-                            .bottom(px(-190.0))
-                            .left(px(-80.0))
-                            .w(px(380.0))
-                            .h(px(280.0))
-                            .rounded_full()
-                            .bg(rgb(0x0c3a34))
-                            .opacity(0.30),
-                    )
-                    .child(
-                        div()
                             .relative()
+                            .h_full()
                             .flex()
                             .flex_col()
                             .gap(px(14.0))
-                            .p(px(22.0))
+                            .p(px(24.0))
                             .child(
                                 div()
+                                    .w_full()
                                     .flex()
-                                    .items_center()
+                                    .items_start()
                                     .justify_between()
-                                    .child(texto_forte(titulo, 22.0, TEXTO))
+                                    .gap(px(16.0))
                                     .child(
                                         div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(4.0))
+                                            .child(texto_forte(titulo, 25.0, TEXTO))
+                                            .children(
+                                                (!subtitulo.is_empty())
+                                                    .then(|| texto(subtitulo, 13.0, SUAVE)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
                                             .rounded_full()
                                             .border_1()
                                             .border_color(rgb(0x1d5c4d))
                                             .bg(rgb(0x12352e))
                                             .shadow_lg()
-                                            .px(px(14.0))
+                                            .px(px(13.0))
                                             .py(px(7.0))
                                             .flex()
                                             .items_center()
@@ -694,6 +1202,7 @@ impl Render for GearFree {
                                                 div()
                                                     .w(px(8.0))
                                                     .h(px(8.0))
+                                                    .flex_shrink_0()
                                                     .rounded_full()
                                                     .bg(rgb(if ligado {
                                                         ACENTO_CLARO
@@ -712,32 +1221,275 @@ impl Render for GearFree {
                                                         },
                                                     ),
                                             )
-                                            .child(texto_forte(pill, 12.5, ACENTO_CLARO)),
+                                            .child(texto_forte(pill, 12.0, 0x5eead4)),
                                     ),
                             )
-                            .child(conteudo)
                             .children(self.notice.as_ref().map(|(ok, texto_aviso)| {
                                 div()
-                                    .text_size(px(13.5))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(rgb(if *ok { ACENTO_CLARO } else { AMARELO }))
-                                    .child(texto_aviso.clone())
-                            })),
+                                    .w_full()
+                                    .rounded(px(12.0))
+                                    .border_1()
+                                    .border_color(rgb(if *ok { 0x1d5c4d } else { 0x6b5a1d }))
+                                    .bg(rgb(if *ok { 0x0c2b26 } else { 0x2b240c }))
+                                    .px(px(14.0))
+                                    .py(px(10.0))
+                                    .child(texto_forte(
+                                        texto_aviso.clone(),
+                                        13.0,
+                                        if *ok { ACENTO_CLARO } else { AMARELO },
+                                    ))
+                            }))
+                            // Rolagem interna: nada corta embaixo
+                            // na janela fixa, em nenhum idioma.
+                            .child(
+                                div()
+                                    .id("conteudo")
+                                    .flex_1()
+                                    .w_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&self.scroll)
+                                    .pr(px(6.0))
+                                    .child(conteudo_animado)
+                                    .child(div().h(px(8.0))),
+                            ),
                     ),
             )
     }
 }
 
-impl GearFree {
+impl Perin {
+    /// Menu lateral inteligente: aparelhos com estado real e só
+    /// as abas que fazem sentido para o aparelho escolhido.
+    fn menu_lateral(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mouse_ligado = matches!(
+            self.mouse.connection,
+            Connection::Receiver | Connection::Cable
+        );
+        let mouse_sub = match self.mouse_battery_display() {
+            Some(b) if self.charging() => tf("Mouse · carregando · {}%", &[&b.to_string()]),
+            Some(b) => tf("Mouse · {}%", &[&b.to_string()]),
+            None => match self.mouse.connection {
+                Connection::Receiver => t("Mouse · receptor 2,4 GHz").into(),
+                Connection::Cable => t("Mouse · cabo USB-C").into(),
+                Connection::ReceiverNoLink => t("Mouse · receptor sem ligação").into(),
+                Connection::None => t("Mouse · sem ligação").into(),
+            },
+        };
+        let kb_sub = if self.kb.connected {
+            match self.kb.family {
+                Some(familia) => tf("Teclado · cabo USB · {}", &[familia.label()]),
+                None => t("Teclado · cabo USB").into(),
+            }
+        } else {
+            t("Teclado · sem ligação").into()
+        };
+
+        let aparelho = |nome: &'static str,
+                        sub: String,
+                        ligado: bool,
+                        destino: Device,
+                        cx: &mut Context<Self>| {
+            let ativo = self.device == destino;
+            let base = div()
+                .id(nome)
+                .w_full()
+                .rounded(px(14.0))
+                .px(px(12.0))
+                .py(px(11.0))
+                .border_1()
+                .cursor_pointer()
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .hover(|s| s.border_color(rgb(BORDA_HOVER)).shadow_lg())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(
+                            div()
+                                .w(px(7.0))
+                                .h(px(7.0))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(rgb(if ligado { ACENTO_CLARO } else { 0x5b6378 })),
+                        )
+                        .child(texto_forte(nome, 13.0, TEXTO)),
+                )
+                .child(texto(sub, 11.0, SUAVE))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.select_device(destino);
+                    cx.notify();
+                }));
+            if ativo {
+                base.bg(degrade(150.0, 0x12352e, CARTAO))
+                    .border_color(rgb(ACENTO))
+            } else {
+                base.bg(rgb(CARTAO)).border_color(rgb(BORDA))
+            }
+        };
+
+        let mut nav = div().flex().flex_col().gap(px(5.0)).w_full();
+        let abas: &[(&'static str, Page)] = match self.device {
+            Device::Mouse => &[
+                ("Início", Page::Inicio),
+                ("DPI e taxa", Page::Dpi),
+                ("Botões", Page::Botoes),
+                ("Perfis", Page::Perfis),
+                ("Ajustes", Page::Ajustes),
+            ],
+            Device::Keyboard => &[
+                ("Visão geral", Page::KbGeral),
+                ("Iluminação", Page::KbLuz),
+                ("Cor por tecla", Page::KbTeclas),
+                ("Remapeamento", Page::KbMapa),
+                ("Macros", Page::KbMacros),
+                ("Tela TFT", Page::KbTela),
+                ("Ajustes", Page::Ajustes),
+            ],
+            Device::Controller => &[("Controle", Page::Controle), ("Ajustes", Page::Ajustes)],
+        };
+        for (rotulo_pt, destino) in abas {
+            let rotulo = t(rotulo_pt);
+            let destino = *destino;
+            let ativo = self.page == destino;
+            let base = div()
+                .id(rotulo)
+                .w_full()
+                .rounded(px(11.0))
+                .px(px(12.0))
+                .py(px(10.0))
+                .text_size(px(13.0))
+                .cursor_pointer()
+                .whitespace_normal()
+                .child(rotulo)
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.go(destino);
+                    cx.notify();
+                }));
+            nav = nav.child(if ativo {
+                base.bg(degrade(90.0, 0x0e4a42, VERDE_ESCURO))
+                    .shadow_md()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0xffffff))
+            } else {
+                base.text_color(rgb(0xaab2d5))
+                    .hover(|s| s.bg(rgb(CARTAO)).text_color(rgb(TEXTO)).shadow_md())
+            });
+        }
+
+        div()
+            .w(px(232.0))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .p(px(20.0))
+            .bg(degrade(180.0, 0x0d1626, 0x08101c))
+            .border_r_1()
+            .border_color(rgb(BORDA))
+            .shadow_xl()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(11.0))
+                    .child(
+                        div()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .flex_shrink_0()
+                            .rounded(px(12.0))
+                            .bg(degrade(145.0, 0x123a3a, CARTAO))
+                            .border_1()
+                            .border_color(rgb(ACENTO))
+                            .shadow_lg()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(21.0))
+                            .text_color(rgb(ACENTO_CLARO))
+                            .child("⚙")
+                            .with_animation(
+                                "engrenagem",
+                                Animation::new(Duration::from_millis(9000))
+                                    .repeat()
+                                    .with_easing(gpui::linear),
+                                |el, delta| el.opacity(0.85 + 0.15 * (1.0 - delta)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(texto_forte("Perin", 20.0, TEXTO))
+                            .child(texto(t("periféricos no PC"), 11.0, SUAVE)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .w_full()
+                    .child(aparelho(
+                        "Darmoshark M3",
+                        mouse_sub,
+                        mouse_ligado,
+                        Device::Mouse,
+                        cx,
+                    ))
+                    .child(aparelho(
+                        "Attack Shark K86",
+                        kb_sub,
+                        self.kb.connected,
+                        Device::Keyboard,
+                        cx,
+                    ))
+                    .child(aparelho(
+                        "8BitDo Pro 3",
+                        t("Controle · em breve").into(),
+                        false,
+                        Device::Controller,
+                        cx,
+                    )),
+            )
+            .child(nav)
+            .child(div().flex_1())
+            .child(texto(
+                t("Sem conta, sem nuvem.\nTudo fica no aparelho."),
+                11.0,
+                SUAVE,
+            ))
+            .child(
+                div()
+                    .id("kofi-menu")
+                    .rounded(px(11.0))
+                    .py(px(8.0))
+                    .cursor_pointer()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(ACENTO_CLARO))
+                    .hover(|s| s.text_color(rgb(0x5eead4)))
+                    .child(t("Apoie no Ko-fi"))
+                    .on_click(|_, _, _| open_url("https://ko-fi.com/harleynascimento")),
+            )
+    }
+}
+
+impl Perin {
     fn niveis(&self, cx: &mut Context<Self>, ir_para_dpi: bool) -> gpui::Div {
-        let mut linha = div().flex().gap(px(8.0));
+        let mut linha = div().flex().gap(px(8.0)).w_full();
         for i in 0..DPI_LEVELS {
             let selecionado = self.active_level == i;
             let valor = self.levels[i];
             let cor = NIVEL_CORES[i];
             let cartao_nivel = div()
                 .id(("nivel", i))
-                .flex_1()
+                .w_full()
                 .rounded(px(18.0))
                 .p(px(12.0))
                 .cursor_pointer()
@@ -771,7 +1523,7 @@ impl GearFree {
                     app.editor_dirty = true;
                     app.fine_dpi = app.levels[i];
                     if ir_para_dpi {
-                        app.page = Page::Dpi;
+                        app.go(Page::Dpi);
                     }
                     cx.notify();
                 }));
@@ -799,22 +1551,56 @@ impl GearFree {
         linha
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn tela_inicio(
-        &self,
-        cx: &mut Context<Self>,
-        conn_text: &'static str,
-        conn_big: &'static str,
-        conn_sub: &'static str,
-        battery: Option<u8>,
-        battery_sub: String,
-        dpi_now: u16,
-        rate_now: u16,
-        firmware: String,
-        profile_name: String,
-    ) -> gpui::Div {
-        let battery_frac = battery.map(|b| b as f32 / 100.0).unwrap_or(0.0);
-        let battery_valor = battery.map(|b| b as f32).unwrap_or(0.0);
+    fn tela_inicio(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let (conn_text, conn_big, conn_sub) = match self.mouse.connection {
+            Connection::Receiver if self.charging() => (
+                t("receptor 2,4 GHz, carregando pelo cabo"),
+                t("Carregando"),
+                t("leitura pelo receptor, carga pelo cabo"),
+            ),
+            Connection::Receiver => (t("receptor 2,4 GHz"), t("Receptor"), t("2,4 GHz, sem fio")),
+            Connection::Cable => (
+                t("cabo USB-C, carregando"),
+                t("Carregando"),
+                t("na bateria, pelo cabo"),
+            ),
+            Connection::ReceiverNoLink => (
+                t("receptor sem ligação"),
+                t("Dormindo"),
+                t("mova o mouse para acordar"),
+            ),
+            Connection::None => (
+                t("sem ligação"),
+                t("Nenhuma"),
+                t("ligue o receptor ou o cabo"),
+            ),
+        };
+        let battery = self.mouse_battery_display();
+        let battery_sub = match battery {
+            Some(b) => self.mouse_forecast(b),
+            None => t("sem leitura agora").to_string(),
+        };
+        let ultima_leitura = match self.mouse_battery_known {
+            Some((_, hora)) if self.mouse_battery_stale => {
+                tf("última leitura às {}, valor mantido", &[&hora_local(hora)])
+            }
+            Some((_, hora)) => tf("última leitura às {}", &[&hora_local(hora)]),
+            None => t("sem leitura de bateria ainda").into(),
+        };
+        let dpi_now = self
+            .mouse
+            .snapshot
+            .as_ref()
+            .map(|s| s.active_dpi())
+            .unwrap_or(self.levels[self.active_level]);
+        let rate_now = self
+            .mouse
+            .snapshot
+            .as_ref()
+            .map(|s| s.rate_hz())
+            .unwrap_or(RATES_HZ[self.rate_index]);
+        let firmware = self.mouse.firmware.clone().unwrap_or_default();
+        let profile_name = self.profile_name();
         let tag = |rotulo: String| {
             div()
                 .rounded(px(10.0))
@@ -850,6 +1636,7 @@ impl GearFree {
             .flex()
             .flex_col()
             .gap(px(14.0))
+            .w_full()
             .child(
                 div().with_animation("hero", entrada(800), move |el, delta| {
                     el.relative()
@@ -857,6 +1644,7 @@ impl GearFree {
                         .opacity(delta)
                         .child(
                             div()
+                                .w_full()
                                 .rounded(px(26.0))
                                 .bg(degrade(120.0, 0x123a3a, 0x0d1a2e))
                                 .border_1()
@@ -872,6 +1660,7 @@ impl GearFree {
                                     div()
                                         .w(px(104.0))
                                         .h(px(164.0))
+                                        .flex_shrink_0()
                                         .rounded(px(52.0))
                                         .bg(rgb(0x121830))
                                         .border_1()
@@ -942,14 +1731,14 @@ impl GearFree {
                                 )
                                 .child(
                                     div()
+                                        .flex_1()
                                         .flex()
                                         .flex_col()
                                         .gap(px(9.0))
                                         .child(texto_forte("Darmoshark M3", 34.0, TEXTO))
                                         .child(texto(
                                             tf(
-                                                "Sensor PAW3395 · {}
-Configuração salva na memória do mouse.",
+                                                "Sensor PAW3395 · {}\nConfiguração salva na memória do mouse.",
                                                 &[conn_text],
                                             ),
                                             14.0,
@@ -958,6 +1747,7 @@ Configuração salva na memória do mouse.",
                                         .child(
                                             div()
                                                 .flex()
+                                                .flex_wrap()
                                                 .gap(px(8.0))
                                                 .child(tag(format!("{dpi_now} DPI")))
                                                 .child(tag(format!("{rate_now} Hz")))
@@ -967,11 +1757,9 @@ Configuração salva na memória do mouse.",
                                                         .trim_end_matches("{}")
                                                         .trim_end()
                                                 )))
-                                                .children(
-                                                    (!firmware.is_empty()).then(|| {
-                                                        tag(format!("Firmware {firmware}"))
-                                                    }),
-                                                ),
+                                                .children((!firmware.is_empty()).then(|| {
+                                                    tag(format!("Firmware {firmware}"))
+                                                })),
                                         ),
                                 ),
                         )
@@ -981,6 +1769,7 @@ Configuração salva na memória do mouse.",
                 div()
                     .flex()
                     .gap(px(12.0))
+                    .w_full()
                     .child(div().flex_1().with_animation(
                         "med-bateria",
                         entrada(900),
@@ -996,18 +1785,20 @@ Configuração salva na memória do mouse.",
                                         .gap(px(4.0))
                                         .child(texto_forte(t("BATERIA"), 11.0, SUAVE))
                                         .child(texto_forte(
-                                            if battery.is_some() {
-                                                format!("{:.0}%", battery_valor * delta)
-                                            } else {
-                                                "--".to_string()
+                                            match battery {
+                                                Some(b) => {
+                                                    format!("{:.0}%", b as f32 * delta)
+                                                }
+                                                None => "--".to_string(),
                                             },
                                             27.0,
-                                            TEXTO,
+                                            cor_nivel_bateria(battery, false),
                                         ))
                                         .child(texto(battery_sub.clone(), 12.5, SUAVE))
-                                        .child(div().mt(px(6.0)).child(barra(
-                                            battery_frac * delta,
-                                            150.0,
+                                        .child(texto(ultima_leitura.clone(), 11.5, 0x6b7288))
+                                        .child(div().mt(px(6.0)).child(barra_rel(
+                                            battery.map(|b| b as f32 / 100.0).unwrap_or(0.0)
+                                                * delta,
                                             7.0,
                                         ))),
                                 )
@@ -1043,7 +1834,7 @@ Configuração salva na memória do mouse.",
 
     fn tela_dpi(&self, cx: &mut Context<Self>) -> gpui::Div {
         let fine = self.fine_dpi;
-        let mut taxas = div().flex().gap(px(8.0)).items_center();
+        let mut taxas = div().flex().flex_wrap().gap(px(8.0)).items_center();
         for (i, rotulo) in ["125 Hz", "500 Hz", "1000 Hz"].iter().enumerate() {
             let selecionada = self.rate_index == i;
             let item = div()
@@ -1078,6 +1869,7 @@ Configuração salva na memória do mouse.",
             .flex()
             .flex_col()
             .gap(px(14.0))
+            .w_full()
             .child(texto(
                 t("Toque num nível para deixar ativo. O ajuste fino muda o valor do nível selecionado."),
                 13.0,
@@ -1097,7 +1889,9 @@ Configuração salva na memória do mouse.",
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .justify_between()
+                                    .gap(px(8.0))
                                     .child(texto_forte(t("Ajuste fino do nível ativo"), 15.0, TEXTO))
                                     .child(texto_forte(
                                         format!("{fine} DPI"),
@@ -1105,9 +1899,8 @@ Configuração salva na memória do mouse.",
                                         ACENTO_CLARO,
                                     )),
                             )
-                            .child(barra(
+                            .child(barra_rel(
                                 (fine as f32 - 100.0) / 25900.0 * delta,
-                                700.0,
                                 8.0,
                             )),
                     )
@@ -1115,6 +1908,8 @@ Configuração salva na memória do mouse.",
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
+                    .items_center()
                     .gap(px(8.0))
                     .child(
                         botao("- 400", false)
@@ -1168,8 +1963,10 @@ Configuração salva na memória do mouse.",
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .justify_between()
                             .items_center()
+                            .gap(px(12.0))
                             .child(taxas)
                             .child(
                                 botao(t("Salvar no mouse"), true)
@@ -1196,6 +1993,7 @@ Configuração salva na memória do mouse.",
             .flex()
             .flex_col()
             .gap(px(12.0))
+            .w_full()
             .child(texto(
                 t("Nesta versão os botões são só leitura dos padrões. O remapeamento entra depois de confirmar a leitura dos botões no seu M3."),
                 13.0,
@@ -1216,7 +2014,9 @@ Configuração salva na memória do mouse.",
                                 .px(px(18.0))
                                 .py(px(15.0))
                                 .flex()
+                                .flex_wrap()
                                 .justify_between()
+                                .gap(px(10.0))
                                 .child(texto_forte(nome, 14.5, TEXTO))
                                 .child(texto(funcao, 13.5, SUAVE)),
                         )
@@ -1228,7 +2028,7 @@ Configuração salva na memória do mouse.",
 
     fn tela_perfis(&self, cx: &mut Context<Self>) -> gpui::Div {
         let atual = self.profile_index();
-        let mut linha = div().flex().gap(px(12.0));
+        let mut linha = div().flex().gap(px(12.0)).w_full();
         for i in 0..3 {
             let nome = self
                 .settings
@@ -1239,6 +2039,7 @@ Configuração salva na memória do mouse.",
             let ativo = atual == i;
             let cartao_perfil = div()
                 .id(("perfil", i))
+                .w_full()
                 .rounded(px(20.0))
                 .p(px(22.0))
                 .cursor_pointer()
@@ -1289,6 +2090,7 @@ Configuração salva na memória do mouse.",
             .flex()
             .flex_col()
             .gap(px(14.0))
+            .w_full()
             .child(texto(
                 t("Perfis guardados na memória do mouse. Toque para trocar."),
                 13.0,
@@ -1298,6 +2100,7 @@ Configuração salva na memória do mouse.",
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap(px(10.0))
                     .child(
                         botao(t("Exportar perfil"), false)
@@ -1320,8 +2123,8 @@ Configuração salva na memória do mouse.",
         #[cfg(windows)]
         {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter(t("Perfil GearFree"), &["json"])
-                .set_file_name("perfil-gearfree.json")
+                .add_filter(t("Perfil Perin"), &["json"])
+                .set_file_name("perfil-perin.json")
                 .save_file()
             {
                 let file = ProfileFile {
@@ -1355,7 +2158,7 @@ Configuração salva na memória do mouse.",
         #[cfg(windows)]
         {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter(t("Perfil GearFree"), &["json"])
+                .add_filter(t("Perfil Perin"), &["json"])
                 .pick_file()
             {
                 let parsed = std::fs::read_to_string(&path)
@@ -1372,9 +2175,15 @@ Configuração salva na memória do mouse.",
                         self.lift_off_high = file.lift_off_high;
                         self.debounce_ms = file.debounce_ms;
                         self.fine_dpi = self.levels[self.active_level];
+                        self.editor_dirty = true;
                         if !file.profile_names.is_empty() {
                             self.settings.profile_names = file.profile_names;
-                            self.settings.save();
+                            let mut notice = None;
+                            self.settings.save_or_notice(&mut notice);
+                            if notice.is_some() {
+                                self.notice = notice;
+                                return;
+                            }
                         }
                         self.notice = Some((
                             true,
@@ -1383,74 +2192,1632 @@ Configuração salva na memória do mouse.",
                     }
                     None => {
                         self.notice =
-                            Some((false, t("Esse arquivo não é um perfil do GearFree.").into()))
+                            Some((false, t("Esse arquivo não é um perfil do Perin.").into()))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Nome do modo de iluminação sem inventar: o protocolo traz o
+/// número, a prévia fala em 21 efeitos e o modo 13 é o
+/// personalizado das cores por tecla.
+fn kb_mode_label(mode: u8) -> String {
+    if mode == k86::LIGHTING_MODE_CUSTOM {
+        t("Personalizado").into()
+    } else {
+        tf("Efeito {}", &[&mode.to_string()])
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum KbDesenho {
+    Geral,
+    Pintar,
+    Mapear,
+}
+
+impl Perin {
+    fn kb_slot_of_label(&self, label: &'static str) -> Option<u8> {
+        let familia = self.kb.family.unwrap_or(k86::Family::Yc3123);
+        let normalizar = |s: &'static str| -> &'static str {
+            match s {
+                "Caps" => "Caps",
+                "⌫" => "Backspace",
+                "Del" => "Del",
+                "PgUp" => "PgUp",
+                "PgDn" => "PgDn",
+                "Shift" => "LShift",
+                "Ctrl" => "LCtrl",
+                "Win" => "LWin",
+                "Alt" => "LAlt",
+                "←" => "Left",
+                "↓" => "Down",
+                "↑" => "Up",
+                "→" => "Right",
+                outro => outro,
+            }
+        };
+        let alvo = normalizar(label);
+        k86::slot_labels(familia)
+            .iter()
+            .find(|(_, nome)| *nome == alvo)
+            .map(|(slot, _)| *slot)
+    }
+
+    fn kb_painted_color(&self, slot: Option<u8>) -> Option<(u8, u8, u8)> {
+        let slot = slot?;
+        self.kb_painted
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, cor)| *cor)
+            .filter(|cor| *cor != (0, 0, 0))
+    }
+
+    /// Desenho do K86 idêntico ao da prévia, com botão giratório,
+    /// WASD verde-água, setas azuis e Esc roxo quando não há
+    /// pintura lida do aparelho por cima.
+    fn desenho_teclado(&self, cx: &mut Context<Self>, modo: KbDesenho) -> gpui::Div {
+        const FILEIRAS: &[&[&str]] = &[
+            &[
+                "Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "⌫", "Del",
+            ],
+            &[
+                "Tab", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\", "PgUp",
+            ],
+            &[
+                "Caps", "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "Enter", "PgDn",
+            ],
+            &[
+                "Shift", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "Shift", "↑", "End",
+            ],
+            &["Ctrl", "Win", "Alt", "Space", "Alt", "Fn", "←", "↓", "→"],
+        ];
+        let mut desenho = div()
+            .w_full()
+            .bg(rgb(0x0a111d))
+            .border_1()
+            .border_color(rgb(BORDA))
+            .rounded(px(18.0))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div().w_full().flex().justify_end().child(
+                    div()
+                        .w(px(34.0))
+                        .h(px(34.0))
+                        .rounded_full()
+                        .bg(degrade(145.0, ACENTO_CLARO, CARTAO_ALTO))
+                        .border_1()
+                        .border_color(rgb(0x2a3a4d))
+                        .shadow_md()
+                        .with_animation(
+                            "botao-giratorio",
+                            Animation::new(Duration::from_millis(3600))
+                                .repeat()
+                                .with_easing(gpui::ease_in_out),
+                            |el, delta| {
+                                let pulso = 1.0 - (2.0 * delta - 1.0).abs();
+                                el.opacity(0.75 + 0.25 * pulso)
+                            },
+                        ),
+                ),
+            );
+        for (linha, teclas) in FILEIRAS.iter().enumerate() {
+            let mut fileira = div().flex().gap(px(5.0)).w_full();
+            for (coluna, rotulo) in teclas.iter().enumerate() {
+                let rotulo = *rotulo;
+                let slot = self.kb_slot_of_label(rotulo);
+                let pintada = self.kb_painted_color(slot);
+                let (fundo, frente) = match pintada {
+                    Some(cor) => (cor_rgb(cor), 0x071018),
+                    None if ["W", "A", "S", "D"].contains(&rotulo) => (ACENTO_CLARO, 0x071018),
+                    None if rotulo == "Esc" => (0x3b2d5c, 0xcbd5ff),
+                    None if ["←", "↓", "→", "↑"].contains(&rotulo) => (0x23405a, 0xcbd5ff),
+                    None => (CARTAO_ALTO, 0xcbd5ff),
+                };
+                let selecionada =
+                    modo == KbDesenho::Mapear && slot.is_some() && self.kb_selected_slot == slot;
+                let mut tecla = div()
+                    .id(("tecla", linha * 20 + coluna))
+                    .h(px(34.0))
+                    .rounded(px(7.0))
+                    .bg(rgb(fundo))
+                    .border_1()
+                    .border_color(rgb(if selecionada { ACENTO_CLARO } else { 0x2a3a4d }))
+                    .shadow_md()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(9.5))
+                    .text_color(rgb(frente))
+                    .child(if rotulo == "Space" { "" } else { rotulo });
+                tecla = if rotulo == "Space" {
+                    tecla.flex_1()
+                } else if linha == 4 {
+                    tecla.w(px(46.0)).flex_shrink_0()
+                } else {
+                    tecla.flex_1()
+                };
+                if modo != KbDesenho::Geral {
+                    tecla = tecla
+                        .cursor_pointer()
+                        .hover(|s| s.border_color(rgb(ACENTO_CLARO)).shadow_lg());
+                    if let Some(slot) = slot {
+                        tecla = tecla.on_click(cx.listener(move |app, _, _, cx| {
+                            match modo {
+                                KbDesenho::Pintar => {
+                                    let cor = app.kb_paint_color;
+                                    if let Some(existente) =
+                                        app.kb_painted.iter_mut().find(|(s, _)| *s == slot)
+                                    {
+                                        existente.1 = cor;
+                                    } else {
+                                        app.kb_painted.push((slot, cor));
+                                    }
+                                    app.kb_paint_dirty = true;
+                                }
+                                KbDesenho::Mapear => {
+                                    app.kb_selected_slot = Some(slot);
+                                }
+                                KbDesenho::Geral => {}
+                            }
+                            cx.notify();
+                        }));
+                    }
+                }
+                fileira = fileira.child(tecla);
+            }
+            desenho = desenho.child(fileira);
+        }
+        desenho
+    }
+
+    fn kb_sem_ligacao(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.kb.connected {
+            return None;
+        }
+        Some(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(nota(t(
+                    "Teclado não encontrado pelo cabo USB. Ligue o cabo, confira a chave do K86 em modo cabo e leia de novo. Por 2,4 GHz e Bluetooth ele digita normal, mas configurar é pelo cabo.",
+                )))
+                .child(
+                    div().flex().flex_wrap().gap(px(8.0)).child(
+                        botao(t("Ler o teclado de novo"), true)
+                            .id("kb-ler-de-novo")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.kb_last_refresh = Instant::now();
+                                let _ = app.kb_cmd_tx.send(k86::Command::Refresh);
+                                app.notice =
+                                    Some((true, t("Lendo o teclado…").into()));
+                                cx.notify();
+                            })),
+                    ),
+                ),
+        )
+    }
+
+    fn tela_kb_geral(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let perfil = self
+            .kb
+            .profile
+            .map(|p| tf("{} de 3", &[&(p + 1).to_string()]))
+            .unwrap_or_else(|| t("sem leitura").into());
+        let familia = self
+            .kb
+            .family
+            .map(|f| f.label().to_string())
+            .unwrap_or_else(|| t("identificada na leitura").into());
+        let firmware = match (self.kb.firmware_id, self.kb.firmware_version) {
+            (Some(id), Some(versao)) => format!("id {id} · v{versao}"),
+            (Some(id), None) => format!("id {id}"),
+            _ => t("só pelo oficial").into(),
+        };
+        let luz_atual = match self.kb.lighting {
+            Some(luz) => tf(
+                "{}, brilho {}%, laterais {}.",
+                &[
+                    &kb_mode_label(luz.mode),
+                    &(luz.brightness as u32 * 25).to_string(),
+                    if self.kb.side_lighting.is_some() {
+                        t("ligadas")
+                    } else {
+                        t("sem leitura")
+                    },
+                ],
+            ),
+            None => t("sem leitura de iluminação ainda").into(),
+        };
+        let mut tela = div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .children(self.kb_sem_ligacao(cx))
+            .child(self.desenho_teclado(cx, KbDesenho::Geral));
+        tela = tela
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(titulo_cartao(t("Bateria")))
+                    .child(texto_forte("--", 38.0, TEXTO))
+                    .child(barra_rel(0.0, 9.0))
+                    .child(texto(
+                        t("Sem leitura de bateria documentada neste protocolo, nenhum percentual inventado. A previsão aprendida pelo seu uso entra assim que houver leitura real, igual ao mouse."),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(texto(
+                        if self.kb_battery_history.is_empty() {
+                            t("última leitura: sem leitura ainda").to_string()
+                        } else {
+                            tf(
+                                "última leitura: sem leitura ainda · {} amostras guardadas",
+                                &[&self.kb_battery_history.len().to_string()],
+                            )
+                        },
+                        11.5,
+                        0x6b7288,
+                    )),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.0))
+                    .child(titulo_cartao(t("Conexão e modo")))
+                    .child(item_linha(
+                        t("Conexão"),
+                        if self.kb.connected {
+                            t("Cabo USB")
+                        } else {
+                            t("sem ligação")
+                        },
+                    ))
+                    .child(item_linha(t("Família do aparelho"), familia))
+                    .child(item_linha("Firmware", firmware))
+                    .child(item_linha(t("Perfil ativo"), perfil)),
+            ))
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.0))
+                    .child(titulo_cartao(t("Iluminação atual")))
+                    .child(texto(luz_atual, 12.5, SUAVE))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(t("Abrir iluminação"), false)
+                                .id("kb-abrir-luz")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.go(Page::KbLuz);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.0))
+                    .child(titulo_cartao(t("Tela TFT")))
+                    .child(texto(
+                        tf(
+                            "Mostrando {}. Imagem e GIF na aba própria.",
+                            &[t(self.kb_screen_label)],
+                        ),
+                        12.5,
+                        SUAVE,
+                    ))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(t("Abrir tela TFT"), false)
+                                .id("kb-abrir-tela")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.go(Page::KbTela);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+            ))
+            .child(nota(t(
+                "Configuração por cabo USB. Por 2,4 GHz e Bluetooth, o K86 continua digitando normal, mas configurar fica para depois. Firmware só pelo programa oficial.",
+            )));
+        tela
+    }
+
+    fn kb_passo(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        rotulo: &'static str,
+        valor: String,
+        fracao: f32,
+        acao: fn(&mut Perin, i32),
+    ) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(7.0))
+            .w_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(texto(rotulo, 12.5, SUAVE))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(botao("-", false).id((id, 0usize)).on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    acao(app, -1);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(texto_forte(valor, 13.0, ACENTO_CLARO))
+                            .child(botao("+", false).id((id, 1usize)).on_click(cx.listener(
+                                move |app, _, _, cx| {
+                                    acao(app, 1);
+                                    cx.notify();
+                                },
+                            ))),
+                    ),
+            )
+            .child(barra_rel(fracao, 7.0))
+    }
+
+    fn kb_cores(
+        &self,
+        cx: &mut Context<Self>,
+        id: &'static str,
+        atual: Option<(u8, u8, u8)>,
+        acao: fn(&mut Perin, Option<(u8, u8, u8)>),
+    ) -> gpui::Div {
+        let mut linha = div().flex().flex_wrap().items_center().gap(px(9.0));
+        for (i, cor) in CORES_K86.iter().enumerate() {
+            let cor = *cor;
+            let selecionada = atual == Some(cor);
+            linha = linha.child(
+                div()
+                    .id((id, i))
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .rounded_full()
+                    .bg(rgb(cor_rgb(cor)))
+                    .border_1()
+                    .border_color(rgb(if selecionada { 0xffffff } else { 0xffffff33 }))
+                    .shadow_md()
+                    .cursor_pointer()
+                    .hover(|s| s.shadow_lg())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        acao(app, Some(cor));
+                        cx.notify();
+                    })),
+            );
+        }
+        linha.child(
+            chip(t("Arco-íris"), atual.is_none())
+                .id((id, 99usize))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    acao(app, None);
+                    cx.notify();
+                })),
+        )
+    }
+
+    fn tela_kb_luz(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let luz = self.kb_light;
+        let lateral = self.kb_side;
+        let mut efeitos = linha_chips();
+        for modo in 0..=20u8 {
+            efeitos = efeitos.child(
+                chip(kb_mode_label(modo), luz.mode == modo)
+                    .id(("kb-efeito", modo as usize))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_light.mode = modo;
+                        app.kb_light_dirty = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .children(self.kb_sem_ligacao(cx))
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(titulo_cartao(t("Efeito das teclas")))
+                    .child(texto(
+                        t("21 efeitos do aparelho, com cor ou arco-íris."),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(efeitos)
+                    .child(self.kb_passo(
+                        cx,
+                        "kb-brilho",
+                        t("Brilho"),
+                        format!("{}%", luz.brightness as u32 * 25),
+                        luz.brightness as f32 / 4.0,
+                        |app, delta| {
+                            app.kb_light.brightness =
+                                (app.kb_light.brightness as i32 + delta).clamp(0, 4) as u8;
+                            app.kb_light_dirty = true;
+                        },
+                    ))
+                    .child(self.kb_passo(
+                        cx,
+                        "kb-velocidade",
+                        t("Velocidade"),
+                        format!("{}", luz.speed),
+                        luz.speed as f32 / 4.0,
+                        |app, delta| {
+                            app.kb_light.speed =
+                                (app.kb_light.speed as i32 + delta).clamp(0, 4) as u8;
+                            app.kb_light_dirty = true;
+                        },
+                    ))
+                    .child(self.kb_passo(
+                        cx,
+                        "kb-opcao",
+                        t("Opção do efeito"),
+                        format!("{}", luz.option),
+                        luz.option as f32 / 15.0,
+                        |app, delta| {
+                            app.kb_light.option =
+                                (app.kb_light.option as i32 + delta).clamp(0, 15) as u8;
+                            app.kb_light_dirty = true;
+                        },
+                    ))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(
+                                if self.kb_light_dirty {
+                                    t("Salvar iluminação")
+                                } else {
+                                    t("Iluminação salva")
+                                },
+                                true,
+                            )
+                            .id("kb-salvar-luz")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let lighting = app.kb_light;
+                                app.kb_light_dirty = false;
+                                app.kb_send(
+                                    k86::Command::SetLighting(lighting),
+                                    "Salvando a iluminação…",
+                                );
+                                cx.notify();
+                            })),
+                        ),
+                    ),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(titulo_cartao(t("Cor")))
+                    .child(texto(t("Cor do efeito e das laterais."), 12.0, SUAVE))
+                    .child(self.kb_cores(cx, "kb-cor", luz.color, |app, cor| {
+                        app.kb_light.color = cor;
+                        app.kb_light_dirty = true;
+                    }))
+                    .child(titulo_cartao(t("Laterais")))
+                    .child(item_linha(
+                        t("Laterais"),
+                        tf(
+                            "{} · brilho {}%",
+                            &[
+                                &kb_mode_label(lateral.mode),
+                                &(lateral.brightness as u32 * 25).to_string(),
+                            ],
+                        ),
+                    ))
+                    .child(self.kb_passo(
+                        cx,
+                        "kb-lateral-modo",
+                        t("Efeito das laterais"),
+                        format!("{}", lateral.mode),
+                        lateral.mode as f32 / 20.0,
+                        |app, delta| {
+                            app.kb_side.mode =
+                                (app.kb_side.mode as i32 + delta).clamp(0, 20) as u8;
+                            app.kb_side_dirty = true;
+                        },
+                    ))
+                    .child(self.kb_passo(
+                        cx,
+                        "kb-lateral-brilho",
+                        t("Brilho das laterais"),
+                        format!("{}%", lateral.brightness as u32 * 25),
+                        lateral.brightness as f32 / 4.0,
+                        |app, delta| {
+                            app.kb_side.brightness =
+                                (app.kb_side.brightness as i32 + delta).clamp(0, 4) as u8;
+                            app.kb_side_dirty = true;
+                        },
+                    ))
+                    .child(self.kb_passo(
+                        cx,
+                        "kb-lateral-velocidade",
+                        t("Velocidade das laterais"),
+                        format!("{}", lateral.speed),
+                        lateral.speed as f32 / 3.0,
+                        |app, delta| {
+                            app.kb_side.speed =
+                                (app.kb_side.speed as i32 + delta).clamp(0, 3) as u8;
+                            app.kb_side_dirty = true;
+                        },
+                    ))
+                    .child(self.kb_cores(cx, "kb-cor-lateral", lateral.color, |app, cor| {
+                        app.kb_side.color = cor;
+                        app.kb_side_dirty = true;
+                    }))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(
+                                if self.kb_side_dirty {
+                                    t("Salvar laterais")
+                                } else {
+                                    t("Laterais salvas")
+                                },
+                                true,
+                            )
+                            .id("kb-salvar-laterais")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let lighting = app.kb_side;
+                                app.kb_side_dirty = false;
+                                app.kb_send(
+                                    k86::Command::SetSideLighting(lighting),
+                                    "Salvando as laterais…",
+                                );
+                                cx.notify();
+                            })),
+                        ),
+                    ),
+            ))
+            .child(nota(t(
+                "Salvar grava no teclado e lê de volta para confirmar. Sem confirmação, o Perin avisa em vez de fingir que salvou.",
+            )))
+    }
+
+    fn tela_kb_teclas(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut cores = div().flex().flex_wrap().items_center().gap(px(9.0));
+        for (i, cor) in CORES_K86.iter().enumerate() {
+            let cor = *cor;
+            let selecionada = self.kb_paint_color == cor;
+            cores = cores.child(
+                div()
+                    .id(("kb-pintura-cor", i))
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .rounded_full()
+                    .bg(rgb(cor_rgb(cor)))
+                    .border_1()
+                    .border_color(rgb(if selecionada { 0xffffff } else { 0xffffff33 }))
+                    .shadow_md()
+                    .cursor_pointer()
+                    .hover(|s| s.shadow_lg())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_paint_color = cor;
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .children(self.kb_sem_ligacao(cx))
+            .child(self.desenho_teclado(cx, KbDesenho::Pintar))
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(titulo_cartao(t("Pintar teclas")))
+                    .child(texto(
+                        t("Toque nas teclas para pintar no efeito Personalizado."),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(cores),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(titulo_cartao(t("Aplicar")))
+                    .child(texto(
+                        tf(
+                            "{} teclas pintadas. Exemplo da prévia: WASD verde-água, setas azuis, Esc vermelho.",
+                            &[&self.kb_painted.iter().filter(|(_, cor)| *cor != (0, 0, 0)).count().to_string()],
+                        ),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(
+                                botao(t("Aplicar no teclado"), true)
+                                    .id("kb-aplicar-cores")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let cores = app.kb_painted.clone();
+                                        app.kb_paint_dirty = false;
+                                        app.kb_send(
+                                            k86::Command::SetPerKeyColors(cores),
+                                            "Aplicando as cores por tecla…",
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Limpar pintura"), false)
+                                    .id("kb-limpar-cores")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        // Preto em todos os slots que a
+                                        // leitura alcança: aplicar apaga
+                                        // a pintura no aparelho.
+                                        app.kb_painted = (0..112u8)
+                                            .map(|slot| (slot, (0, 0, 0)))
+                                            .collect();
+                                        app.kb_paint_dirty = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            ))
+            .child(nota(t(
+                "Aplicar troca a iluminação para o modo Personalizado e grava as cores com leitura de volta. As teclas fora do desenho lido continuam como estão no aparelho.",
+            )))
+    }
+}
+
+/// Perfil do teclado exportável: matriz normal e Fn e cores por
+/// tecla lidas do aparelho, em arquivo do usuário.
+#[derive(Serialize, Deserialize)]
+struct KbProfileFile {
+    profile: u8,
+    keys: Vec<(u8, [u8; 4])>,
+    fn_keys: Vec<(u8, [u8; 4])>,
+    per_key_colors: Vec<(u8, (u8, u8, u8))>,
+}
+
+impl Perin {
+    fn kb_current_binding(&self, slot: u8) -> Option<[u8; 4]> {
+        let matriz = if self.kb_fn_layer {
+            &self.kb.fn_keys
+        } else {
+            &self.kb.keys
+        };
+        matriz
+            .iter()
+            .find(|binding| binding.slot == slot)
+            .map(|binding| binding.action)
+    }
+
+    fn kb_slot_label(&self, slot: u8) -> String {
+        let familia = self.kb.family.unwrap_or(k86::Family::Yc3123);
+        k86::slot_labels(familia)
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, nome)| nome.to_string())
+            .unwrap_or_else(|| format!("slot {slot}"))
+    }
+
+    fn tela_kb_mapa(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let perfil_atual = self.kb.profile.unwrap_or(0);
+        let mut perfis = linha_chips();
+        for perfil in 0..3u8 {
+            perfis = perfis.child(
+                chip(
+                    tf("Perfil {}", &[&(perfil + 1).to_string()]),
+                    perfil_atual == perfil,
+                )
+                .id(("kb-perfil", perfil as usize))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if app.kb.profile != Some(perfil) {
+                        app.kb_send(
+                            k86::Command::SetProfile(perfil),
+                            "Trocando o perfil do teclado…",
+                        );
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        perfis = perfis.child(
+            chip(t("Camada Fn"), self.kb_fn_layer)
+                .id("kb-camada-fn")
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.kb_fn_layer = !app.kb_fn_layer;
+                    app.kb_pending_action = None;
+                    cx.notify();
+                })),
+        );
+
+        // Teclas alteradas em relação ao uso esperado do desenho.
+        let matriz = if self.kb_fn_layer {
+            &self.kb.fn_keys
+        } else {
+            &self.kb.keys
+        };
+        let mut alteradas: Vec<(String, String)> = Vec::new();
+        for binding in matriz {
+            let rotulo = self.kb_slot_label(binding.slot);
+            let esperado = usage_from_key(&rotulo.to_ascii_lowercase());
+            let alterada = match k86::decode_action(binding.action) {
+                k86::Action::Key(usage) => esperado.map(|e| e != usage).unwrap_or(false),
+                _ => true,
+            };
+            if alterada {
+                alteradas.push((rotulo, action_label(binding.action)));
+            }
+        }
+        let total_alteradas = alteradas.len();
+        let mut lista_alteradas = div().flex().flex_col().gap(px(9.0)).w_full();
+        if alteradas.is_empty() {
+            lista_alteradas = lista_alteradas.child(texto(
+                t("Nenhuma tecla alterada nesta camada, pela leitura atual."),
+                12.0,
+                SUAVE,
+            ));
+        }
+        for (rotulo, acao) in alteradas.into_iter().take(10) {
+            lista_alteradas = lista_alteradas.child(item_linha(rotulo, acao));
+        }
+        if total_alteradas > 10 {
+            lista_alteradas = lista_alteradas.child(texto(
+                tf(
+                    "e mais {} teclas alteradas",
+                    &[&(total_alteradas - 10).to_string()],
+                ),
+                12.0,
+                SUAVE,
+            ));
+        }
+
+        let selecionada_texto = match self.kb_selected_slot {
+            Some(slot) => {
+                let atual = self
+                    .kb_current_binding(slot)
+                    .map(action_label)
+                    .unwrap_or_else(|| t("sem leitura").into());
+                tf(
+                    "Tecla {} faz {} agora.",
+                    &[&self.kb_slot_label(slot), &atual],
+                )
+            }
+            None => t("Escolha a tecla no desenho, depois a função nova.").into(),
+        };
+        let pendente_texto = match self.kb_pending_action {
+            Some(acao) => tf("Função nova escolhida: {}", &[&action_label(acao)]),
+            None => t("Nenhuma função nova escolhida ainda.").into(),
+        };
+
+        let mut funcoes = linha_chips();
+        const FUNCOES: &[(&str, u8)] = &[
+            ("Esc", 0x29),
+            ("Tab", 0x2b),
+            ("Caps", 0x39),
+            ("Enter", 0x28),
+            ("Space", 0x2c),
+            ("Backspace", 0x2a),
+            ("Del", 0x4c),
+            ("Home", 0x4a),
+            ("End", 0x4d),
+            ("PgUp", 0x4b),
+            ("PgDn", 0x4e),
+            ("Left", 0x50),
+            ("Right", 0x4f),
+            ("Up", 0x52),
+            ("Down", 0x51),
+            ("LCtrl", 0xe0),
+            ("LShift", 0xe1),
+            ("LAlt", 0xe2),
+            ("LWin", 0xe3),
+        ];
+        for (i, (rotulo, usage)) in FUNCOES.iter().enumerate() {
+            let usage = *usage;
+            let acao = k86::action_key(usage);
+            funcoes = funcoes.child(
+                chip(*rotulo, self.kb_pending_action == Some(acao))
+                    .id(("kb-funcao", i))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_pending_action = Some(acao);
+                        cx.notify();
+                    })),
+            );
+        }
+        for letra in 0..26u8 {
+            let usage = 0x04 + letra;
+            let acao = k86::action_key(usage);
+            funcoes = funcoes.child(
+                chip(usage_label(usage), self.kb_pending_action == Some(acao))
+                    .id(("kb-funcao-letra", letra as usize))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_pending_action = Some(acao);
+                        cx.notify();
+                    })),
+            );
+        }
+        let midia: [(&'static str, u16); 6] = [
+            ("Volume mais", 0x00e9),
+            ("Volume menos", 0x00ea),
+            ("Mudo", 0x00e2),
+            ("Tocar e pausar", 0x00cd),
+            ("Próxima faixa", 0x00b5),
+            ("Faixa anterior", 0x00b6),
+        ];
+        for (i, (rotulo, usage)) in midia.iter().enumerate() {
+            let acao = k86::action_consumer(*usage);
+            funcoes = funcoes.child(
+                chip(t(rotulo), self.kb_pending_action == Some(acao))
+                    .id(("kb-funcao-midia", i))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_pending_action = Some(acao);
+                        cx.notify();
+                    })),
+            );
+        }
+        let acao_macro = k86::action_macro(self.kb_macro_index, 0);
+        funcoes = funcoes
+            .child(
+                chip(
+                    tf("Macro {}", &[&(self.kb_macro_index + 1).to_string()]),
+                    self.kb_pending_action == Some(acao_macro),
+                )
+                .id("kb-funcao-macro")
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.kb_pending_action = Some(acao_macro);
+                    cx.notify();
+                })),
+            )
+            .child(
+                chip(
+                    t("Desligar tecla"),
+                    self.kb_pending_action == Some(k86::action_disabled()),
+                )
+                .id("kb-funcao-desligar")
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.kb_pending_action = Some(k86::action_disabled());
+                    cx.notify();
+                })),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .children(self.kb_sem_ligacao(cx))
+            .child(perfis)
+            .child(self.desenho_teclado(cx, KbDesenho::Mapear))
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(t("Teclas alteradas")))
+                    .child(lista_alteradas),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(t("Trocar uma tecla")))
+                    .child(texto(selecionada_texto, 12.5, SUAVE))
+                    .child(texto(pendente_texto, 12.5, SUAVE))
+                    .child(funcoes)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(
+                                botao(t("Aplicar no teclado"), true)
+                                    .id("kb-aplicar-mapa")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        match (app.kb_selected_slot, app.kb_pending_action) {
+                                            (Some(slot), Some(acao)) => {
+                                                let perfil = app.kb.profile.unwrap_or(0);
+                                                let fn_layer = app.kb_fn_layer;
+                                                app.kb_pending_action = None;
+                                                app.kb_send(
+                                                    k86::Command::SetKey {
+                                                        profile: perfil,
+                                                        fn_layer,
+                                                        slot,
+                                                        action: acao,
+                                                    },
+                                                    "Gravando a tecla no teclado…",
+                                                );
+                                            }
+                                            _ => {
+                                                app.notice = Some((
+                                                    false,
+                                                    t("Escolha a tecla e a função nova antes de aplicar.")
+                                                        .into(),
+                                                ));
+                                            }
+                                        }
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Exportar perfil"), false)
+                                    .id("kb-exportar-perfil")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_export_profile();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Importar"), false)
+                                    .id("kb-importar-perfil")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_import_profile();
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            ))
+            .child(nota(t(
+                "Três perfis salvos no teclado, com camada Fn própria. Trocar o perfil aqui muda o perfil ativo do aparelho e a leitura mostra a matriz dele.",
+            )))
+    }
+
+    fn kb_export_profile(&mut self) {
+        #[cfg(windows)]
+        {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(t("Perfil Perin"), &["json"])
+                .set_file_name("perfil-k86-perin.json")
+                .save_file()
+            {
+                let file = KbProfileFile {
+                    profile: self.kb.profile.unwrap_or(0),
+                    keys: self.kb.keys.iter().map(|b| (b.slot, b.action)).collect(),
+                    fn_keys: self.kb.fn_keys.iter().map(|b| (b.slot, b.action)).collect(),
+                    per_key_colors: self.kb.per_key_colors.clone(),
+                };
+                match serde_json::to_string_pretty(&file)
+                    .map_err(|e| e.to_string())
+                    .and_then(|texto| std::fs::write(&path, texto).map_err(|e| e.to_string()))
+                {
+                    Ok(()) => {
+                        self.notice = Some((
+                            true,
+                            tf("Perfil exportado para {}.", &[&path.display().to_string()]),
+                        ))
+                    }
+                    Err(_) => {
+                        self.notice =
+                            Some((false, t("Não consegui gravar o arquivo do perfil.").into()))
                     }
                 }
             }
         }
     }
 
-    fn tela_ajustes(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let linha_opcao =
-            |titulo: &'static str,
-             sub: &'static str,
-             ligado: bool,
-             id: &'static str,
-             acao: fn(&mut GearFree, bool)| {
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(texto_forte(titulo, 15.0, TEXTO))
-                            .child(texto(sub, 12.5, SUAVE)),
-                    )
-                    .child(interruptor(ligado).id(id).on_click(cx.listener(
-                        move |app, _, _, cx| {
-                            acao(app, !ligado);
-                            cx.notify();
-                        },
-                    )))
-            };
-        let mut levantamento = div().flex().gap(px(8.0));
-        for (i, rotulo) in [t("Baixa"), t("Alta")].iter().enumerate() {
-            let selecionado = self.lift_off_high == (i == 1);
-            let item = div()
-                .id(("levantamento", i))
-                .w(px(76.0))
-                .rounded(px(11.0))
-                .py(px(9.0))
-                .cursor_pointer()
-                .border_1()
-                .shadow_md()
-                .flex()
-                .justify_center()
-                .hover(|s| s.shadow_lg())
-                .child(texto_forte(
-                    *rotulo,
-                    13.5,
-                    if selecionado { 0xffffff } else { 0xaab2d5 },
-                ))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.lift_off_high = i == 1;
-                    app.save_settings_device();
-                    cx.notify();
-                }));
-            levantamento = levantamento.child(if selecionado {
-                item.bg(degrade(90.0, ACENTO, 0x009e8c))
-                    .border_color(rgb(ACENTO))
-            } else {
-                item.bg(rgb(CARTAO)).border_color(rgb(BORDA))
-            });
+    fn kb_import_profile(&mut self) {
+        #[cfg(windows)]
+        {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter(t("Perfil Perin"), &["json"])
+                .pick_file()
+            {
+                let parsed = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|texto| serde_json::from_str::<KbProfileFile>(&texto).ok());
+                match parsed {
+                    Some(file) => {
+                        let perfil = self.kb.profile.unwrap_or(file.profile);
+                        // Só as diferenças: cada gravação é
+                        // conferida com leitura de volta, enviar a
+                        // matriz inteira demoraria sem necessidade.
+                        let atuais: std::collections::HashMap<u8, [u8; 4]> =
+                            self.kb.keys.iter().map(|b| (b.slot, b.action)).collect();
+                        let atuais_fn: std::collections::HashMap<u8, [u8; 4]> =
+                            self.kb.fn_keys.iter().map(|b| (b.slot, b.action)).collect();
+                        for (slot, action) in file
+                            .keys
+                            .into_iter()
+                            .filter(|(slot, action)| atuais.get(slot) != Some(action))
+                        {
+                            let _ = self.kb_cmd_tx.send(k86::Command::SetKey {
+                                profile: perfil,
+                                fn_layer: false,
+                                slot,
+                                action,
+                            });
+                        }
+                        for (slot, action) in file
+                            .fn_keys
+                            .into_iter()
+                            .filter(|(slot, action)| atuais_fn.get(slot) != Some(action))
+                        {
+                            let _ = self.kb_cmd_tx.send(k86::Command::SetKey {
+                                profile: perfil,
+                                fn_layer: true,
+                                slot,
+                                action,
+                            });
+                        }
+                        if !file.per_key_colors.is_empty() {
+                            let _ = self
+                                .kb_cmd_tx
+                                .send(k86::Command::SetPerKeyColors(file.per_key_colors));
+                        }
+                        self.notice = Some((
+                            true,
+                            t("Perfil importado e enviado tecla por tecla, com conferência em cada gravação.")
+                                .into(),
+                        ));
+                    }
+                    None => {
+                        self.notice =
+                            Some((false, t("Esse arquivo não é um perfil do Perin.").into()))
+                    }
+                }
+            }
         }
+    }
+
+    fn tela_kb_macros(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut espacos = linha_chips();
+        for indice in 0..k86::MACRO_SLOTS {
+            espacos = espacos.child(
+                chip(format!("{}", indice + 1), self.kb_macro_index == indice)
+                    .id(("kb-macro-espaco", indice as usize))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_macro_index = indice;
+                        app.kb_macro_dirty = false;
+                        app.kb_macro_recording = false;
+                        let _ = app
+                            .kb_cmd_tx
+                            .send(k86::Command::ReadMacro { index: indice });
+                        app.notice = Some((true, t("Lendo a macro do teclado…").into()));
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut eventos = div().flex().flex_col().gap(px(9.0)).w_full();
+        if self.kb_macro_events.is_empty() {
+            eventos = eventos.child(texto(
+                t("Nenhum evento nesta macro ainda. Grave pelo teclado do PC ou monte pelos botões."),
+                12.0,
+                SUAVE,
+            ));
+        }
+        for (i, evento) in self.kb_macro_events.iter().enumerate() {
+            eventos = eventos.child(item_linha(
+                format!(
+                    "{} {}",
+                    usage_label(evento.code),
+                    if evento.pressed {
+                        t("pressiona")
+                    } else {
+                        t("solta")
+                    }
+                ),
+                tf("pausa de {} ms", &[&evento.delay_ms.to_string()]),
+            ));
+            let _ = i;
+        }
+        let mut teclas_macro = linha_chips();
+        for letra in 0..26u8 {
+            let usage = 0x04 + letra;
+            teclas_macro = teclas_macro.child(
+                chip(usage_label(usage), false)
+                    .id(("kb-macro-tecla", letra as usize))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.kb_macro_events.push(MacroEvent {
+                            code: usage,
+                            pressed: true,
+                            delay_ms: 50,
+                        });
+                        app.kb_macro_events.push(MacroEvent {
+                            code: usage,
+                            pressed: false,
+                            delay_ms: 50,
+                        });
+                        app.kb_macro_dirty = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        for (i, (rotulo, usage)) in [
+            ("Enter", 0x28u8),
+            ("Space", 0x2c),
+            ("Tab", 0x2b),
+            ("Esc", 0x29),
+            ("LCtrl", 0xe0),
+            ("LShift", 0xe1),
+            ("LAlt", 0xe2),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let usage = *usage;
+            teclas_macro =
+                teclas_macro.child(chip(*rotulo, false).id(("kb-macro-especial", i)).on_click(
+                    cx.listener(move |app, _, _, cx| {
+                        app.kb_macro_events.push(MacroEvent {
+                            code: usage,
+                            pressed: true,
+                            delay_ms: 50,
+                        });
+                        app.kb_macro_events.push(MacroEvent {
+                            code: usage,
+                            pressed: false,
+                            delay_ms: 50,
+                        });
+                        app.kb_macro_dirty = true;
+                        cx.notify();
+                    }),
+                ));
+        }
+
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(14.0))
+            .w_full()
+            .children(self.kb_sem_ligacao(cx))
             .child(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(t("Macros salvas")))
+                    .child(texto(
+                        tf(
+                            "50 espaços no teclado. Editando a macro {}. Toque num espaço para ler o que está gravado nele.",
+                            &[&(self.kb_macro_index + 1).to_string()],
+                        ),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(espacos),
+            )
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(tf(
+                        "Macro {}",
+                        &[&(self.kb_macro_index + 1).to_string()],
+                    )))
+                    .child(eventos)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(texto(t("Repetições"), 12.5, SUAVE))
+                            .child(
+                                botao("-", false)
+                                    .id("kb-macro-repetir-menos")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_macro_repeat =
+                                            app.kb_macro_repeat.saturating_sub(1).max(1);
+                                        app.kb_macro_dirty = true;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(texto_forte(
+                                format!("{}", self.kb_macro_repeat),
+                                13.0,
+                                ACENTO_CLARO,
+                            ))
+                            .child(
+                                botao("+", false)
+                                    .id("kb-macro-repetir-mais")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_macro_repeat =
+                                            (app.kb_macro_repeat + 1).min(999);
+                                        app.kb_macro_dirty = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(t("Nova macro")))
+                    .child(texto(
+                        t("Gravar do teclado, editar eventos e ajustar as pausas entre eles."),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(
+                                botao(
+                                    if self.kb_macro_recording {
+                                        t("Parar gravação")
+                                    } else {
+                                        t("Gravar macro")
+                                    },
+                                    self.kb_macro_recording,
+                                )
+                                .id("kb-macro-gravar")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.kb_macro_recording = !app.kb_macro_recording;
+                                    app.kb_macro_last = None;
+                                    app.notice = Some((
+                                        true,
+                                        if app.kb_macro_recording {
+                                            t("Gravando: digite no teclado do PC e toque em Parar gravação.")
+                                                .into()
+                                        } else {
+                                            t("Gravação parada. Salve a macro no teclado.")
+                                                .into()
+                                        },
+                                    ));
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                botao(t("Apagar último evento"), false)
+                                    .id("kb-macro-apagar-ultimo")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_macro_events.pop();
+                                        app.kb_macro_dirty = true;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Limpar eventos"), false)
+                                    .id("kb-macro-limpar")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_macro_events.clear();
+                                        app.kb_macro_dirty = true;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(texto(t("Montar pelos botões"), 12.5, SUAVE))
+                    .child(teclas_macro)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(
+                                botao(t("Salvar macro no teclado"), true)
+                                    .id("kb-macro-salvar")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        let index = app.kb_macro_index;
+                                        let repeat = app.kb_macro_repeat;
+                                        let events = app.kb_macro_events.clone();
+                                        app.kb_macro_dirty = false;
+                                        app.kb_macro_recording = false;
+                                        app.kb_send(
+                                            k86::Command::SetMacro {
+                                                index,
+                                                repeat,
+                                                events,
+                                            },
+                                            "Salvando a macro no teclado…",
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Ligar a uma tecla"), false)
+                                    .id("kb-macro-ligar")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_pending_action =
+                                            Some(k86::action_macro(app.kb_macro_index, 0));
+                                        app.go(Page::KbMapa);
+                                        app.notice = Some((
+                                            true,
+                                            t("Escolha a tecla no desenho e aplique para ligar a macro.")
+                                                .into(),
+                                        ));
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            ))
+    }
+
+    fn tela_kb_tela(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let agora = hora_local(now_secs());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .children(self.kb_sem_ligacao(cx))
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .w(px(190.0))
+                            .h(px(190.0))
+                            .rounded(px(20.0))
+                            .bg(degrade(145.0, ACENTO_CLARO, 0x071018))
+                            .border_1()
+                            .border_color(rgb(0x02060b))
+                            .shadow_xl()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(5.0))
+                            .child(texto_forte(agora, 27.0, 0xffffff))
+                            .child(texto(
+                                tf(
+                                    "K86 · {} · USB",
+                                    &[t(self.kb_screen_label)],
+                                ),
+                                12.0,
+                                0xd7fff4,
+                            )),
+                    )
+                    .child(texto(
+                        t("Prévia da telinha com o relógio do PC."),
+                        12.0,
+                        SUAVE,
+                    )),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(titulo_cartao(t("Imagem e GIF")))
+                    .child(texto(
+                        t("Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso de CPU, memória, disco e rede."),
+                        12.0,
+                        SUAVE,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.0))
+                            .child(
+                                botao(t("Enviar imagem"), true)
+                                    .id("kb-tela-imagem")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_enviar_imagem(false);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Enviar GIF"), false)
+                                    .id("kb-tela-gif")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_enviar_imagem(true);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Sincronizar relógio"), false)
+                                    .id("kb-tela-relogio")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_screen_label = "relógio e bateria";
+                                        app.kb_send(
+                                            k86::Command::ScreenClock(relogio_local()),
+                                            "Sincronizando o relógio da tela…",
+                                        );
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Estatísticas do PC"), false)
+                                    .id("kb-tela-stats")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_screen_label = "estatísticas do PC";
+                                        let tx = app.kb_cmd_tx.clone();
+                                        std::thread::spawn(move || {
+                                            let stats = estatisticas_pc();
+                                            let _ = tx.send(k86::Command::ScreenStats(stats));
+                                        });
+                                        app.notice = Some((
+                                            true,
+                                            t("Medindo o PC e enviando para a tela…").into(),
+                                        ));
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                botao(t("Apagar imagem"), false)
+                                    .id("kb-tela-apagar")
+                                    .on_click(cx.listener(|app, _, _, cx| {
+                                        app.kb_screen_label = "imagem apagada";
+                                        app.kb_send(
+                                            k86::Command::ScreenErase,
+                                            "Apagando a imagem da tela…",
+                                        );
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(item_linha(
+                        t("Mostrar na tela"),
+                        t(self.kb_screen_label),
+                    ))
+                    .child(item_linha(
+                        t("Estatísticas do PC"),
+                        if self.kb_screen_label == "estatísticas do PC" {
+                            t("Ligadas")
+                        } else {
+                            t("Desligadas")
+                        },
+                    )),
+            ))
+            .child(nota(t(
+                "A imagem é cortada no centro e reduzida para 240 por 135, o tamanho da tela. JPG ainda não entra: converta para PNG ou GIF antes de enviar.",
+            )))
+    }
+
+    fn kb_enviar_imagem(&mut self, gif: bool) {
+        #[cfg(windows)]
+        {
+            let dialogo = rfd::FileDialog::new();
+            let dialogo = if gif {
+                dialogo.add_filter("GIF", &["gif"])
+            } else {
+                dialogo.add_filter(t("Imagem"), &["png", "gif", "bmp"])
+            };
+            if let Some(path) = dialogo.pick_file() {
+                self.kb_screen_label = if gif { "GIF" } else { "imagem" };
+                // Decodifica aqui para o erro aparecer na tela com
+                // motivo, em vez de sumir numa thread.
+                match std::fs::read(&path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| quadros_para_tela(&bytes))
+                {
+                    Ok((frames, atraso)) => {
+                        self.kb_send(
+                            k86::Command::ScreenImage {
+                                frames,
+                                frame_delay: atraso,
+                            },
+                            "Enviando para a tela do teclado…",
+                        );
+                    }
+                    Err(_) => {
+                        self.notice = Some((
+                            false,
+                            t("Não consegui converter essa imagem. Envie PNG, GIF ou BMP; JPG ainda não entra.")
+                                .into(),
+                        ));
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = gif;
+            self.notice = Some((
+                false,
+                t("Enviar imagem é pelo seletor de arquivos do Windows.").into(),
+            ));
+        }
+    }
+}
+
+impl Perin {
+    fn linha_opcao(
+        &self,
+        cx: &mut Context<Self>,
+        titulo: &'static str,
+        sub: &'static str,
+        ligado: bool,
+        id: &'static str,
+        acao: fn(&mut Perin, bool),
+    ) -> gpui::Div {
+        div()
+            .w_full()
+            .flex()
+            .justify_between()
+            .items_center()
+            .gap(px(14.0))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(texto_forte(titulo, 15.0, TEXTO))
+                    .child(texto(sub, 12.5, SUAVE)),
+            )
+            .child(
+                interruptor(ligado)
+                    .id(id)
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        acao(app, !ligado);
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn tela_ajustes(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut tela = div().flex().flex_col().gap(px(12.0)).w_full();
+
+        // Cartão do aparelho escolhido, igual à prévia do K86.
+        match self.device {
+            Device::Mouse => {
+                let mut levantamento = div().flex().flex_wrap().gap(px(8.0));
+                for (i, rotulo) in [t("Baixa"), t("Alta")].iter().enumerate() {
+                    let selecionado = self.lift_off_high == (i == 1);
+                    let item = div()
+                        .id(("levantamento", i))
+                        .w(px(76.0))
+                        .rounded(px(11.0))
+                        .py(px(9.0))
+                        .cursor_pointer()
+                        .border_1()
+                        .shadow_md()
+                        .flex()
+                        .justify_center()
+                        .hover(|s| s.shadow_lg())
+                        .child(texto_forte(
+                            *rotulo,
+                            13.5,
+                            if selecionado { 0xffffff } else { 0xaab2d5 },
+                        ))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.lift_off_high = i == 1;
+                            app.save_settings_device();
+                            cx.notify();
+                        }));
+                    levantamento = levantamento.child(if selecionado {
+                        item.bg(degrade(90.0, ACENTO, 0x009e8c))
+                            .border_color(rgb(ACENTO))
+                    } else {
+                        item.bg(rgb(CARTAO)).border_color(rgb(BORDA))
+                    });
+                }
+                tela = tela
+                    .child(
                         cartao()
                             .p(px(18.0))
                             .flex()
@@ -1459,12 +3826,16 @@ Configuração salva na memória do mouse.",
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .justify_between()
                                     .items_center()
+                                    .gap(px(12.0))
                                     .child(
                                         div()
+                                            .flex_1()
                                             .flex()
                                             .flex_col()
+                                            .gap(px(2.0))
                                             .child(texto_forte(
                                                 t("Distância de levantamento"),
                                                 15.0,
@@ -1479,192 +3850,603 @@ Configuração salva na memória do mouse.",
                                     .child(levantamento),
                             ),
                     )
-            .child(
-                cartao()
-                    .p(px(18.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
                     .child(
-                        div()
+                        cartao()
+                            .p(px(18.0))
                             .flex()
-                            .justify_between()
-                            .items_center()
+                            .flex_col()
+                            .gap(px(12.0))
                             .child(
                                 div()
                                     .flex()
-                                    .flex_col()
-                                    .child(texto_forte(t("Tempo de debounce"), 15.0, TEXTO))
-                                    .child(texto(
-                                        t("filtro contra clique duplo acidental, de 0 a 20 ms, padrão 8"),
-                                        12.5,
-                                        SUAVE,
+                                    .flex_wrap()
+                                    .justify_between()
+                                    .items_center()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(texto_forte(t("Tempo de debounce"), 15.0, TEXTO))
+                                            .child(texto(
+                                                t("filtro contra clique duplo acidental, de 0 a 20 ms, padrão 8"),
+                                                12.5,
+                                                SUAVE,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                botao("-", false).id("debounce-menos").on_click(
+                                                    cx.listener(|app, _, _, cx| {
+                                                        app.debounce_ms =
+                                                            app.debounce_ms.saturating_sub(1);
+                                                        app.save_settings_device();
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                            )
+                                            .child(texto_forte(
+                                                format!("{} ms", self.debounce_ms),
+                                                15.0,
+                                                ACENTO_CLARO,
+                                            ))
+                                            .child(
+                                                botao("+", false).id("debounce-mais").on_click(
+                                                    cx.listener(|app, _, _, cx| {
+                                                        app.debounce_ms =
+                                                            (app.debounce_ms + 1).min(20);
+                                                        app.save_settings_device();
+                                                        cx.notify();
+                                                    }),
+                                                ),
+                                            ),
+                                    ),
+                            )
+                            .child(barra_rel(self.debounce_ms as f32 / 20.0, 7.0)),
+                    )
+                    .child(
+                        cartao()
+                            .p(px(18.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .child(titulo_cartao(t("Firmware do M3")))
+                            .child(texto(
+                                t("Sem firmware oficial do M3 original para baixar nem protocolo de gravação conhecido. Nada de atualizar firmware com chute: a página oficial da Darmoshark fica aqui."),
+                                12.5,
+                                SUAVE,
+                            ))
+                            .child(
+                                div().flex().flex_wrap().gap(px(8.0)).child(
+                                    botao(t("Página oficial da Darmoshark"), false)
+                                        .id("darmoshark-oficial")
+                                        .on_click(|_, _, _| open_url(DARMOSHARK_DOWNLOADS)),
+                                ),
+                            ),
+                    );
+            }
+            Device::Keyboard => {
+                let familia = self
+                    .kb
+                    .family
+                    .map(|f| f.label().to_string())
+                    .unwrap_or_else(|| t("identificada na leitura").into());
+                let firmware = match (self.kb.firmware_id, self.kb.firmware_version) {
+                    (Some(id), Some(versao)) => format!("id {id} · v{versao}"),
+                    (Some(id), None) => format!("id {id}"),
+                    _ => t("só pelo oficial").into(),
+                };
+                let sono = self.kb.sleep;
+                let sono_texto = match sono {
+                    Some(sono) => tf(
+                        "Bluetooth {} min · 2,4 GHz {} min",
+                        &[
+                            &(sono.bluetooth_secs / 60).to_string(),
+                            &(sono.radio24_secs / 60).to_string(),
+                        ],
+                    ),
+                    None => t("sem leitura").into(),
+                };
+                let mut opcoes_linhas = div().flex().flex_col().gap(px(9.0)).w_full();
+                if let Some(opcoes) = self.kb.options {
+                    if let Some(valor) = opcoes.anti_ghosting {
+                        opcoes_linhas =
+                            opcoes_linhas.child(item_linha(t("Anti-ghosting"), format!("{valor}")));
+                    }
+                    if let Some(valor) = opcoes.wasd_swap {
+                        opcoes_linhas =
+                            opcoes_linhas.child(item_linha(t("Troca WASD"), format!("{valor}")));
+                    }
+                    if let Some(valor) = opcoes.rapid_trigger {
+                        opcoes_linhas =
+                            opcoes_linhas.child(item_linha(t("Rapid trigger"), format!("{valor}")));
+                    }
+                    if let Some(valor) = opcoes.low_power {
+                        opcoes_linhas = opcoes_linhas.child(item_linha(
+                            t("Baixo consumo"),
+                            if valor { t("ligado") } else { t("desligado") },
+                        ));
+                    }
+                }
+                tela = tela
+                    .children(self.kb_sem_ligacao(cx))
+                    .child(grade2(
+                        cartao()
+                            .p(px(17.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(11.0))
+                            .child(titulo_cartao(t("Teclado")))
+                            .child(item_linha(t("Família do aparelho"), familia))
+                            .child(item_linha("Firmware", firmware))
+                            .child(item_linha(t("Sono automático"), sono_texto))
+                            .child(opcoes_linhas),
+                        cartao()
+                            .p(px(17.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(titulo_cartao(t("Bateria")))
+                            .child(texto(
+                                t("Previsão aprendida do seu uso, igual ao mouse. Aparelho com dock, como o controle, tem escolha própria de usar com dock ou não."),
+                                12.0,
+                                SUAVE,
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(px(8.0))
+                                    .child(chip(
+                                        t("Previsão ligada"),
+                                        self.settings.battery_forecast_enabled,
+                                    ))
+                                    .child(chip(
+                                        tf(
+                                            "Aviso em {}%",
+                                            &[&self
+                                                .settings
+                                                .low_battery_threshold
+                                                .to_string()],
+                                        ),
+                                        self.settings.low_battery_alert,
                                     )),
+                            ),
+                    ))
+                    .child(
+                        cartao()
+                            .p(px(18.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .justify_between()
+                                    .items_center()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.0))
+                                            .child(texto_forte(
+                                                t("Debounce do teclado"),
+                                                15.0,
+                                                TEXTO,
+                                            ))
+                                            .child(texto(
+                                                t("tempo de debounce lido do K86, em milissegundos"),
+                                                12.5,
+                                                SUAVE,
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                botao("-", false)
+                                                    .id("kb-debounce-menos")
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.kb_debounce_ms =
+                                                            app.kb_debounce_ms.saturating_sub(1);
+                                                        app.kb_debounce_dirty = true;
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .child(texto_forte(
+                                                format!("{} ms", self.kb_debounce_ms),
+                                                15.0,
+                                                ACENTO_CLARO,
+                                            ))
+                                            .child(
+                                                botao("+", false)
+                                                    .id("kb-debounce-mais")
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.kb_debounce_ms =
+                                                            (app.kb_debounce_ms + 1).min(50);
+                                                        app.kb_debounce_dirty = true;
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .child(
+                                                botao(t("Salvar"), true)
+                                                    .id("kb-debounce-salvar")
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        let ms = app.kb_debounce_ms;
+                                                        app.kb_debounce_dirty = false;
+                                                        app.kb_send(
+                                                            k86::Command::SetDebounce(ms),
+                                                            "Salvando o debounce do teclado…",
+                                                        );
+                                                        cx.notify();
+                                                    })),
+                                            ),
+                                    ),
                             )
                             .child(
                                 div()
                                     .flex()
+                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(8.0))
+                                    .child(texto(t("Sono automático"), 13.0, SUAVE))
                                     .child(
-                                        botao("-", false).id("debounce-menos").on_click(
-                                            cx.listener(|app, _, _, cx| {
-                                                app.debounce_ms =
-                                                    app.debounce_ms.saturating_sub(1);
-                                                app.save_settings_device();
+                                        botao(t("5 min"), false)
+                                            .id("kb-sono-5")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.kb_salvar_sono(5);
                                                 cx.notify();
-                                            }),
-                                        ),
+                                            })),
                                     )
-                                    .child(texto_forte(
-                                        format!("{} ms", self.debounce_ms),
-                                        15.0,
-                                        ACENTO_CLARO,
-                                    ))
                                     .child(
-                                        botao("+", false).id("debounce-mais").on_click(
-                                            cx.listener(|app, _, _, cx| {
-                                                app.debounce_ms =
-                                                    (app.debounce_ms + 1).min(20);
-                                                app.save_settings_device();
+                                        botao(t("10 min"), false)
+                                            .id("kb-sono-10")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.kb_salvar_sono(10);
                                                 cx.notify();
-                                            }),
-                                        ),
+                                            })),
+                                    )
+                                    .child(
+                                        botao(t("30 min"), false)
+                                            .id("kb-sono-30")
+                                            .on_click(cx.listener(|app, _, _, cx| {
+                                                app.kb_salvar_sono(30);
+                                                cx.notify();
+                                            })),
                                     ),
                             ),
-                    )
-                    .child(barra(self.debounce_ms as f32 / 20.0, 700.0, 7.0)),
-            )
-            .child(
-                cartao()
-                    .p(px(18.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.0))
-                    .child(linha_opcao(
-                        t("Aviso de bateria fraca"),
-                        t("notificação do Windows abaixo de 20%"),
-                        self.settings.low_battery_alert,
-                        "op-bateria",
-                        |app, v| {
-                            app.settings.low_battery_alert = v;
-                            app.settings.save();
-                        },
-                    ))
-                    .child(linha_opcao(
-                        t("Iniciar minimizado com o Windows"),
-                        t("direto na bandeja, sem abrir janela"),
-                        self.settings.start_with_windows,
-                        "op-iniciar",
-                        |app, v| {
-                            app.settings.start_with_windows = v;
-                            app.settings.save();
-                            set_start_with_windows(v);
-                        },
-                    ))
-                    .child(linha_opcao(
-                        t("Fechar deixa na bandeja"),
-                        t("desligado, fechar encerra o GearFree"),
-                        self.settings.close_to_tray,
-                        "op-bandeja",
-                        |app, v| {
-                            app.settings.close_to_tray = v;
-                            app.settings.save();
-                            CLOSE_TO_TRAY.store(v, std::sync::atomic::Ordering::SeqCst);
-                        },
-                    )),
-            )
-            .child({
-                let mut opcoes = div().flex().gap(px(8.0));
-                for (indice, (valor, rotulo)) in [
-                    ("system", t("Sistema")),
-                    ("pt", "Português"),
-                    ("en", "English"),
-                    ("es", "Español"),
-                ]
+                    );
+            }
+            Device::Controller => {
+                tela = tela.child(self.cartao_dock(cx));
+            }
+        }
+
+        // Bandeja: um ícone por aparelho ou um só, escolha dele.
+        let mut bandeja_chips = linha_chips();
+        for (indice, (valor, rotulo)) in
+            [("all", "Todas as baterias"), ("single", "Um aparelho só")]
                 .into_iter()
                 .enumerate()
-                {
-                    let selecionado = self.settings.language == valor;
-                    let item = div()
-                        .id(("idioma", indice))
-                        .rounded(px(11.0))
-                        .px(px(14.0))
-                        .py(px(9.0))
-                        .cursor_pointer()
-                        .border_1()
-                        .shadow_md()
-                        .flex()
-                        .justify_center()
-                        .hover(|s| s.shadow_lg())
-                        .child(texto_forte(
-                            rotulo,
-                            13.5,
-                            if selecionado { 0xffffff } else { 0xaab2d5 },
-                        ))
+        {
+            let selecionado = self.settings.tray_battery_mode == valor;
+            bandeja_chips = bandeja_chips.child(
+                chip(t(rotulo), selecionado)
+                    .id(("bandeja-modo", indice))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.settings.tray_battery_mode = valor.to_string();
+                        let mut notice = None;
+                        app.settings.save_or_notice(&mut notice);
+                        if notice.is_some() {
+                            app.notice = notice;
+                        }
+                        #[cfg(windows)]
+                        atualizar_bandeja(app);
+                        cx.notify();
+                    })),
+            );
+        }
+        if self.settings.tray_battery_mode != "all" {
+            for (indice, (valor, rotulo)) in [
+                ("mouse", "Mouse"),
+                ("keyboard", "Teclado"),
+                ("controller", "Controle"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let selecionado = self.settings.tray_device == valor;
+                bandeja_chips = bandeja_chips.child(
+                    chip(t(rotulo), selecionado)
+                        .id(("bandeja-aparelho", indice))
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            app.settings.language = valor.to_string();
-                            app.settings.save();
-                            apply_preference(valor);
-                            app.update_status = tf("versão {}", &[VERSION]);
+                            app.settings.tray_device = valor.to_string();
+                            let mut notice = None;
+                            app.settings.save_or_notice(&mut notice);
+                            if notice.is_some() {
+                                app.notice = notice;
+                            }
+                            #[cfg(windows)]
+                            atualizar_bandeja(app);
                             cx.notify();
-                        }));
-                    opcoes = opcoes.child(if selecionado {
-                        item.bg(degrade(90.0, ACENTO, 0x009e8c))
-                            .border_color(rgb(ACENTO))
-                    } else {
-                        item.bg(rgb(CARTAO)).border_color(rgb(BORDA))
-                    });
-                }
-                cartao()
-                    .p(px(18.0))
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(texto_forte(t("Idioma"), 15.0, TEXTO))
-                            .child(texto(
-                                t("segue o idioma do Windows ou o escolhido aqui"),
-                                12.5,
-                                SUAVE,
-                            )),
-                    )
-                    .child(opcoes)
-            })
-            .child(
-                div()
-                    .flex()
-                    .gap(px(12.0))
-                    .child(
-                        cartao()
-                            .flex_1()
-                            .p(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(texto_forte(t("Apoie o projeto"), 15.0, TEXTO))
-                            .child(texto(t("gratuito e aberto; um café ajuda"), 12.5, SUAVE))
-                            .child(
+                        })),
+                );
+            }
+        }
+
+        let mut idiomas = div().flex().flex_wrap().gap(px(8.0));
+        for (indice, (valor, rotulo)) in [
+            ("system", t("Sistema")),
+            ("pt", "Português"),
+            ("en", "English"),
+            ("es", "Español"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let selecionado = self.settings.language == valor;
+            let item = div()
+                .id(("idioma", indice))
+                .rounded(px(11.0))
+                .px(px(14.0))
+                .py(px(9.0))
+                .cursor_pointer()
+                .border_1()
+                .shadow_md()
+                .flex()
+                .justify_center()
+                .hover(|s| s.shadow_lg())
+                .child(texto_forte(
+                    rotulo,
+                    13.5,
+                    if selecionado { 0xffffff } else { 0xaab2d5 },
+                ))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.settings.language = valor.to_string();
+                    let mut notice = None;
+                    app.settings.save_or_notice(&mut notice);
+                    if notice.is_some() {
+                        app.notice = notice;
+                    }
+                    apply_preference(valor);
+                    app.update_status = tf("versão {}", &[VERSION]);
+                    app.page_seq += 1;
+                    #[cfg(windows)]
+                    {
+                        for slot in app.tray_slots.iter_mut() {
+                            slot.last_key.clear();
+                            slot.last_tooltip.clear();
+                        }
+                        atualizar_bandeja(app);
+                    }
+                    cx.notify();
+                }));
+            idiomas = idiomas.child(if selecionado {
+                item.bg(degrade(90.0, ACENTO, 0x009e8c))
+                    .border_color(rgb(ACENTO))
+            } else {
+                item.bg(rgb(CARTAO)).border_color(rgb(BORDA))
+            });
+        }
+
+        tela.child(
+            cartao()
+                .p(px(18.0))
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .child(self.linha_opcao(
+                    cx,
+                    t("Aviso de bateria fraca"),
+                    t("notificação do Windows abaixo do limite"),
+                    self.settings.low_battery_alert,
+                    "op-bateria",
+                    |app, v| {
+                        app.settings.low_battery_alert = v;
+                        let mut notice = None;
+                        app.settings.save_or_notice(&mut notice);
+                        if notice.is_some() {
+                            app.notice = notice;
+                        }
+                    },
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(texto(t("Limite do aviso"), 12.5, SUAVE))
+                        .child(
+                            botao("-", false)
+                                .id("limite-menos")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.settings.low_battery_threshold = app
+                                        .settings
+                                        .low_battery_threshold
+                                        .saturating_sub(5)
+                                        .max(5);
+                                    let mut notice = None;
+                                    app.settings.save_or_notice(&mut notice);
+                                    if notice.is_some() {
+                                        app.notice = notice;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(texto_forte(
+                            format!("{}%", self.settings.low_battery_threshold),
+                            13.0,
+                            ACENTO_CLARO,
+                        ))
+                        .child(
+                            botao("+", false)
+                                .id("limite-mais")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.settings.low_battery_threshold =
+                                        (app.settings.low_battery_threshold + 5).min(50);
+                                    let mut notice = None;
+                                    app.settings.save_or_notice(&mut notice);
+                                    if notice.is_some() {
+                                        app.notice = notice;
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(self.linha_opcao(
+                    cx,
+                    t("Previsão de bateria aprendida"),
+                    t("tempo até acabar e até 100% pelo seu uso real"),
+                    self.settings.battery_forecast_enabled,
+                    "op-previsao",
+                    |app, v| {
+                        app.settings.battery_forecast_enabled = v;
+                        let mut notice = None;
+                        app.settings.save_or_notice(&mut notice);
+                        if notice.is_some() {
+                            app.notice = notice;
+                        }
+                    },
+                ))
+                .child(self.linha_opcao(
+                    cx,
+                    t("Iniciar minimizado com o Windows"),
+                    t("direto na bandeja, sem abrir janela"),
+                    self.settings.start_with_windows,
+                    "op-iniciar",
+                    |app, v| {
+                        app.settings.start_with_windows = v;
+                        let mut notice = None;
+                        app.settings.save_or_notice(&mut notice);
+                        match set_start_with_windows(v) {
+                            Ok(status) => {
+                                app.autostart_status = status;
+                                if notice.is_none() {
+                                    app.notice = Some((
+                                        true,
+                                        if v {
+                                            t("Início com o Windows ligado e conferido.")
+                                                .into()
+                                        } else {
+                                            t("Início com o Windows desligado e conferido.")
+                                                .into()
+                                        },
+                                    ));
+                                }
+                            }
+                            Err(erro) => {
+                                app.autostart_status = erro.clone();
+                                app.notice = Some((false, erro));
+                            }
+                        }
+                        if notice.is_some() && app.notice.is_none() {
+                            app.notice = notice;
+                        }
+                    },
+                ))
+                .children((!self.autostart_status.is_empty()).then(|| {
+                    texto(self.autostart_status.clone(), 12.0, 0x6b7288)
+                }))
+                .child(self.linha_opcao(
+                    cx,
+                    t("Fechar deixa na bandeja"),
+                    t("desligado, fechar encerra o Perin"),
+                    self.settings.close_to_tray,
+                    "op-bandeja",
+                    |app, v| {
+                        app.settings.close_to_tray = v;
+                        let mut notice = None;
+                        app.settings.save_or_notice(&mut notice);
+                        if notice.is_some() {
+                            app.notice = notice;
+                        }
+                        CLOSE_TO_TRAY.store(v, std::sync::atomic::Ordering::SeqCst);
+                    },
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .w_full()
+                        .child(texto_forte(t("Bateria na bandeja"), 15.0, TEXTO))
+                        .child(texto(
+                            t("Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Todas mostra um ícone por aparelho conectado."),
+                            12.5,
+                            SUAVE,
+                        ))
+                        .child(bandeja_chips),
+                ),
+        )
+        .child(
+            cartao()
+                .p(px(18.0))
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .items_center()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(texto_forte(t("Idioma"), 15.0, TEXTO))
+                        .child(texto(
+                            t("segue o idioma do Windows ou o escolhido aqui"),
+                            12.5,
+                            SUAVE,
+                        )),
+                )
+                .child(idiomas),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(12.0))
+                .w_full()
+                .child(
+                    cartao()
+                        .flex_1()
+                        .p(px(16.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(texto_forte(t("Apoie o projeto"), 15.0, TEXTO))
+                        .child(texto(t("gratuito e aberto; um café ajuda"), 12.5, SUAVE))
+                        .child(
+                            div().flex().flex_wrap().gap(px(8.0)).child(
                                 botao("Ko-fi", true).id("kofi-ajustes").on_click(
-                                    |_, _, _| {
-                                        open_url("https://ko-fi.com/harleynascimento")
-                                    },
+                                    |_, _, _| open_url("https://ko-fi.com/harleynascimento"),
                                 ),
                             ),
-                    )
-                    .child(
-                        cartao()
-                            .flex_1()
-                            .p(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(texto_forte(t("Atualização"), 15.0, TEXTO))
-                            .child(texto(self.update_status.clone(), 12.5, SUAVE))
-                            .child(
+                        ),
+                )
+                .child(
+                    cartao()
+                        .flex_1()
+                        .p(px(16.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(texto_forte(t("Atualização"), 15.0, TEXTO))
+                        .child(texto(self.update_status.clone(), 12.5, SUAVE))
+                        .child(
+                            div().flex().flex_wrap().gap(px(8.0)).child(
                                 botao(t("Verificar"), false).id("atualizar").on_click(
                                     cx.listener(|app, _, _, cx| {
                                         if app.update_rx.is_none() {
@@ -1679,22 +4461,28 @@ Configuração salva na memória do mouse.",
                                     }),
                                 ),
                             ),
-                    )
-                    .child(
-                        cartao()
-                            .flex_1()
-                            .p(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.0))
-                            .child(texto_forte(t("Diagnóstico da leitura"), 15.0, TEXTO))
-                            .child(texto(t("respostas cruas do receptor"), 12.5, SUAVE))
-                            .child(
+                        ),
+                )
+                .child(
+                    cartao()
+                        .flex_1()
+                        .p(px(16.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(texto_forte(t("Diagnóstico da leitura"), 15.0, TEXTO))
+                        .child(texto(t("respostas cruas dos aparelhos"), 12.5, SUAVE))
+                        .child(
+                            div().flex().flex_wrap().gap(px(8.0)).child(
                                 botao(t("Copiar"), false).id("diagnostico").on_click(
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
-                                            let _ =
-                                                clip.set_text(format!("{}\n{}", app.mouse.diagnostic, diagnostico_janelas()));
+                                            let _ = clip.set_text(format!(
+                                                "mouse:\n{}\n\nteclado:\n{}\n\n{}",
+                                                app.mouse.diagnostic,
+                                                app.kb.diagnostic,
+                                                diagnostico_janelas()
+                                            ));
                                             app.notice =
                                                 Some((true, t("Diagnóstico copiado.").into()));
                                         }
@@ -1702,48 +4490,121 @@ Configuração salva na memória do mouse.",
                                     }),
                                 ),
                             ),
-                    ),
-            )
+                        ),
+                ),
+        )
+        .child(texto(
+            t("Fechar deixa o Perin na bandeja. Sair de vez: botão direito no ícone, Sair."),
+            12.0,
+            0x6b7288,
+        ))
+    }
+
+    fn kb_salvar_sono(&mut self, minutos: u16) {
+        match self.kb.sleep {
+            Some(mut sono) => {
+                sono.bluetooth_secs = minutos * 60;
+                sono.radio24_secs = minutos * 60;
+                self.kb_send(k86::Command::SetSleep(sono), "Salvando o sono automático…");
+            }
+            None => {
+                self.notice = Some((
+                    false,
+                    t("Sem leitura dos tempos de sono ainda. Leia o teclado de novo antes de salvar.")
+                        .into(),
+                ));
+                let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
+            }
+        }
+    }
+
+    fn cartao_dock(&self, cx: &mut Context<Self>) -> gpui::Div {
+        cartao()
+            .p(px(18.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(titulo_cartao(t("Dock de carregamento")))
             .child(texto(
-                t("Fechar deixa o GearFree na bandeja. Sair de vez: botão direito no ícone, Sair."),
-                12.0,
-                0x6b7288,
+                t("Com dock, a previsão de bateria não faz sentido: só percentual e carregando. Sem dock, previsão aprendida normal, de descarga e de carga até 100%."),
+                12.5,
+                SUAVE,
+            ))
+            .child(self.linha_opcao(
+                cx,
+                t("Uso o controle com dock"),
+                t("ligado, sem previsão; desligado, previsão aprendida"),
+                self.settings.controller_use_dock,
+                "op-dock",
+                |app, v| {
+                    app.settings.controller_use_dock = v;
+                    let mut notice = None;
+                    app.settings.save_or_notice(&mut notice);
+                    if notice.is_some() {
+                        app.notice = notice;
+                    }
+                },
             ))
     }
 
-    fn tela_controle(&self) -> gpui::Div {
-        div().flex().flex_col().gap(px(12.0)).child(
-            div().with_animation("controle", entrada(850), |el, delta| {
-                el.relative()
-                    .top(px((1.0 - delta) * 22.0))
-                    .opacity(delta)
-                    .child(
-                        cartao()
-                            .p(px(24.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.0))
-                            .child(texto_forte("8BitDo Pro 3", 26.0, TEXTO))
-                            .child(texto(
-                                t("Próximo módulo do GearFree. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."),
-                                13.5,
-                                SUAVE,
-                            ))
-                            .child(barra(0.12 * delta, 320.0, 7.0))
-                            .child(texto(t("mapeamento do protocolo: em breve"), 12.0, SUAVE)),
-                    )
-            }),
-        )
+    fn tela_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .w_full()
+            .child(
+                div().with_animation("controle", entrada(850), |el, delta| {
+                    el.relative()
+                        .top(px((1.0 - delta) * 22.0))
+                        .opacity(delta)
+                        .child(
+                            cartao()
+                                .p(px(24.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(10.0))
+                                .child(texto_forte("8BitDo Pro 3", 26.0, TEXTO))
+                                .child(texto(
+                                    t("Próximo módulo do Perin. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."),
+                                    13.5,
+                                    SUAVE,
+                                ))
+                                .child(barra_rel(0.12 * delta, 7.0))
+                                .child(texto(
+                                    t("mapeamento do protocolo: em breve"),
+                                    12.0,
+                                    SUAVE,
+                                )),
+                        )
+                }),
+            )
+            .child(self.cartao_dock(cx))
     }
 }
 
+// ----------------------------------------------------------------
 // Bandeja e janela no Windows, explícitos via Win32: fechar
 // esconde de verdade com ShowWindow, sumindo da barra de
-// tarefas, sem confiar só no framework. Erro repetido duas
-// vezes em outros apps, aqui a prova é o teste no PC real.
+// tarefas, sem confiar só no framework. Visibilidade desejada
+// com vigia: janela escondida na bandeja nunca ressuscita com
+// mudança de tela, sessão ou monitor, padrão obrigatório em
+// todo app GPUI dele depois do relato do Nightjar.
+// ----------------------------------------------------------------
 static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Estado explícito de visibilidade desejada, atualizado só por
+/// mostrar_janela, fechar para a bandeja, início minimizado,
+/// clique na bandeja e sinal da segunda abertura.
+static VISIBILIDADE_DESEJADA: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
 #[cfg(windows)]
 static HWND_ATUAL: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+#[cfg(windows)]
+static EVENTO_MOSTRAR: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+fn visibilidade_desejada() -> bool {
+    VISIBILIDADE_DESEJADA.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 #[cfg(windows)]
 mod win {
@@ -1775,11 +4636,81 @@ mod win {
     extern "system" {
         pub fn GetCurrentProcessId() -> u32;
         pub fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
+        pub fn CreateEventW(
+            attrs: *const u8,
+            manual_reset: i32,
+            initial_state: i32,
+            name: *const u16,
+        ) -> isize;
+        pub fn SetEvent(handle: isize) -> i32;
+        pub fn WaitForSingleObject(handle: isize, millis: u32) -> u32;
         pub fn GetLastError() -> u32;
+        pub fn GlobalMemoryStatusEx(buffer: *mut u8) -> i32;
+        pub fn GetDiskFreeSpaceExW(
+            path: *const u16,
+            free_to_caller: *mut u64,
+            total: *mut u64,
+            total_free: *mut u64,
+        ) -> i32;
+        pub fn GetSystemTimes(idle: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
+        pub fn GetLocalTime(buffer: *mut u16);
     }
     #[link(name = "dwmapi")]
     extern "system" {
         pub fn DwmSetWindowAttribute(hwnd: Hwnd, attr: u32, value: *const u8, size: u32) -> i32;
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        pub fn RegCreateKeyExW(
+            key: isize,
+            subkey: *const u16,
+            reserved: u32,
+            class: *const u16,
+            options: u32,
+            access: u32,
+            attrs: *const u8,
+            result: *mut isize,
+            disposition: *mut u32,
+        ) -> i32;
+        pub fn RegOpenKeyExW(
+            key: isize,
+            subkey: *const u16,
+            options: u32,
+            access: u32,
+            result: *mut isize,
+        ) -> i32;
+        pub fn RegSetValueExW(
+            key: isize,
+            name: *const u16,
+            reserved: u32,
+            kind: u32,
+            data: *const u8,
+            size: u32,
+        ) -> i32;
+        pub fn RegQueryValueExW(
+            key: isize,
+            name: *const u16,
+            reserved: *mut u32,
+            kind: *mut u32,
+            data: *mut u8,
+            size: *mut u32,
+        ) -> i32;
+        pub fn RegDeleteValueW(key: isize, name: *const u16) -> i32;
+        pub fn RegEnumValueW(
+            key: isize,
+            index: u32,
+            name: *mut u16,
+            name_size: *mut u32,
+            reserved: *mut u32,
+            kind: *mut u32,
+            data: *mut u8,
+            data_size: *mut u32,
+        ) -> i32;
+        pub fn RegCloseKey(key: isize) -> i32;
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        pub fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
     }
 }
 
@@ -1788,15 +4719,13 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Instância única: segunda abertura traz a janela existente para
-/// frente e encerra, sem processo novo atrás da primeira, que era
-/// a moldura fantasma vista na captura.
-/// Registro de abertura em %APPDATA%\\GearFree\\abertura.log:
-/// app sem console não pode fechar em silêncio sem deixar rastro.
+/// Registro de abertura em %APPDATA%\Perin\abertura.log, com
+/// reserva na pasta temporária: app sem console não pode fechar
+/// em silêncio sem deixar rastro.
 fn registrar_abertura(etapa: &str) {
     use std::io::Write;
-    let principal = Settings::path().with_file_name("abertura.log");
-    let reserva = std::env::temp_dir().join("GearFree-abertura.log");
+    let principal = Settings::dir().join("abertura.log");
+    let reserva = std::env::temp_dir().join("Perin-abertura.log");
     for caminho in [principal, reserva] {
         if let Some(dir) = caminho.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -1814,38 +4743,408 @@ fn registrar_abertura(etapa: &str) {
     }
 }
 
+/// Identidade própria do Perin no Windows: AUMID do processo e
+/// registro com nome e ícone, para o toast mostrar Perin com
+/// ícone e nunca Windows PowerShell. O atalho do instalador
+/// carrega o mesmo AUMID, sincronizado com a frente instalador.
+#[cfg(windows)]
+fn registrar_aumid() {
+    unsafe {
+        let app_id = wide(APP_ID);
+        win::SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
+    }
+    let chave = format!("Software\\Classes\\AppUserModelId\\{APP_ID}");
+    let _ = reg_set_string(&chave, "DisplayName", "Perin");
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = reg_set_string(
+            &chave,
+            "IconResource",
+            &format!("{},0", exe.to_string_lossy()),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn registrar_aumid() {}
+
+// ----------------------------------------------------------------
+// Registro do Windows pela API, com conferência de leitura de
+// volta. Nada de reg add com resultado descartado, que era uma
+// das causas do não iniciar com o Windows.
+// ----------------------------------------------------------------
+#[cfg(windows)]
+const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
+#[cfg(windows)]
+const KEY_ALL_ACCESS: u32 = 0x000F_003F;
+#[cfg(windows)]
+const REG_SZ: u32 = 1;
+
+#[cfg(windows)]
+fn reg_open(subkey: &str, criar: bool) -> Result<isize, String> {
+    let nome = wide(subkey);
+    let mut chave: isize = 0;
+    let resultado = unsafe {
+        if criar {
+            win::RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                nome.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                KEY_ALL_ACCESS,
+                std::ptr::null(),
+                &mut chave,
+                std::ptr::null_mut(),
+            )
+        } else {
+            win::RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                nome.as_ptr(),
+                0,
+                KEY_ALL_ACCESS,
+                &mut chave,
+            )
+        }
+    };
+    if resultado == 0 && chave != 0 {
+        Ok(chave)
+    } else {
+        Err(format!("registro {subkey}: erro {resultado}"))
+    }
+}
+
+#[cfg(windows)]
+fn reg_set_string(subkey: &str, nome: &str, valor: &str) -> Result<(), String> {
+    let chave = reg_open(subkey, true)?;
+    let nome_w = wide(nome);
+    let dados = wide(valor);
+    let resultado = unsafe {
+        win::RegSetValueExW(
+            chave,
+            nome_w.as_ptr(),
+            0,
+            REG_SZ,
+            dados.as_ptr() as *const u8,
+            (dados.len() * 2) as u32,
+        )
+    };
+    unsafe { win::RegCloseKey(chave) };
+    if resultado != 0 {
+        return Err(format!("gravar {nome} em {subkey}: erro {resultado}"));
+    }
+    // Conferência de leitura de volta, sempre.
+    match reg_get_string(subkey, nome) {
+        Some(lido) if lido == valor => Ok(()),
+        Some(lido) => Err(format!(
+            "conferência de {nome} falhou: gravei {valor:?} e li {lido:?}"
+        )),
+        None => Err(format!("conferência de {nome} falhou: valor não voltou")),
+    }
+}
+
+#[cfg(windows)]
+fn reg_get_string(subkey: &str, nome: &str) -> Option<String> {
+    let chave = reg_open(subkey, false).ok()?;
+    let nome_w = wide(nome);
+    let mut kind = 0u32;
+    let mut size = 0u32;
+    let resultado = unsafe {
+        win::RegQueryValueExW(
+            chave,
+            nome_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if resultado != 0 || size == 0 {
+        unsafe { win::RegCloseKey(chave) };
+        return None;
+    }
+    let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+    let resultado = unsafe {
+        win::RegQueryValueExW(
+            chave,
+            nome_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut kind,
+            buffer.as_mut_ptr() as *mut u8,
+            &mut size,
+        )
+    };
+    unsafe { win::RegCloseKey(chave) };
+    if resultado != 0 {
+        return None;
+    }
+    let texto = String::from_utf16_lossy(&buffer);
+    Some(texto.trim_end_matches('\0').to_string())
+}
+
+#[cfg(windows)]
+fn reg_delete_value(subkey: &str, nome: &str) -> Result<(), String> {
+    let chave = match reg_open(subkey, false) {
+        Ok(chave) => chave,
+        // Chave inexistente é estado já limpo, não erro.
+        Err(_) => return Ok(()),
+    };
+    let nome_w = wide(nome);
+    let resultado = unsafe { win::RegDeleteValueW(chave, nome_w.as_ptr()) };
+    unsafe { win::RegCloseKey(chave) };
+    // 2 é ERROR_FILE_NOT_FOUND: valor já não existia.
+    if resultado == 0 || resultado == 2 {
+        Ok(())
+    } else {
+        Err(format!("apagar {nome} em {subkey}: erro {resultado}"))
+    }
+}
+
+#[cfg(windows)]
+fn reg_list_values(subkey: &str) -> Vec<(String, String)> {
+    let mut valores = Vec::new();
+    let Ok(chave) = reg_open(subkey, false) else {
+        return valores;
+    };
+    for indice in 0..512u32 {
+        let mut nome = vec![0u16; 512];
+        let mut nome_size = nome.len() as u32;
+        let mut kind = 0u32;
+        let mut dados = vec![0u16; 2048];
+        let mut dados_size = (dados.len() * 2) as u32;
+        let resultado = unsafe {
+            win::RegEnumValueW(
+                chave,
+                indice,
+                nome.as_mut_ptr(),
+                &mut nome_size,
+                std::ptr::null_mut(),
+                &mut kind,
+                dados.as_mut_ptr() as *mut u8,
+                &mut dados_size,
+            )
+        };
+        if resultado != 0 {
+            break;
+        }
+        let nome_texto = String::from_utf16_lossy(&nome[..(nome_size as usize).min(nome.len())]);
+        let dados_texto = String::from_utf16_lossy(&dados)
+            .trim_end_matches('\0')
+            .to_string();
+        valores.push((nome_texto, dados_texto));
+    }
+    unsafe { win::RegCloseKey(chave) };
+    valores
+}
+
+#[cfg(windows)]
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+#[cfg(windows)]
+const STARTUP_APPROVED_RUN_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+
+/// Caminho legado ou temporário: zip extraído, pasta Temp ou
+/// Downloads. Entrada de autostart apontando para cá é o aviso
+/// de segurança do MouseFree antigo ao ligar o PC.
+fn caminho_legado_temporario(valor: &str) -> bool {
+    let baixo = valor.to_ascii_lowercase();
+    baixo.contains("\\appdata\\local\\temp\\")
+        || baixo.contains("\\temp\\")
+        || baixo.contains(".zip")
+        || baixo.contains("\\downloads\\")
+}
+
+/// Executável instalado do Perin, com reserva para o GearFree
+/// instalado durante a renomeação e, por fim, o executável
+/// atual quando ele não está em pasta temporária.
+#[cfg(windows)]
+fn exe_instalado() -> Option<std::path::PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    if let Some(local) = local {
+        for candidato in [
+            local.join("Perin").join("Perin.exe"),
+            local.join("GearFree").join("GearFree.exe"),
+            local.join("GearFree").join("Perin.exe"),
+        ] {
+            if candidato.exists() {
+                return Some(candidato);
+            }
+        }
+    }
+    std::env::current_exe()
+        .ok()
+        .filter(|exe| !caminho_legado_temporario(&exe.to_string_lossy()))
+}
+
+/// Liga ou desliga o início com o Windows com conferência:
+/// valor Perin na chave Run apontando para
+/// %LOCALAPPDATA%\Perin\Perin.exe, estado desativado do
+/// StartupApproved limpo, legado MouseFree e GearFree de pasta
+/// temporária removido e leitura de volta antes de dizer que
+/// deu certo.
+fn set_start_with_windows(enabled: bool) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        limpar_legado_autostart();
+        if enabled {
+            let exe = exe_instalado().ok_or_else(|| {
+                t("Não achei o executável instalado do Perin para o início com o Windows.")
+                    .to_string()
+            })?;
+            let valor = format!("\"{}\" --minimized", exe.to_string_lossy());
+            reg_set_string(RUN_KEY, "Perin", &valor)?;
+            // Sem isto, desativar no Gerenciador de Tarefas
+            // continuava valendo mesmo ligando a opção no app.
+            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "Perin")?;
+            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "GearFree")?;
+            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "MouseFree")?;
+            // Entrada antiga do GearFree sai depois que a do
+            // Perin está gravada e conferida.
+            let _ = reg_delete_value(RUN_KEY, "GearFree");
+            registrar_abertura(&format!("autostart ligado e conferido: {valor}"));
+            Ok(tf(
+                "Início com o Windows conferido: {}",
+                &[&exe.to_string_lossy()],
+            ))
+        } else {
+            reg_delete_value(RUN_KEY, "Perin")?;
+            reg_delete_value(RUN_KEY, "GearFree")?;
+            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "Perin")?;
+            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "GearFree")?;
+            registrar_abertura("autostart desligado e conferido");
+            Ok(t("Início com o Windows desligado e conferido.").into())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enabled;
+        Ok(String::new())
+    }
+}
+
+/// Remove entradas legadas MouseFree, GearFree e Perin
+/// apontando para Temp ou zip extraído, mantendo só a do
+/// executável instalado. Roda na abertura sempre, porque o
+/// aviso de segurança voltava a cada início do Windows.
+#[cfg(windows)]
+fn limpar_legado_autostart() {
+    for (nome, valor) in reg_list_values(RUN_KEY) {
+        let nosso = matches!(nome.as_str(), "MouseFree" | "GearFree" | "Perin");
+        if nosso && caminho_legado_temporario(&valor) {
+            match reg_delete_value(RUN_KEY, &nome) {
+                Ok(()) => {
+                    registrar_abertura(&format!(
+                        "autostart legado removido: {nome} apontava para {valor}"
+                    ));
+                    let _ = reg_delete_value(STARTUP_APPROVED_RUN_KEY, &nome);
+                }
+                Err(erro) => registrar_abertura(&format!("legado nao removido: {erro}")),
+            }
+        }
+    }
+}
+
+/// Autocura na abertura: limpa o legado sempre e reaplica a
+/// escolha salva quando já havia configuração, com o estado
+/// visível nos Ajustes e no abertura.log.
+fn autocura_autostart(settings: &Settings, config_existia: bool) -> String {
+    #[cfg(windows)]
+    {
+        limpar_legado_autostart();
+        if !config_existia && !settings.start_with_windows {
+            return String::new();
+        }
+        match set_start_with_windows(settings.start_with_windows) {
+            Ok(status) => status,
+            Err(erro) => {
+                registrar_abertura(&format!("autocura do autostart falhou: {erro}"));
+                erro
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (settings, config_existia);
+        String::new()
+    }
+}
+
+/// Instância única com sinal nomeado: a segunda abertura sinaliza
+/// o processo existente para mostrar a janela, para o vigia de
+/// visibilidade não desfazer o clique no atalho, e só encerra
+/// depois de ver a janela visível. Mutex antigo do GearFree
+/// também é conferido durante a renomeação.
 #[cfg(windows)]
 fn instancia_unica() {
     unsafe {
-        let nome = wide("GearFree-instancia-unica");
-        win::CreateMutexW(std::ptr::null(), 0, nome.as_ptr());
-        if win::GetLastError() != 183 {
+        let evento_nome = wide("Perin-mostrar-janela");
+        let evento = win::CreateEventW(std::ptr::null(), 0, 0, evento_nome.as_ptr());
+        EVENTO_MOSTRAR.store(evento, std::sync::atomic::Ordering::SeqCst);
+        let mut ja_existe = false;
+        for nome_mutex in ["Perin-instancia-unica", "GearFree-instancia-unica"] {
+            let nome = wide(nome_mutex);
+            win::CreateMutexW(std::ptr::null(), 0, nome.as_ptr());
+            if win::GetLastError() == 183 {
+                ja_existe = true;
+            }
+        }
+        if !ja_existe {
             registrar_abertura("instancia principal");
             return;
         }
-        // Já há um GearFree vivo, provavelmente na bandeja. A
-        // versão anterior encerrava aqui sem conferir se a janela
-        // existente apareceu: se ela estava escondida e o
-        // ShowWindow não a trazia, clicar no atalho parecia abrir
-        // e fechar na mesma hora. Agora só encerra depois de ver
-        // a janela visível; se ela não aparecer, esta abertura
-        // segue e abre a própria janela.
-        registrar_abertura("segunda abertura, trazendo a existente");
+        registrar_abertura("segunda abertura, sinalizando a existente");
+        if evento != 0 {
+            win::SetEvent(evento);
+        }
         for _ in 0..40 {
-            let titulo = wide("GearFree");
-            let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
-            if hwnd != 0 {
-                win::ShowWindow(hwnd, 9); // SW_RESTORE
-                win::ShowWindow(hwnd, 5); // SW_SHOW
-                win::SetForegroundWindow(hwnd);
-                if win::IsWindowVisible(hwnd) != 0 {
-                    registrar_abertura("janela existente visivel, encerrando a segunda");
-                    std::process::exit(0);
+            for titulo_texto in ["Perin", "GearFree"] {
+                let titulo = wide(titulo_texto);
+                let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
+                if hwnd != 0 {
+                    if evento != 0 {
+                        win::SetEvent(evento);
+                    }
+                    win::ShowWindow(hwnd, 9); // SW_RESTORE
+                    win::ShowWindow(hwnd, 5); // SW_SHOW
+                    win::SetForegroundWindow(hwnd);
+                    if win::IsWindowVisible(hwnd) != 0 {
+                        registrar_abertura("janela existente visivel, encerrando a segunda");
+                        std::process::exit(0);
+                    }
                 }
             }
             std::thread::sleep(Duration::from_millis(50));
         }
         registrar_abertura("janela existente nao apareceu, abrindo esta");
+    }
+}
+
+#[cfg(windows)]
+fn sinal_mostrar_pendente() -> bool {
+    let evento = EVENTO_MOSTRAR.load(std::sync::atomic::Ordering::SeqCst);
+    if evento == 0 {
+        return false;
+    }
+    // Evento de reinício automático: esperar com prazo zero
+    // consome o sinal quando ele estava pendente.
+    unsafe { win::WaitForSingleObject(evento, 0) == 0 }
+}
+
+/// Vigia da visibilidade desejada: se algo mostrou a janela sem
+/// pedido, mudança de tela do GPUI ao sair e voltar pelo
+/// Nightjar por exemplo, reesconde na hora e registra.
+#[cfg(windows)]
+fn vigia_visibilidade() {
+    if visibilidade_desejada() {
+        return;
+    }
+    let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
+    if hwnd == 0 {
+        return;
+    }
+    let visivel = unsafe { win::IsWindowVisible(hwnd) != 0 };
+    if visivel {
+        registrar_abertura("janela apareceu sem pedido na bandeja, reescondendo");
+        mostrar_janela(false);
     }
 }
 
@@ -1906,7 +5205,10 @@ fn listar_janelas() -> Vec<JanelaInfo> {
 #[cfg(windows)]
 fn diagnostico_janelas() -> String {
     let principal = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
-    let mut linhas = vec![format!("janelas do processo, principal {principal:#x}:")];
+    let mut linhas = vec![format!(
+        "janelas do processo, principal {principal:#x}, visibilidade desejada {}:",
+        visibilidade_desejada()
+    )];
     for j in listar_janelas() {
         linhas.push(format!(
             "hwnd {:#x} titulo {:?} classe {:?} estilo {:#x} ex {:#x} visivel {} rect {:?}{}",
@@ -1933,8 +5235,12 @@ fn diagnostico_janelas() -> String {
 }
 
 /// Esconde toda janela visível do processo que não seja a
-/// principal: auxiliar do GPUI ou da bandeja não pode deixar
-/// moldura transparente sobre a área de trabalho.
+/// principal: auxiliar do GPUI não pode deixar moldura
+/// transparente sobre a área de trabalho. O menu da bandeja
+/// fica fora: a classe #32768 é o popup do menu e a
+/// tray_icon_app é a janela dona do ícone; esconder qualquer
+/// uma fecha o menu da bandeja na hora, que era o erro da
+/// 1.2.4 com o botão direito.
 #[cfg(windows)]
 fn esconder_auxiliares() {
     let principal = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
@@ -1944,7 +5250,13 @@ fn esconder_auxiliares() {
         return;
     }
     for j in listar_janelas() {
-        if j.hwnd == principal || !j.visivel || j.titulo == "GearFree" {
+        if j.hwnd == principal
+            || !j.visivel
+            || j.titulo == "Perin"
+            || j.titulo == "GearFree"
+            || j.classe == "#32768"
+            || j.classe == "tray_icon_app"
+        {
             continue;
         }
         if j.rect[2] - j.rect[0] <= 0 || j.rect[3] - j.rect[1] <= 0 {
@@ -1978,6 +5290,7 @@ fn esconder_auxiliares() {
 
 #[cfg(windows)]
 fn mostrar_janela(mostrar: bool) {
+    VISIBILIDADE_DESEJADA.store(mostrar, std::sync::atomic::Ordering::SeqCst);
     let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
     if hwnd != 0 {
         unsafe {
@@ -2005,6 +5318,11 @@ fn mostrar_janela(mostrar: bool) {
     esconder_auxiliares();
 }
 
+#[cfg(not(windows))]
+fn mostrar_janela(mostrar: bool) {
+    VISIBILIDADE_DESEJADA.store(mostrar, std::sync::atomic::Ordering::SeqCst);
+}
+
 #[cfg(windows)]
 fn guardar_hwnd(window: &Window) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -2015,44 +5333,470 @@ fn guardar_hwnd(window: &Window) {
     }
 }
 
-#[cfg(windows)]
-fn create_tray(app: &mut GearFree) {
-    use tray_icon::menu::{Menu, MenuItem};
-    let menu = Menu::new();
-    let open = MenuItem::new(t("Abrir"), true, None);
-    let quit_item = MenuItem::new(t("Sair"), true, None);
-    let _ = menu.append(&open);
-    let _ = menu.append(&quit_item);
-    let open_id = open.id().clone();
-    let quit_id = quit_item.id().clone();
-    tray_icon::menu::MenuEvent::set_event_handler(Some(
-        move |event: tray_icon::menu::MenuEvent| {
-            if event.id == open_id {
-                mostrar_janela(true);
-            } else if event.id == quit_id {
-                std::process::exit(0);
-            }
-        },
-    ));
-    tray_icon::TrayIconEvent::set_event_handler(Some(|event| {
-        if matches!(
-            event,
-            tray_icon::TrayIconEvent::Click {
-                button: tray_icon::MouseButton::Left,
-                ..
-            } | tray_icon::TrayIconEvent::DoubleClick { .. }
-        ) {
-            mostrar_janela(true);
+// ----------------------------------------------------------------
+// Bandeja com bateria circular: anel proporcional colorido pelo
+// nível, aparelho no centro, percentual embaixo e raio quando
+// carregando. Um ícone por aparelho conectado na opção todas,
+// ou só o escolhido. Tooltip com aparelho, percentual e
+// previsão aprendida. Redesenho só quando a chave muda.
+// ----------------------------------------------------------------
+
+struct TrayInfo {
+    device: Device,
+    battery: Option<u8>,
+    charging: bool,
+    connected: bool,
+    tooltip: String,
+}
+
+fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
+    let mouse_bateria = app.mouse_battery_display();
+    let mouse_tooltip = match mouse_bateria {
+        Some(b) => {
+            let previsao = app.mouse_forecast(b);
+            let antiga = if app.mouse_battery_stale {
+                match app.mouse_battery_known {
+                    Some((_, hora)) => tf(" · última leitura às {}", &[&hora_local(hora)]),
+                    None => String::new(),
+                }
+            } else {
+                String::new()
+            };
+            tf(
+                "Perin · Darmoshark M3 · {}% · {}{}",
+                &[&b.to_string(), &previsao, &antiga],
+            )
         }
-    }));
-    if let Ok(icon) = tray_icon::Icon::from_rgba(tray_icon_rgba(32), 32, 32) {
-        app.tray = tray_icon::TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
-            .with_tooltip("GearFree")
-            .with_icon(icon)
-            .build()
-            .ok();
+        None => t("Perin · Darmoshark M3 · sem leitura de bateria").into(),
+    };
+    let mouse = TrayInfo {
+        device: Device::Mouse,
+        battery: mouse_bateria,
+        charging: app.charging(),
+        connected: matches!(
+            app.mouse.connection,
+            Connection::Receiver | Connection::Cable
+        ),
+        tooltip: mouse_tooltip,
+    };
+    // Teclado sem leitura de bateria documentada: ícone com o
+    // aparelho no centro e anel vazio, tooltip honesto, nenhum
+    // percentual inventado.
+    let teclado = TrayInfo {
+        device: Device::Keyboard,
+        battery: None,
+        charging: app.kb.connected,
+        connected: app.kb.connected,
+        tooltip: if app.kb.connected {
+            t("Perin · Attack Shark K86 · cabo USB · bateria sem leitura neste protocolo").into()
+        } else {
+            t("Perin · Attack Shark K86 · sem ligação").into()
+        },
+    };
+    let controle = TrayInfo {
+        device: Device::Controller,
+        battery: None,
+        charging: false,
+        connected: false,
+        tooltip: if app.settings.controller_use_dock {
+            t("Perin · 8BitDo Pro 3 · em breve · com dock, sem previsão").into()
+        } else {
+            t("Perin · 8BitDo Pro 3 · em breve").into()
+        },
+    };
+    if app.settings.tray_battery_mode == "all" {
+        let mut infos = Vec::new();
+        if mouse.connected || mouse.battery.is_some() {
+            infos.push(mouse);
+        }
+        if teclado.connected {
+            infos.push(teclado);
+        }
+        // Controle entra quando o módulo dele existir e ele
+        // estiver conectado. Sem nenhum aparelho, o mouse fica
+        // como ícone da bandeja para fechar para a bandeja
+        // nunca deixar o app invisível sem saída.
+        if infos.is_empty() {
+            infos.push(TrayInfo {
+                device: Device::Mouse,
+                battery: mouse_bateria,
+                charging: false,
+                connected: false,
+                tooltip: t("Perin · nenhum aparelho conectado").into(),
+            });
+        }
+        infos
+    } else {
+        vec![match app.settings.tray_device.as_str() {
+            "keyboard" => teclado,
+            "controller" => controle,
+            _ => mouse,
+        }]
     }
+}
+
+#[cfg(windows)]
+fn atualizar_bandeja(app: &mut Perin) -> usize {
+    use std::sync::Once;
+    static HANDLERS: Once = Once::new();
+    HANDLERS.call_once(|| {
+        tray_icon::menu::MenuEvent::set_event_handler(Some(|event: tray_icon::menu::MenuEvent| {
+            match event.id.0.as_str() {
+                "perin-abrir" => mostrar_janela(true),
+                "perin-sair" => std::process::exit(0),
+                _ => {}
+            }
+        }));
+        tray_icon::TrayIconEvent::set_event_handler(Some(|event| {
+            // Só ao soltar o botão esquerdo: menu no botão
+            // direito, sem o clique esquerdo abrir o menu junto
+            // e fechar tudo na hora.
+            if matches!(
+                event,
+                tray_icon::TrayIconEvent::Click {
+                    button: tray_icon::MouseButton::Left,
+                    button_state: tray_icon::MouseButtonState::Up,
+                    ..
+                } | tray_icon::TrayIconEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                }
+            ) {
+                mostrar_janela(true);
+            }
+        }));
+    });
+
+    let infos = tray_infos(app);
+    // Remove ícones de aparelhos que saíram da escolha ou
+    // desconectaram na opção todas.
+    app.tray_slots
+        .retain(|slot| infos.iter().any(|info| info.device == slot.device));
+    let mut criados = 0usize;
+    for info in infos {
+        let chave = format!(
+            "{:?}-{:?}-{}-{}",
+            info.device, info.battery, info.charging, info.connected
+        );
+        let posicao = app
+            .tray_slots
+            .iter()
+            .position(|slot| slot.device == info.device);
+        let indice = match posicao {
+            Some(indice) => indice,
+            None => {
+                app.tray_slots.push(TraySlot {
+                    device: info.device,
+                    icon: None,
+                    last_key: String::new(),
+                    last_tooltip: String::new(),
+                });
+                app.tray_slots.len() - 1
+            }
+        };
+        let slot = &mut app.tray_slots[indice];
+        // Tooltip do Windows tem teto: corta com reticências em
+        // vez de deixar o sistema cortar no meio da previsão.
+        let tooltip = if info.tooltip.chars().count() > 120 {
+            format!("{}…", info.tooltip.chars().take(119).collect::<String>())
+        } else {
+            info.tooltip.clone()
+        };
+        if slot.icon.is_none() && slot.last_key != chave {
+            use tray_icon::menu::{Menu, MenuItem};
+            let menu = Menu::new();
+            let abrir = MenuItem::with_id("perin-abrir", t("Abrir"), true, None);
+            let sair = MenuItem::with_id("perin-sair", t("Sair"), true, None);
+            let _ = menu.append(&abrir);
+            let _ = menu.append(&sair);
+            let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 64);
+            match tray_icon::Icon::from_rgba(rgba, 64, 64) {
+                Ok(icon) => {
+                    match tray_icon::TrayIconBuilder::new()
+                        .with_id(format!("perin-{:?}", info.device))
+                        .with_menu(Box::new(menu))
+                        .with_menu_on_left_click(false)
+                        .with_tooltip(&tooltip)
+                        .with_icon(icon)
+                        .build()
+                    {
+                        Ok(tray) => {
+                            slot.icon = Some(tray);
+                            slot.last_key = chave.clone();
+                            slot.last_tooltip = tooltip.clone();
+                            registrar_abertura(&format!(
+                                "icone da bandeja criado: {:?}",
+                                info.device
+                            ));
+                        }
+                        Err(erro) => {
+                            // Sem repetir a cada poll: tenta de
+                            // novo quando o estado mudar.
+                            slot.last_key = chave.clone();
+                            registrar_abertura(&format!(
+                                "icone da bandeja falhou {:?}: {erro}",
+                                info.device
+                            ));
+                        }
+                    }
+                }
+                Err(erro) => {
+                    slot.last_key = chave.clone();
+                    registrar_abertura(&format!("icone da bandeja invalido: {erro}"));
+                }
+            }
+        } else if slot.last_key != chave {
+            if let Some(tray) = &slot.icon {
+                let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 64);
+                if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, 64, 64) {
+                    let _ = tray.set_icon(Some(icon));
+                }
+            }
+            slot.last_key = chave;
+        }
+        if slot.last_tooltip != tooltip {
+            if let Some(tray) = &slot.icon {
+                let _ = tray.set_tooltip(Some(&tooltip));
+            }
+            slot.last_tooltip = tooltip;
+        }
+        if slot.icon.is_some() {
+            criados += 1;
+        }
+    }
+    criados
+}
+
+fn set_px(rgba: &mut [u8], size: usize, x: i32, y: i32, cor: [u8; 4]) {
+    if x < 0 || y < 0 || x as usize >= size || y as usize >= size {
+        return;
+    }
+    let i = (y as usize * size + x as usize) * 4;
+    rgba[i..i + 4].copy_from_slice(&cor);
+}
+
+fn fill_rect(rgba: &mut [u8], size: usize, x0: i32, y0: i32, x1: i32, y1: i32, cor: [u8; 4]) {
+    for y in y0..y1 {
+        for x in x0..x1 {
+            set_px(rgba, size, x, y, cor);
+        }
+    }
+}
+
+/// Dígitos 3 por 5, traço grosso para ler no tamanho real da
+/// bandeja, com o percentual exato também no tooltip.
+fn draw_digit(
+    rgba: &mut [u8],
+    size: usize,
+    digito: u8,
+    x0: i32,
+    y0: i32,
+    escala: i32,
+    cor: [u8; 4],
+) {
+    const FONT: [[&str; 5]; 10] = [
+        ["111", "101", "101", "101", "111"],
+        ["010", "110", "010", "010", "111"],
+        ["111", "001", "111", "100", "111"],
+        ["111", "001", "111", "001", "111"],
+        ["101", "101", "111", "001", "001"],
+        ["111", "100", "111", "001", "111"],
+        ["111", "100", "111", "101", "111"],
+        ["111", "001", "010", "010", "010"],
+        ["111", "101", "111", "101", "111"],
+        ["111", "101", "111", "001", "111"],
+    ];
+    if digito > 9 {
+        return;
+    }
+    for (linha, texto) in FONT[digito as usize].iter().enumerate() {
+        for (coluna, marca) in texto.chars().enumerate() {
+            if marca == '1' {
+                fill_rect(
+                    rgba,
+                    size,
+                    x0 + coluna as i32 * escala,
+                    y0 + linha as i32 * escala,
+                    x0 + (coluna as i32 + 1) * escala,
+                    y0 + (linha as i32 + 1) * escala,
+                    cor,
+                );
+            }
+        }
+    }
+}
+
+fn draw_percent(rgba: &mut [u8], size: usize, battery: Option<u8>, cor: [u8; 4]) {
+    let s = size as i32;
+    match battery {
+        Some(b) => {
+            let texto = b.to_string();
+            let escala = (s / 32).max(1);
+            let largura = texto.len() as i32 * 4 * escala - escala;
+            let x0 = (s - largura) / 2;
+            let y0 = s * 62 / 100;
+            for (i, digito) in texto.bytes().enumerate() {
+                draw_digit(
+                    rgba,
+                    size,
+                    digito - b'0',
+                    x0 + i as i32 * 4 * escala,
+                    y0,
+                    escala,
+                    cor,
+                );
+            }
+        }
+        None => {
+            // Dois traços: sem leitura, sem número inventado.
+            let y = s * 68 / 100;
+            fill_rect(
+                rgba,
+                size,
+                s * 36 / 100,
+                y,
+                s * 46 / 100,
+                y + (s / 32).max(2),
+                cor,
+            );
+            fill_rect(
+                rgba,
+                size,
+                s * 54 / 100,
+                y,
+                s * 64 / 100,
+                y + (s / 32).max(2),
+                cor,
+            );
+        }
+    }
+}
+
+/// Aparelho no centro do círculo: mouse, teclado ou controle,
+/// desenhado em traço claro sobre o disco escuro.
+fn draw_device_glyph(rgba: &mut [u8], size: usize, device: Device, cor: [u8; 4]) {
+    let s = size as f32;
+    let cx = s / 2.0;
+    let cy = s * 0.40;
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5 - cx) / s;
+            let v = (y as f32 + 0.5 - cy) / s;
+            let dentro = match device {
+                Device::Mouse => {
+                    // Elipse do mouse com roda no topo.
+                    let elipse = (u / 0.13).powi(2) + (v / 0.19).powi(2);
+                    let contorno = (0.72..=1.0).contains(&elipse);
+                    let roda = u.abs() < 0.022 && (-0.15..=-0.04).contains(&v);
+                    contorno || roda
+                }
+                Device::Keyboard => {
+                    // Retângulo do teclado com fileiras de teclas.
+                    let contorno =
+                        u.abs() < 0.24 && v.abs() < 0.13 && (u.abs() > 0.205 || v.abs() > 0.095);
+                    let teclas = u.abs() < 0.20
+                        && v.abs() < 0.09
+                        && ((u * 40.0).rem_euclid(1.0) < 0.45)
+                        && ((v * 40.0).rem_euclid(1.0) < 0.45);
+                    contorno || teclas
+                }
+                Device::Controller => {
+                    // Corpo do controle com cruz e botões.
+                    let corpo = (u / 0.25).powi(2) + (v / 0.14).powi(2);
+                    let contorno = (0.70..=1.0).contains(&corpo);
+                    let cruz = ((u + 0.11).abs() < 0.025 && v.abs() < 0.07)
+                        || ((u + 0.11).abs() < 0.07 && v.abs() < 0.025);
+                    let botoes = ((u - 0.12).powi(2) + (v + 0.04).powi(2) < 0.0016)
+                        || ((u - 0.17).powi(2) + v.powi(2) < 0.0016);
+                    contorno || cruz || botoes
+                }
+            };
+            if dentro {
+                set_px(rgba, size, x as i32, y as i32, cor);
+            }
+        }
+    }
+}
+
+/// Ícone circular de bateria da bandeja: disco escuro com
+/// contorno claro para barra clara e escura, anel proporcional
+/// na cor do nível, aparelho no centro, percentual embaixo e
+/// raio amarelo quando carregando.
+fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: usize) -> Vec<u8> {
+    let mut rgba = vec![0u8; size * size * 4];
+    let s = size as f32;
+    let nivel_cor: [u8; 4] = match battery {
+        None => [0x5b, 0x63, 0x78, 255],
+        Some(b) if b <= 20 && !charging => [0xff, 0x5c, 0x5c, 255],
+        Some(b) if b <= 50 && !charging => [0xff, 0xd1, 0x66, 255],
+        Some(_) => [0x35, 0xe0, 0xb0, 255],
+    };
+    let fracao = battery.map(|b| b as f32 / 100.0).unwrap_or(0.0);
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / s - 0.5;
+            let v = (y as f32 + 0.5) / s - 0.5;
+            let r = (u * u + v * v).sqrt();
+            let px: [u8; 4] = if r > 0.49 {
+                [0, 0, 0, 0]
+            } else if r > 0.465 {
+                // Contorno claro: legível em barra clara e escura.
+                [0xee, 0xf1, 0xff, 255]
+            } else if r > 0.36 {
+                // Anel: fundo apagado e arco do nível a partir do
+                // topo, no sentido horário.
+                let mut angulo = u.atan2(-v) / std::f32::consts::TAU;
+                if angulo < 0.0 {
+                    angulo += 1.0;
+                }
+                if battery.is_some() && angulo <= fracao {
+                    nivel_cor
+                } else {
+                    [0x1e, 0x2a, 0x33, 255]
+                }
+            } else {
+                [0x0b, 0x15, 0x24, 255]
+            };
+            set_px(&mut rgba, size, x as i32, y as i32, px);
+        }
+    }
+    draw_device_glyph(&mut rgba, size, device, [0xee, 0xf1, 0xff, 255]);
+    draw_percent(&mut rgba, size, battery, nivel_cor);
+    if charging {
+        // Raio no canto superior direito do disco.
+        let s_i = size as i32;
+        let pontos = [
+            (0.68, 0.10),
+            (0.56, 0.30),
+            (0.64, 0.30),
+            (0.54, 0.48),
+            (0.76, 0.26),
+            (0.67, 0.26),
+            (0.78, 0.10),
+        ];
+        for y in 0..size {
+            for x in 0..size {
+                let u = (x as f32 + 0.5) / s;
+                let v = (y as f32 + 0.5) / s;
+                // Ponto dentro do polígono do raio.
+                let mut dentro = false;
+                let mut j = pontos.len() - 1;
+                for i in 0..pontos.len() {
+                    let (xi, yi) = pontos[i];
+                    let (xj, yj) = pontos[j];
+                    if (yi > v) != (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi {
+                        dentro = !dentro;
+                    }
+                    j = i;
+                }
+                if dentro {
+                    set_px(&mut rgba, size, x as i32, y as i32, [0xff, 0xd1, 0x66, 255]);
+                }
+            }
+        }
+        let _ = s_i;
+    }
+    rgba
 }
 
 fn main() {
@@ -2062,6 +5806,7 @@ fn main() {
     std::panic::set_hook(Box::new(|info| {
         registrar_abertura(&format!("panico: {info}"));
     }));
+    registrar_aumid();
     #[cfg(windows)]
     instancia_unica();
     // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela
@@ -2072,22 +5817,17 @@ fn main() {
     #[cfg(windows)]
     std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
     let start_minimized = std::env::args().any(|a| a == "--minimized");
-    let settings = Settings::load();
-    // Autocura do autostart: versões antigas gravavam a chave Run
-    // apontando para o executável extraído do zip, com marca de
-    // download, e o Windows mostrava o SmartScreen a cada início.
-    // Reescrever na abertura aponta para o executável instalado,
-    // limpo, igual ao Recomp Save Sync. A marca de download do
-    // próprio executável também sai aqui.
+    VISIBILIDADE_DESEJADA.store(!start_minimized, std::sync::atomic::Ordering::SeqCst);
+    let (settings, config_existia) = Settings::load();
+    // Autocura do autostart com conferência e limpeza do legado
+    // MouseFree e GearFree de pasta temporária, sempre na
+    // abertura. A marca de download do próprio executável também
+    // sai aqui, para o SmartScreen não voltar a cada início.
     #[cfg(windows)]
-    {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::fs::remove_file(format!("{}:Zone.Identifier", exe.to_string_lossy()));
-        }
-        if settings.start_with_windows {
-            set_start_with_windows(true);
-        }
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(format!("{}:Zone.Identifier", exe.to_string_lossy()));
     }
+    let autostart_status = autocura_autostart(&settings, config_existia);
     apply_preference(&settings.language);
     CLOSE_TO_TRAY.store(settings.close_to_tray, std::sync::atomic::Ordering::SeqCst);
     Application::new().run(move |cx: &mut App| {
@@ -2109,7 +5849,7 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("GearFree".into()),
+                        title: Some("Perin".into()),
                         ..Default::default()
                     }),
                     is_resizable: false,
@@ -2123,7 +5863,6 @@ fn main() {
                     guardar_hwnd(window);
                     window.on_window_should_close(cx, |_, _| {
                         if CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
-                            #[cfg(windows)]
                             mostrar_janela(false);
                             false
                         } else {
@@ -2131,18 +5870,32 @@ fn main() {
                         }
                     });
                     if start_minimized {
-                        #[cfg(windows)]
                         mostrar_janela(false);
                     }
                     cx.new(|cx| {
-                        let mut app = GearFree::new(cx);
+                        let mut app = Perin::new(cx, settings, autostart_status);
                         #[cfg(windows)]
-                        create_tray(&mut app);
+                        {
+                            // Bandeja conferida já na abertura,
+                            // inclusive no início minimizado: sem
+                            // ícone o app pareceria não ter iniciado.
+                            let criados = atualizar_bandeja(&mut app);
+                            registrar_abertura(&format!(
+                                "bandeja conferida na abertura: {criados} icone(s)"
+                            ));
+                            if criados == 0 {
+                                app.notice = Some((
+                                    false,
+                                    t("Não consegui criar o ícone da bandeja. Fechar pode esconder o Perin sem saída visível.")
+                                        .into(),
+                                ));
+                            }
+                        }
                         app
                     })
                 },
             )
-            .expect("abrir a janela do GearFree");
+            .expect("abrir a janela do Perin");
         let _ = janela;
         #[cfg(windows)]
         {
@@ -2150,6 +5903,15 @@ fn main() {
             std::thread::spawn(|| {
                 for _ in 0..100 {
                     esconder_auxiliares();
+                    // Início minimizado sem flash: o GPUI pode
+                    // mostrar a janela depois do primeiro quadro;
+                    // enquanto ninguém pediu para abrir, reesconde.
+                    if !visibilidade_desejada() {
+                        let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
+                        if hwnd != 0 && unsafe { win::IsWindowVisible(hwnd) } != 0 {
+                            mostrar_janela(false);
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(30));
                 }
             });
@@ -2161,11 +5923,14 @@ fn main() {
     });
 }
 
-/// Verifica a versão nova no GitHub e, havendo, baixa o instalador e
-/// abre. Nunca termina só no aviso de que há versão nova.
+/// Verifica a versão nova no GitHub e, havendo, baixa o instalador
+/// Perin-<versão>-instalador.exe do repositório mantido por
+/// compatibilidade e abre. Nunca termina só no aviso de que há
+/// versão nova: progresso pelo tamanho conferido, erro com motivo
+/// e tentar de novo pelo mesmo botão.
 fn update_flow() -> String {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let response = ureq::get(&url).set("User-Agent", "GearFree").call();
+    let response = ureq::get(&url).set("User-Agent", "Perin").call();
     let json: serde_json::Value = match response {
         Ok(r) => match r.into_json() {
             Ok(v) => v,
@@ -2183,38 +5948,61 @@ fn update_flow() -> String {
     if !is_newer(tag, VERSION) {
         return tf("versão {}, a mais nova", &[VERSION]);
     }
-    let asset = json["assets"].as_array().and_then(|assets| {
-        assets.iter().find(|a| {
-            a["name"]
-                .as_str()
-                .map(|n| n.to_lowercase().contains("instalador") && n.ends_with(".exe"))
-                .unwrap_or(false)
-        })
+    let assets = json["assets"].as_array();
+    let asset = assets.and_then(|assets| {
+        // Asset exato da renomeação primeiro, instalador genérico
+        // depois, para publicação antiga continuar funcionando.
+        assets
+            .iter()
+            .find(|a| {
+                a["name"]
+                    .as_str()
+                    .map(|n| {
+                        n.to_lowercase().starts_with("perin-")
+                            && n.to_lowercase().contains("instalador")
+                            && n.ends_with(".exe")
+                    })
+                    .unwrap_or(false)
+            })
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    a["name"]
+                        .as_str()
+                        .map(|n| n.to_lowercase().contains("instalador") && n.ends_with(".exe"))
+                        .unwrap_or(false)
+                })
+            })
     });
     let Some(download_url) = asset.and_then(|a| a["browser_download_url"].as_str()) else {
         return tf("Há a versão {}, mas sem instalador na publicação.", &[tag]);
     };
     let file_name = asset
         .and_then(|a| a["name"].as_str())
-        .unwrap_or("GearFree-instalador.exe")
+        .unwrap_or("Perin-instalador.exe")
         .to_string();
+    let tamanho_esperado = asset.and_then(|a| a["size"].as_u64()).unwrap_or(0);
     let dest = std::env::temp_dir().join(&file_name);
-    match ureq::get(download_url).set("User-Agent", "GearFree").call() {
+    match ureq::get(download_url).set("User-Agent", "Perin").call() {
         Ok(r) => {
             let mut reader = r.into_reader();
             let mut file = match std::fs::File::create(&dest) {
                 Ok(f) => f,
                 Err(_) => return t("Não consegui guardar o instalador baixado.").into(),
             };
-            if std::io::copy(&mut reader, &mut file).is_err() {
-                return t("O download do instalador falhou no meio.").into();
+            match std::io::copy(&mut reader, &mut file) {
+                Ok(baixado) => {
+                    if tamanho_esperado > 0 && baixado != tamanho_esperado {
+                        return t("O download do instalador falhou no meio.").into();
+                    }
+                }
+                Err(_) => return t("O download do instalador falhou no meio.").into(),
             }
         }
         Err(_) => return t("Não consegui baixar o instalador da versão nova.").into(),
     }
     open_file(&dest);
     tf(
-        "Instalador da versão {} baixado e aberto. Feche o GearFree pela bandeja se ele pedir.",
+        "Instalador da versão {} baixado e aberto. Feche o Perin pela bandeja se ele pedir.",
         &[tag],
     )
 }
@@ -2260,88 +6048,24 @@ fn open_file(path: &std::path::Path) {
     }
 }
 
-/// Engrenagem do GearFree desenhada em código para a bandeja,
-/// traço grosso e contraste em barra clara e escura.
-fn tray_icon_rgba(size: usize) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity(size * size * 4);
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f32 + 0.5) / size as f32 - 0.5;
-            let v = (y as f32 + 0.5) / size as f32 - 0.5;
-            let r = (u * u + v * v).sqrt();
-            let ang = v.atan2(u);
-            // Oito dentes: raio externo oscila com o ângulo.
-            let dente = (ang * 8.0).cos() > 0.25;
-            let externo = if dente { 0.48 } else { 0.38 };
-            let px: [u8; 4] = if r > externo || r < 0.14 {
-                [0, 0, 0, 0]
-            } else if r > externo - 0.045 || r < 0.185 {
-                [7, 24, 32, 255]
-            } else {
-                [0, 191, 166, 255]
-            };
-            rgba.extend_from_slice(&px);
-        }
-    }
-    rgba
+fn battery_history_path(nome: &str) -> std::path::PathBuf {
+    Settings::dir().join(nome)
 }
 
-fn set_start_with_windows(enabled: bool) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        if enabled {
-            let instalado = std::env::var_os("LOCALAPPDATA")
-                .map(|base| {
-                    std::path::PathBuf::from(base)
-                        .join("GearFree")
-                        .join("GearFree.exe")
-                })
-                .filter(|p| p.exists());
-            if let Ok(exe) = instalado.map(Ok).unwrap_or_else(std::env::current_exe) {
-                let value = format!("\"{}\" --minimized", exe.to_string_lossy());
-                let _ = std::process::Command::new("reg")
-                    .args([
-                        "add",
-                        "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                        "/v",
-                        "GearFree",
-                        "/t",
-                        "REG_SZ",
-                        "/d",
-                        &value,
-                        "/f",
-                    ])
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .output();
+fn load_battery_history(nome: &str) -> Vec<(u64, u8, bool)> {
+    // Pasta nova primeiro, antiga do GearFree como reserva da
+    // renomeação, para a previsão aprendida não recomeçar do zero.
+    for caminho in [
+        battery_history_path(nome),
+        Settings::dir_antiga().join(nome),
+    ] {
+        if let Ok(texto) = std::fs::read_to_string(&caminho) {
+            if let Ok(historico) = serde_json::from_str(&texto) {
+                return historico;
             }
-        } else {
-            let _ = std::process::Command::new("reg")
-                .args([
-                    "delete",
-                    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                    "/v",
-                    "GearFree",
-                    "/f",
-                ])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
         }
     }
-    #[cfg(not(windows))]
-    let _ = enabled;
-}
-
-fn battery_history_path() -> std::path::PathBuf {
-    Settings::path().with_file_name("battery-history.json")
-}
-
-fn load_battery_history() -> Vec<(u64, u8, bool)> {
-    std::fs::read_to_string(battery_history_path())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    Vec::new()
 }
 
 fn now_secs() -> u64 {
@@ -2353,7 +6077,9 @@ fn now_secs() -> u64 {
 
 /// Registra a bateria para aprender o desgaste real deste mouse:
 /// amostras com hora, percentual e se estava no cabo (carregando).
-fn record_battery(st: &mut GearFree) {
+/// Só leitura nova entra; valor mantido de leitura antiga nunca
+/// vira amostra nova.
+fn record_battery(st: &mut Perin) {
     let Some(b) = st.mouse.battery else { return };
     let cable = st.charging();
     let now = now_secs();
@@ -2370,7 +6096,7 @@ fn record_battery(st: &mut GearFree) {
         st.battery_history.drain(..excess);
     }
     if let Ok(text) = serde_json::to_string(&st.battery_history) {
-        let path = battery_history_path();
+        let path = battery_history_path("battery-history.json");
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -2378,21 +6104,26 @@ fn record_battery(st: &mut GearFree) {
     }
 }
 
-/// Previsão a partir do padrão real de descarga: soma as quedas de
-/// bateria fora do cabo e divide pelas horas observadas, com peso
-/// maior para as quedas recentes. Sem dados suficientes, usa a
-/// medição pública a 1000 Hz (cerca de 60 h) e avisa que aprende.
-fn battery_forecast(st: &GearFree, battery: u8) -> String {
-    // No cabo, o mouse está carregando: previsão até 100% pela
-    // velocidade de carga real aprendida das amostras no cabo.
-    if st.charging() {
+/// Previsão aprendida genérica por aparelho, com histórico
+/// próprio: soma as quedas fora do cabo e divide pelas horas
+/// observadas, com peso maior para as recentes; carregando, usa
+/// a velocidade de carga real aprendida. Sem dados suficientes,
+/// reserva rotulada como aprendendo, nunca fator fixo fingindo
+/// leitura. Aparelho com dock não chama esta função.
+fn battery_forecast(
+    history: &[(u64, u8, bool)],
+    charging: bool,
+    battery: u8,
+    fallback_hours_per_percent: f64,
+) -> String {
+    if charging {
         if battery >= 100 {
             return t("carga completa").to_string();
         }
         let mut weighted_gain = 0.0f64;
         let mut weighted_hours = 0.0f64;
         let now = now_secs();
-        for pair in st.battery_history.windows(2) {
+        for pair in history.windows(2) {
             let (t1, b1, cable1) = pair[0];
             let (t2, b2, cable2) = pair[1];
             if !cable1 || !cable2 || b2 <= b1 {
@@ -2415,8 +6146,6 @@ fn battery_forecast(st: &GearFree, battery: u8) -> String {
                 return tf("carregando, 100% em cerca de {}", &[&format_hours(hours)]);
             }
         }
-        // Reserva honesta: especificação de carga de 3 a 5 horas,
-        // meio do caminho, rotulada como aprendendo.
         let hours = remaining / 25.0;
         return tf(
             "carregando, 100% em cerca de {}, aprendendo",
@@ -2426,7 +6155,7 @@ fn battery_forecast(st: &GearFree, battery: u8) -> String {
     let mut weighted_drop = 0.0f64;
     let mut weighted_hours = 0.0f64;
     let now = now_secs();
-    for pair in st.battery_history.windows(2) {
+    for pair in history.windows(2) {
         let (t1, b1, cable1) = pair[0];
         let (t2, b2, cable2) = pair[1];
         if cable1 || cable2 || b2 >= b1 {
@@ -2453,7 +6182,7 @@ fn battery_forecast(st: &GearFree, battery: u8) -> String {
     }
     tf(
         "cerca de {} h, aprendendo seu uso",
-        &[&((battery as f32 * 0.60).round() as u32).to_string()],
+        &[&((battery as f64 * fallback_hours_per_percent).round() as u32).to_string()],
     )
 }
 
@@ -2468,5 +6197,1041 @@ fn format_hours(hours: f64) -> String {
         } else {
             format!("{h} h {min} min")
         }
+    }
+}
+
+// ----------------------------------------------------------------
+// Hora local sem biblioteca de data: GetLocalTime no Windows e
+// conversão civil para o resto, com o fuso estimado pela
+// diferença entre a hora local de agora e o relógio unix.
+// ----------------------------------------------------------------
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = ((month + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { y + 1 } else { y }, month, day)
+}
+
+#[allow(clippy::needless_return)]
+fn relogio_local() -> k86::ScreenClock {
+    #[cfg(windows)]
+    {
+        let mut campos = [0u16; 8];
+        unsafe { win::GetLocalTime(campos.as_mut_ptr()) };
+        return k86::ScreenClock {
+            year: campos[0],
+            month: campos[1] as u8,
+            day: campos[3] as u8,
+            hour: campos[4] as u8,
+            minute: campos[5] as u8,
+            second: campos[6] as u8,
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        let agora = now_secs() as i64;
+        let (ano, mes, dia) = civil_from_days(agora.div_euclid(86400));
+        let resto = agora.rem_euclid(86400);
+        k86::ScreenClock {
+            year: ano as u16,
+            month: mes as u8,
+            day: dia as u8,
+            hour: (resto / 3600) as u8,
+            minute: ((resto % 3600) / 60) as u8,
+            second: (resto % 60) as u8,
+        }
+    }
+}
+
+fn fuso_offset_secs() -> i64 {
+    let local = relogio_local();
+    let dias = days_from_civil(local.year as i64, local.month as u32, local.day as u32);
+    let local_como_unix =
+        dias * 86400 + local.hour as i64 * 3600 + local.minute as i64 * 60 + local.second as i64;
+    local_como_unix - now_secs() as i64
+}
+
+/// Hora local HH:MM de um instante unix, para a última leitura
+/// de bateria na tela e no tooltip da bandeja.
+fn hora_local(secs: u64) -> String {
+    if secs == 0 {
+        return "--:--".into();
+    }
+    let local = secs as i64 + fuso_offset_secs();
+    let resto = local.rem_euclid(86400);
+    format!("{:02}:{:02}", resto / 3600, (resto % 3600) / 60)
+}
+
+/// Estatísticas do PC para a tela TFT: memória, disco do sistema,
+/// CPU medida em 400 ms e rede pelo netstat. Temperatura sem
+/// leitura confiável nesta versão vai zero, sem inventar.
+#[allow(clippy::needless_return)]
+fn estatisticas_pc() -> k86::ScreenStats {
+    #[cfg(windows)]
+    {
+        // Memória: MEMORYSTATUSEX, total no offset 8 e disponível
+        // no 16, em bytes.
+        let mut memoria = [0u8; 64];
+        memoria[0..4].copy_from_slice(&64u32.to_le_bytes());
+        let (mem_total_gb, mem_usada_gb) =
+            if unsafe { win::GlobalMemoryStatusEx(memoria.as_mut_ptr()) } != 0 {
+                let total = u64::from_le_bytes(memoria[8..16].try_into().unwrap_or([0; 8]));
+                let livre = u64::from_le_bytes(memoria[16..24].try_into().unwrap_or([0; 8]));
+                let gb = 1024 * 1024 * 1024;
+                (
+                    (total / gb) as u16,
+                    (total.saturating_sub(livre) / gb) as u16,
+                )
+            } else {
+                (0, 0)
+            };
+        // Disco do sistema.
+        let raiz = wide("C:\\");
+        let mut livre = 0u64;
+        let mut total = 0u64;
+        let mut total_livre = 0u64;
+        let (disco_livre_gb, disco_total_gb) = if unsafe {
+            win::GetDiskFreeSpaceExW(raiz.as_ptr(), &mut livre, &mut total, &mut total_livre)
+        } != 0
+        {
+            let gb = 1024 * 1024 * 1024;
+            ((livre / gb) as u16, (total / gb) as u16)
+        } else {
+            (0, 0)
+        };
+        // CPU: tempos do sistema em duas leituras.
+        let cpu_percent = {
+            let (mut idle1, mut kernel1, mut user1) = (0u64, 0u64, 0u64);
+            let (mut idle2, mut kernel2, mut user2) = (0u64, 0u64, 0u64);
+            unsafe { win::GetSystemTimes(&mut idle1, &mut kernel1, &mut user1) };
+            std::thread::sleep(Duration::from_millis(400));
+            unsafe { win::GetSystemTimes(&mut idle2, &mut kernel2, &mut user2) };
+            let total_delta = (kernel2 - kernel1) + (user2 - user1);
+            let idle_delta = idle2 - idle1;
+            ((total_delta - idle_delta) * 100)
+                .checked_div(total_delta)
+                .unwrap_or(0)
+                .min(100) as u8
+        };
+        // Rede: netstat -e traz bytes recebidos e enviados desde
+        // o início do Windows, na primeira linha com dois números
+        // grandes, em qualquer idioma.
+        let (rede_enviada_gb, rede_recebida_gb) = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let saida = std::process::Command::new("netstat")
+                .arg("-e")
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                .unwrap_or_default();
+            let mut par = (0u16, 0u16);
+            for linha in saida.lines() {
+                let numeros: Vec<u64> = linha
+                    .split_whitespace()
+                    .filter_map(|parte| parte.parse::<u64>().ok())
+                    .collect();
+                if numeros.len() >= 2 && numeros[0] > 1_000_000 {
+                    let gb = 1024 * 1024 * 1024;
+                    par = ((numeros[1] / gb) as u16, (numeros[0] / gb) as u16);
+                    break;
+                }
+            }
+            par
+        };
+        return k86::ScreenStats {
+            disk_free_gb: disco_livre_gb,
+            disk_total_gb: disco_total_gb,
+            memory_used_gb: mem_usada_gb,
+            memory_total_gb: mem_total_gb,
+            cpu_percent,
+            cpu_temp_c: 0,
+            network_sent_gb: rede_enviada_gb,
+            network_received_gb: rede_recebida_gb,
+        };
+    }
+    #[cfg(not(windows))]
+    {
+        k86::ScreenStats {
+            disk_free_gb: 0,
+            disk_total_gb: 0,
+            memory_used_gb: 0,
+            memory_total_gb: 0,
+            cpu_percent: 0,
+            cpu_temp_c: 0,
+            network_sent_gb: 0,
+            network_received_gb: 0,
+        }
+    }
+}
+
+// ----------------------------------------------------------------
+// Imagem para a tela TFT sem biblioteca nova: decodificadores
+// próprios de PNG, GIF e BMP, corte central e redução para
+// 240 por 135 em RGB565 big-endian por coluna, como a API do
+// k86.rs pede. JPG fica honesto como não suportado até entrar
+// uma biblioteca de imagem no projeto.
+// ----------------------------------------------------------------
+
+struct QuadroDecodificado {
+    width: usize,
+    height: usize,
+    rgba: Vec<u8>,
+    delay_ms: u16,
+}
+
+fn quadros_para_tela(bytes: &[u8]) -> Result<(Vec<k86::ScreenFrame>, u8), String> {
+    let quadros = decodificar_imagem(bytes)?;
+    if quadros.is_empty() {
+        return Err("nenhum quadro na imagem".into());
+    }
+    // Atraso entre quadros em centésimos, o byte cru do
+    // protocolo, a partir do atraso do GIF quando houver.
+    let atraso_ms = quadros
+        .iter()
+        .map(|q| q.delay_ms)
+        .find(|d| *d > 0)
+        .unwrap_or(100);
+    let frame_delay = (atraso_ms / 10).clamp(1, 255) as u8;
+    let frames = quadros.iter().take(48).map(quadro_para_tela).collect();
+    Ok((frames, frame_delay))
+}
+
+fn quadro_para_tela(quadro: &QuadroDecodificado) -> k86::ScreenFrame {
+    let destino_w = k86::SCREEN_WIDTH as usize;
+    let destino_h = k86::SCREEN_HEIGHT as usize;
+    // Corte central na proporção da tela, depois redução por
+    // vizinho mais próximo.
+    let escala =
+        (destino_w as f32 / quadro.width as f32).max(destino_h as f32 / quadro.height as f32);
+    let corte_w = (destino_w as f32 / escala).min(quadro.width as f32);
+    let corte_h = (destino_h as f32 / escala).min(quadro.height as f32);
+    let origem_x = (quadro.width as f32 - corte_w) / 2.0;
+    let origem_y = (quadro.height as f32 - corte_h) / 2.0;
+    let mut rgb565 = Vec::with_capacity(destino_w * destino_h * 2);
+    // Ordem por coluna: x por fora, y por dentro.
+    for x in 0..destino_w {
+        for y in 0..destino_h {
+            let sx = (origem_x + (x as f32 + 0.5) * corte_w / destino_w as f32) as usize;
+            let sy = (origem_y + (y as f32 + 0.5) * corte_h / destino_h as f32) as usize;
+            let sx = sx.min(quadro.width - 1);
+            let sy = sy.min(quadro.height - 1);
+            let i = (sy * quadro.width + sx) * 4;
+            let (r, g, b) = (quadro.rgba[i], quadro.rgba[i + 1], quadro.rgba[i + 2]);
+            let valor: u16 =
+                (((r >> 3) as u16) << 11) | (((g >> 2) as u16) << 5) | ((b >> 3) as u16);
+            rgb565.extend_from_slice(&valor.to_be_bytes());
+        }
+    }
+    k86::ScreenFrame {
+        width: k86::SCREEN_WIDTH,
+        height: k86::SCREEN_HEIGHT,
+        rgb565_be_col_major: rgb565,
+    }
+}
+
+fn decodificar_imagem(bytes: &[u8]) -> Result<Vec<QuadroDecodificado>, String> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        decodificar_png(bytes).map(|q| vec![q])
+    } else if bytes.starts_with(b"GIF8") {
+        decodificar_gif(bytes)
+    } else if bytes.starts_with(b"BM") {
+        decodificar_bmp(bytes).map(|q| vec![q])
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        Err("JPG ainda não entra: converta para PNG ou GIF".into())
+    } else {
+        Err("formato de imagem não reconhecido".into())
+    }
+}
+
+// --- Inflate (DEFLATE, RFC 1951) para o PNG ---
+
+struct BitReader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    bit: u32,
+}
+
+impl<'a> BitReader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            pos: 0,
+            bit: 0,
+        }
+    }
+
+    fn bits(&mut self, count: u32) -> Result<u32, String> {
+        let mut valor = 0u32;
+        for i in 0..count {
+            if self.pos >= self.bytes.len() {
+                return Err("dados comprimidos truncados".into());
+            }
+            let bit = (self.bytes[self.pos] >> self.bit) & 1;
+            valor |= (bit as u32) << i;
+            self.bit += 1;
+            if self.bit == 8 {
+                self.bit = 0;
+                self.pos += 1;
+            }
+        }
+        Ok(valor)
+    }
+
+    fn align_byte(&mut self) {
+        if self.bit > 0 {
+            self.bit = 0;
+            self.pos += 1;
+        }
+    }
+}
+
+struct Huffman {
+    // Contagem por comprimento e símbolos ordenados, decodificação
+    // canônica simples, suficiente para imagem de tela.
+    counts: [u16; 16],
+    symbols: Vec<u16>,
+}
+
+impl Huffman {
+    fn new(lengths: &[u8]) -> Self {
+        let mut counts = [0u16; 16];
+        for &len in lengths {
+            if len > 0 {
+                counts[len as usize] += 1;
+            }
+        }
+        let mut offsets = [0u16; 16];
+        for len in 1..15 {
+            offsets[len + 1] = offsets[len] + counts[len];
+        }
+        let mut symbols = vec![0u16; lengths.iter().filter(|l| **l > 0).count()];
+        for (simbolo, &len) in lengths.iter().enumerate() {
+            if len > 0 {
+                symbols[offsets[len as usize] as usize] = simbolo as u16;
+                offsets[len as usize] += 1;
+            }
+        }
+        Self { counts, symbols }
+    }
+
+    fn decode(&self, reader: &mut BitReader) -> Result<u16, String> {
+        let mut code: i32 = 0;
+        let mut first: i32 = 0;
+        let mut index: i32 = 0;
+        for len in 1..16 {
+            code |= reader.bits(1)? as i32;
+            let count = self.counts[len] as i32;
+            if code - first < count {
+                return Ok(self.symbols[(index + (code - first)) as usize]);
+            }
+            index += count;
+            first = (first + count) << 1;
+            code <<= 1;
+        }
+        Err("código Huffman inválido".into())
+    }
+}
+
+fn inflate(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    // Zlib: 2 bytes de cabeçalho e Adler no fim, que não
+    // conferimos; o DEFLATE começa no terceiro byte.
+    let dados = if bytes.len() > 2 && bytes[0] & 0x0F == 8 {
+        &bytes[2..]
+    } else {
+        bytes
+    };
+    let mut reader = BitReader::new(dados);
+    let mut saida: Vec<u8> = Vec::new();
+    const LENGTH_BASE: [u16; 29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
+        131, 163, 195, 227, 258,
+    ];
+    const LENGTH_EXTRA: [u32; 29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+    ];
+    const DIST_BASE: [u16; 30] = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537,
+        2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+    ];
+    const DIST_EXTRA: [u32; 30] = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12,
+        13, 13,
+    ];
+    loop {
+        let ultimo = reader.bits(1)?;
+        let tipo = reader.bits(2)?;
+        match tipo {
+            0 => {
+                reader.align_byte();
+                if reader.pos + 4 > dados.len() {
+                    return Err("bloco guardado truncado".into());
+                }
+                let len = u16::from_le_bytes([dados[reader.pos], dados[reader.pos + 1]]) as usize;
+                reader.pos += 4;
+                if reader.pos + len > dados.len() {
+                    return Err("bloco guardado truncado".into());
+                }
+                saida.extend_from_slice(&dados[reader.pos..reader.pos + len]);
+                reader.pos += len;
+            }
+            1 | 2 => {
+                let (lit, dist) = if tipo == 1 {
+                    let mut lit_lengths = [0u8; 288];
+                    for (i, len) in lit_lengths.iter_mut().enumerate() {
+                        *len = match i {
+                            0..=143 => 8,
+                            144..=255 => 9,
+                            256..=279 => 7,
+                            _ => 8,
+                        };
+                    }
+                    (Huffman::new(&lit_lengths), Huffman::new(&[5u8; 30]))
+                } else {
+                    let hlit = reader.bits(5)? as usize + 257;
+                    let hdist = reader.bits(5)? as usize + 1;
+                    let hclen = reader.bits(4)? as usize + 4;
+                    const ORDEM: [usize; 19] = [
+                        16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
+                    ];
+                    let mut code_lengths = [0u8; 19];
+                    for i in 0..hclen {
+                        code_lengths[ORDEM[i]] = reader.bits(3)? as u8;
+                    }
+                    let code_huffman = Huffman::new(&code_lengths);
+                    let total = hlit + hdist;
+                    let mut lengths = vec![0u8; total];
+                    let mut i = 0;
+                    while i < total {
+                        let simbolo = code_huffman.decode(&mut reader)?;
+                        match simbolo {
+                            0..=15 => {
+                                lengths[i] = simbolo as u8;
+                                i += 1;
+                            }
+                            16 => {
+                                if i == 0 {
+                                    return Err("repetição sem anterior".into());
+                                }
+                                let anterior = lengths[i - 1];
+                                let repete = reader.bits(2)? as usize + 3;
+                                for _ in 0..repete {
+                                    if i >= total {
+                                        return Err("comprimentos demais".into());
+                                    }
+                                    lengths[i] = anterior;
+                                    i += 1;
+                                }
+                            }
+                            17 => {
+                                let repete = reader.bits(3)? as usize + 3;
+                                i += repete;
+                            }
+                            18 => {
+                                let repete = reader.bits(7)? as usize + 11;
+                                i += repete;
+                            }
+                            _ => return Err("símbolo de comprimento inválido".into()),
+                        }
+                    }
+                    if i > total {
+                        return Err("comprimentos demais".into());
+                    }
+                    (
+                        Huffman::new(&lengths[..hlit]),
+                        Huffman::new(&lengths[hlit..]),
+                    )
+                };
+                loop {
+                    let simbolo = lit.decode(&mut reader)?;
+                    match simbolo {
+                        0..=255 => saida.push(simbolo as u8),
+                        256 => break,
+                        257..=285 => {
+                            let indice = (simbolo - 257) as usize;
+                            let comprimento = LENGTH_BASE[indice] as usize
+                                + reader.bits(LENGTH_EXTRA[indice])? as usize;
+                            let dist_simbolo = dist.decode(&mut reader)? as usize;
+                            if dist_simbolo >= 30 {
+                                return Err("distância inválida".into());
+                            }
+                            let distancia = DIST_BASE[dist_simbolo] as usize
+                                + reader.bits(DIST_EXTRA[dist_simbolo])? as usize;
+                            if distancia > saida.len() {
+                                return Err("distância além da saída".into());
+                            }
+                            let inicio = saida.len() - distancia;
+                            for k in 0..comprimento {
+                                let byte = saida[inicio + k];
+                                saida.push(byte);
+                            }
+                        }
+                        _ => return Err("símbolo literal inválido".into()),
+                    }
+                }
+            }
+            _ => return Err("tipo de bloco DEFLATE inválido".into()),
+        }
+        if ultimo == 1 {
+            break;
+        }
+    }
+    Ok(saida)
+}
+
+fn decodificar_png(bytes: &[u8]) -> Result<QuadroDecodificado, String> {
+    let mut pos = 8usize;
+    let mut width = 0usize;
+    let mut height = 0usize;
+    let mut bit_depth = 8u8;
+    let mut color_type = 6u8;
+    let mut interlace = 0u8;
+    let mut palette: Vec<(u8, u8, u8)> = Vec::new();
+    let mut idat: Vec<u8> = Vec::new();
+    while pos + 8 <= bytes.len() {
+        let len = u32::from_be_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
+        let kind = &bytes[pos + 4..pos + 8];
+        let data_start = pos + 8;
+        let data_end = (data_start + len).min(bytes.len());
+        let data = &bytes[data_start..data_end];
+        match kind {
+            b"IHDR" if data.len() >= 13 => {
+                width = u32::from_be_bytes(data[0..4].try_into().unwrap()) as usize;
+                height = u32::from_be_bytes(data[4..8].try_into().unwrap()) as usize;
+                bit_depth = data[8];
+                color_type = data[9];
+                interlace = data[12];
+            }
+            b"PLTE" => {
+                for trio in data.as_chunks::<3>().0 {
+                    palette.push((trio[0], trio[1], trio[2]));
+                }
+            }
+            b"IDAT" => idat.extend_from_slice(data),
+            b"IEND" => break,
+            _ => {}
+        }
+        pos = data_end + 4;
+    }
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err("PNG com tamanho fora do aceito".into());
+    }
+    if interlace != 0 {
+        return Err("PNG entrelaçado ainda não entra: salve sem entrelaçar".into());
+    }
+    let canais = match color_type {
+        0 => 1,
+        2 => 3,
+        3 => 1,
+        4 => 2,
+        6 => 4,
+        _ => return Err("tipo de cor PNG não suportado".into()),
+    };
+    let bruto = inflate(&idat)?;
+    // Bytes por pixel para o filtro, no mínimo 1.
+    let bpp = ((canais * bit_depth as usize) / 8).max(1);
+    let linha_bytes = (width * canais * bit_depth as usize).div_ceil(8);
+    if bruto.len() < height * (linha_bytes + 1) {
+        return Err("PNG truncado".into());
+    }
+    let mut linhas: Vec<u8> = Vec::with_capacity(height * linha_bytes);
+    for y in 0..height {
+        let inicio = y * (linha_bytes + 1);
+        let filtro = bruto[inicio];
+        let linha = &bruto[inicio + 1..inicio + 1 + linha_bytes];
+        let anterior_inicio = linhas.len().saturating_sub(linha_bytes);
+        for x in 0..linha_bytes {
+            let esquerda = if x >= bpp {
+                linhas[linhas.len() - bpp]
+            } else {
+                0
+            };
+            let acima = if y > 0 {
+                linhas[anterior_inicio + x]
+            } else {
+                0
+            };
+            let acima_esquerda = if y > 0 && x >= bpp {
+                linhas[anterior_inicio + x - bpp]
+            } else {
+                0
+            };
+            let valor = match filtro {
+                0 => linha[x],
+                1 => linha[x].wrapping_add(esquerda),
+                2 => linha[x].wrapping_add(acima),
+                3 => linha[x].wrapping_add(((esquerda as u16 + acima as u16) / 2) as u8),
+                4 => {
+                    let p = esquerda as i32 + acima as i32 - acima_esquerda as i32;
+                    let pa = (p - esquerda as i32).abs();
+                    let pb = (p - acima as i32).abs();
+                    let pc = (p - acima_esquerda as i32).abs();
+                    let preditor = if pa <= pb && pa <= pc {
+                        esquerda
+                    } else if pb <= pc {
+                        acima
+                    } else {
+                        acima_esquerda
+                    };
+                    linha[x].wrapping_add(preditor)
+                }
+                _ => return Err("filtro PNG inválido".into()),
+            };
+            linhas.push(valor);
+        }
+    }
+    let amostra = |x: usize, y: usize, canal: usize| -> u8 {
+        // Amostra de 8 bits, ou byte alto da de 16, ou índice
+        // empacotado de 1, 2 ou 4 bits.
+        match bit_depth {
+            16 => {
+                let i = y * linha_bytes + (x * canais + canal) * 2;
+                linhas.get(i).copied().unwrap_or(0)
+            }
+            8 => {
+                let i = y * linha_bytes + x * canais + canal;
+                linhas.get(i).copied().unwrap_or(0)
+            }
+            1 | 2 | 4 => {
+                let bits_por_pixel = bit_depth as usize;
+                let bit_pos = x * bits_por_pixel;
+                let byte = linhas[y * linha_bytes + bit_pos / 8];
+                let deslocamento = 8 - bits_por_pixel - (bit_pos % 8);
+                let mascara = ((1u16 << bits_por_pixel) - 1) as u8;
+                (byte >> deslocamento) & mascara
+            }
+            _ => 0,
+        }
+    };
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let (r, g, b, a) = match color_type {
+                0 => {
+                    let cinza = amostra(x, y, 0);
+                    let cinza = if bit_depth < 8 {
+                        cinza * (255 / ((1u16 << bit_depth) - 1) as u8)
+                    } else {
+                        cinza
+                    };
+                    (cinza, cinza, cinza, 255)
+                }
+                2 => (amostra(x, y, 0), amostra(x, y, 1), amostra(x, y, 2), 255),
+                3 => {
+                    let indice = amostra(x, y, 0) as usize;
+                    let (r, g, b) = palette.get(indice).copied().unwrap_or((0, 0, 0));
+                    (r, g, b, 255)
+                }
+                4 => {
+                    let cinza = amostra(x, y, 0);
+                    (cinza, cinza, cinza, amostra(x, y, 1))
+                }
+                _ => (
+                    amostra(x, y, 0),
+                    amostra(x, y, 1),
+                    amostra(x, y, 2),
+                    amostra(x, y, 3),
+                ),
+            };
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    Ok(QuadroDecodificado {
+        width,
+        height,
+        rgba,
+        delay_ms: 0,
+    })
+}
+
+// --- GIF com LZW ---
+
+fn gif_lzw(dados: &[u8], min_code: u8, esperado: usize) -> Result<Vec<u8>, String> {
+    let clear = 1u16 << min_code;
+    let eoi = clear + 1;
+    let mut reader = BitReader::new(dados);
+    let mut tabela: Vec<Vec<u8>> = Vec::new();
+    let reiniciar = |tabela: &mut Vec<Vec<u8>>| {
+        tabela.clear();
+        for i in 0..clear {
+            tabela.push(vec![i as u8]);
+        }
+        tabela.push(Vec::new()); // clear
+        tabela.push(Vec::new()); // eoi
+    };
+    reiniciar(&mut tabela);
+    let mut code_size = min_code as u32 + 1;
+    let mut anterior: Option<Vec<u8>> = None;
+    let mut saida: Vec<u8> = Vec::with_capacity(esperado);
+    while let Ok(codigo) = reader.bits(code_size) {
+        let codigo = codigo as u16;
+        if codigo == clear {
+            reiniciar(&mut tabela);
+            code_size = min_code as u32 + 1;
+            anterior = None;
+            continue;
+        }
+        if codigo == eoi {
+            break;
+        }
+        let entrada: Vec<u8> = if (codigo as usize) < tabela.len() {
+            tabela[codigo as usize].clone()
+        } else if codigo as usize == tabela.len() {
+            match &anterior {
+                Some(anterior) => {
+                    let mut entrada = anterior.clone();
+                    entrada.push(anterior[0]);
+                    entrada
+                }
+                None => return Err("LZW do GIF inválido".into()),
+            }
+        } else {
+            return Err("LZW do GIF inválido".into());
+        };
+        saida.extend_from_slice(&entrada);
+        if let Some(anterior) = &anterior {
+            let mut nova = anterior.clone();
+            nova.push(entrada[0]);
+            tabela.push(nova);
+            if tabela.len() == (1usize << code_size) && code_size < 12 {
+                code_size += 1;
+            }
+        }
+        anterior = Some(entrada);
+        if saida.len() >= esperado {
+            break;
+        }
+    }
+    Ok(saida)
+}
+
+fn decodificar_gif(bytes: &[u8]) -> Result<Vec<QuadroDecodificado>, String> {
+    if bytes.len() < 13 {
+        return Err("GIF truncado".into());
+    }
+    let width = u16::from_le_bytes([bytes[6], bytes[7]]) as usize;
+    let height = u16::from_le_bytes([bytes[8], bytes[9]]) as usize;
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err("GIF com tamanho fora do aceito".into());
+    }
+    let packed = bytes[10];
+    let mut pos = 13usize;
+    let mut paleta_global: Vec<(u8, u8, u8)> = Vec::new();
+    if packed & 0x80 != 0 {
+        let tamanho = 1usize << ((packed & 0x07) + 1);
+        for i in 0..tamanho {
+            let base = pos + i * 3;
+            if base + 2 < bytes.len() {
+                paleta_global.push((bytes[base], bytes[base + 1], bytes[base + 2]));
+            }
+        }
+        pos += tamanho * 3;
+    }
+    let mut tela = vec![0u8; width * height * 4];
+    let mut quadros = Vec::new();
+    let mut atraso_ms = 100u16;
+    let mut transparente: Option<u8> = None;
+    let mut descarte = 0u8;
+    let ler_blocos = |bytes: &[u8], pos: &mut usize| -> Vec<u8> {
+        let mut dados = Vec::new();
+        loop {
+            if *pos >= bytes.len() {
+                break;
+            }
+            let tamanho = bytes[*pos] as usize;
+            *pos += 1;
+            if tamanho == 0 {
+                break;
+            }
+            let fim = (*pos + tamanho).min(bytes.len());
+            dados.extend_from_slice(&bytes[*pos..fim]);
+            *pos = fim;
+        }
+        dados
+    };
+    while pos < bytes.len() {
+        match bytes[pos] {
+            0x3B => break,
+            0x21 => {
+                // Extensão: rótulo e blocos.
+                if pos + 1 >= bytes.len() {
+                    break;
+                }
+                let rotulo = bytes[pos + 1];
+                pos += 2;
+                let blocos = ler_blocos(bytes, &mut pos);
+                if rotulo == 0xF9 && blocos.len() >= 4 {
+                    descarte = (blocos[0] >> 2) & 0x07;
+                    atraso_ms = u16::from_le_bytes([blocos[1], blocos[2]]) * 10;
+                    transparente = if blocos[0] & 1 != 0 {
+                        Some(blocos[3])
+                    } else {
+                        None
+                    };
+                }
+            }
+            0x2C => {
+                if pos + 9 >= bytes.len() {
+                    break;
+                }
+                let esquerda = u16::from_le_bytes([bytes[pos + 1], bytes[pos + 2]]) as usize;
+                let topo = u16::from_le_bytes([bytes[pos + 3], bytes[pos + 4]]) as usize;
+                let largura = u16::from_le_bytes([bytes[pos + 5], bytes[pos + 6]]) as usize;
+                let altura = u16::from_le_bytes([bytes[pos + 7], bytes[pos + 8]]) as usize;
+                let packed_imagem = bytes[pos + 9];
+                pos += 10;
+                let mut paleta = paleta_global.clone();
+                if packed_imagem & 0x80 != 0 {
+                    let tamanho = 1usize << ((packed_imagem & 0x07) + 1);
+                    paleta.clear();
+                    for i in 0..tamanho {
+                        let base = pos + i * 3;
+                        if base + 2 < bytes.len() {
+                            paleta.push((bytes[base], bytes[base + 1], bytes[base + 2]));
+                        }
+                    }
+                    pos += tamanho * 3;
+                }
+                if pos >= bytes.len() {
+                    break;
+                }
+                let min_code = bytes[pos];
+                pos += 1;
+                let dados = ler_blocos(bytes, &mut pos);
+                let indices = gif_lzw(&dados, min_code, largura * altura)?;
+                let entrelacado = packed_imagem & 0x40 != 0;
+                let ordem_linhas: Vec<usize> = if entrelacado {
+                    let mut ordem = Vec::with_capacity(altura);
+                    for (inicio, passo) in [(0, 8), (4, 8), (2, 4), (1, 2)] {
+                        let mut y = inicio;
+                        while y < altura {
+                            ordem.push(y);
+                            y += passo;
+                        }
+                    }
+                    ordem
+                } else {
+                    (0..altura).collect()
+                };
+                let tela_antes = tela.clone();
+                for (linha_origem, &y) in ordem_linhas.iter().enumerate() {
+                    for x in 0..largura {
+                        let indice = indices
+                            .get(linha_origem * largura + x)
+                            .copied()
+                            .unwrap_or(0);
+                        if Some(indice) == transparente {
+                            continue;
+                        }
+                        let (r, g, b) = paleta.get(indice as usize).copied().unwrap_or((0, 0, 0));
+                        let destino_x = esquerda + x;
+                        let destino_y = topo + y;
+                        if destino_x < width && destino_y < height {
+                            let i = (destino_y * width + destino_x) * 4;
+                            tela[i..i + 4].copy_from_slice(&[r, g, b, 255]);
+                        }
+                    }
+                }
+                quadros.push(QuadroDecodificado {
+                    width,
+                    height,
+                    rgba: tela.clone(),
+                    delay_ms: atraso_ms.max(20),
+                });
+                if quadros.len() >= 48 {
+                    break;
+                }
+                // Descarte 2 limpa a área, 3 volta ao quadro
+                // anterior; o resto mantém a tela.
+                match descarte {
+                    2 => {
+                        for y in topo..(topo + altura).min(height) {
+                            for x in esquerda..(esquerda + largura).min(width) {
+                                let i = (y * width + x) * 4;
+                                tela[i..i + 4].copy_from_slice(&[0, 0, 0, 0]);
+                            }
+                        }
+                    }
+                    3 => tela = tela_antes,
+                    _ => {}
+                }
+                transparente = None;
+                descarte = 0;
+            }
+            _ => break,
+        }
+    }
+    if quadros.is_empty() {
+        return Err("GIF sem quadros".into());
+    }
+    Ok(quadros)
+}
+
+fn decodificar_bmp(bytes: &[u8]) -> Result<QuadroDecodificado, String> {
+    if bytes.len() < 54 {
+        return Err("BMP truncado".into());
+    }
+    let dados_inicio = u32::from_le_bytes(bytes[10..14].try_into().unwrap()) as usize;
+    let width = i32::from_le_bytes(bytes[18..22].try_into().unwrap());
+    let height_bruto = i32::from_le_bytes(bytes[22..26].try_into().unwrap());
+    let bpp = u16::from_le_bytes(bytes[28..30].try_into().unwrap());
+    if width <= 0 || height_bruto == 0 || !(bpp == 24 || bpp == 32) {
+        return Err("BMP fora do aceito: só 24 ou 32 bits sem compressão".into());
+    }
+    let width = width as usize;
+    let height = height_bruto.unsigned_abs() as usize;
+    let de_cima = height_bruto < 0;
+    let bytes_pixel = (bpp / 8) as usize;
+    let linha = (width * bytes_pixel).div_ceil(4) * 4;
+    let mut rgba = vec![0u8; width * height * 4];
+    for y in 0..height {
+        let linha_origem = if de_cima { y } else { height - 1 - y };
+        for x in 0..width {
+            let i = dados_inicio + linha_origem * linha + x * bytes_pixel;
+            if i + 2 >= bytes.len() {
+                return Err("BMP truncado".into());
+            }
+            let destino = (y * width + x) * 4;
+            rgba[destino] = bytes[i + 2];
+            rgba[destino + 1] = bytes[i + 1];
+            rgba[destino + 2] = bytes[i];
+            rgba[destino + 3] = if bytes_pixel == 4 { bytes[i + 3] } else { 255 };
+        }
+    }
+    Ok(QuadroDecodificado {
+        width,
+        height,
+        rgba,
+        delay_ms: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_antiga_sem_campos_novos_carrega_com_padroes() {
+        let settings: Settings = serde_json::from_str(r#"{"start_with_windows":true}"#).unwrap();
+        assert!(settings.start_with_windows);
+        assert!(settings.close_to_tray);
+        assert!(settings.low_battery_alert);
+        assert_eq!(settings.low_battery_threshold, 20);
+        assert_eq!(settings.language, "system");
+        assert_eq!(settings.tray_battery_mode, "all");
+        assert_eq!(settings.tray_device, "mouse");
+        assert!(settings.controller_use_dock);
+        assert!(settings.battery_forecast_enabled);
+        assert_eq!(settings.profile_names.len(), 3);
+    }
+
+    #[test]
+    fn config_vazia_e_padrao_inteiro() {
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.start_with_windows);
+        assert!(settings.close_to_tray);
+    }
+
+    #[test]
+    fn caminho_legado_temporario_reconhece_zip_e_temp() {
+        assert!(caminho_legado_temporario(
+            "\"C:\\Users\\x\\AppData\\Local\\Temp\\zip-123\\MouseFree.exe\" --minimized"
+        ));
+        assert!(caminho_legado_temporario(
+            "\"C:\\Users\\x\\Downloads\\GearFree.zip\\GearFree.exe\""
+        ));
+        assert!(!caminho_legado_temporario(
+            "\"C:\\Users\\x\\AppData\\Local\\Perin\\Perin.exe\" --minimized"
+        ));
+    }
+
+    #[test]
+    fn icone_bandeja_tem_tamanho_e_anel() {
+        let rgba = tray_battery_rgba(Device::Mouse, Some(72), false, 64);
+        assert_eq!(rgba.len(), 64 * 64 * 4);
+        // Canto transparente, topo do anel colorido em 72%.
+        assert_eq!(rgba[3], 0);
+        let topo = (2 * 64 + 32) * 4;
+        assert_eq!(&rgba[topo..topo + 3], &[0x35, 0xe0, 0xb0]);
+        let sem_leitura = tray_battery_rgba(Device::Keyboard, None, false, 64);
+        assert_eq!(sem_leitura.len(), 64 * 64 * 4);
+        let controle = tray_battery_rgba(Device::Controller, Some(10), true, 64);
+        assert_eq!(controle.len(), 64 * 64 * 4);
+    }
+
+    #[test]
+    fn inflate_bloco_guardado_e_fixo() {
+        // Zlib com bloco guardado de "Perin".
+        let mut zlib = vec![0x78, 0x01, 0x01, 5, 0, 0xFA, 0xFF];
+        zlib.extend_from_slice(b"Perin");
+        zlib.extend_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(inflate(&zlib).unwrap(), b"Perin");
+    }
+
+    #[test]
+    fn png_minimo_decodifica() {
+        // PNG 2x1 RGB, linha com filtro 0: vermelho e verde.
+        fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+            let mut out = Vec::new();
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out
+        }
+        let mut png = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&2u32.to_be_bytes());
+        ihdr.extend_from_slice(&1u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        png.extend(chunk(b"IHDR", &ihdr));
+        let bruto: [u8; 7] = [0, 255, 0, 0, 0, 255, 0];
+        let mut zlib = vec![0x78, 0x01, 0x01, 7, 0, 0xF8, 0xFF];
+        zlib.extend_from_slice(&bruto);
+        zlib.extend_from_slice(&[0, 0, 0, 0]);
+        png.extend(chunk(b"IDAT", &zlib));
+        png.extend(chunk(b"IEND", &[]));
+        let quadro = decodificar_png(&png).unwrap();
+        assert_eq!((quadro.width, quadro.height), (2, 1));
+        assert_eq!(&quadro.rgba[0..4], &[255, 0, 0, 255]);
+        assert_eq!(&quadro.rgba[4..8], &[0, 255, 0, 255]);
+        let (frames, _) = quadros_para_tela(&png).unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].rgb565_be_col_major.len(), 240 * 135 * 2);
+    }
+
+    #[test]
+    fn civil_ida_e_volta() {
+        for (ano, mes, dia) in [(2026, 12, 21), (1970, 1, 1), (2000, 2, 29)] {
+            assert_eq!(
+                civil_from_days(days_from_civil(ano, mes, dia)),
+                (ano, mes, dia)
+            );
+        }
+    }
+
+    #[test]
+    fn versao_nova_comparada() {
+        assert!(is_newer("2.0.0", "1.2.4"));
+        assert!(!is_newer("1.2.4", "1.2.4"));
+        assert!(!is_newer("1.2.3", "1.2.4"));
     }
 }

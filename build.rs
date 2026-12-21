@@ -1,6 +1,9 @@
 //! Recursos do executável Windows: manifesto de controles comuns
 //! versão 6, sem o qual o GPUI nem abre (TaskDialogIndirect só
-//! existe no comctl32 v6), e o ícone de engrenagem do GearFree.
+//! existe no comctl32 v6), o ícone de engrenagem do Perin e o
+//! VERSIONINFO com nome Perin, que aparece nas propriedades do
+//! Perin.exe. O bloco VERSIONINFO do caminho MinGW fica em
+//! manifest.rc; manter os dois iguais ao trocar a versão.
 //!
 //! Fontes Inter e ícone ficam no repositório em base64 texto e são
 //! gerados aqui, para o código subir inteiro sem binários soltos.
@@ -39,6 +42,47 @@ fn gerar(origem_b64: &str, destino: &std::path::Path) {
     println!("cargo:rerun-if-changed={origem_b64}");
     let texto = std::fs::read_to_string(origem_b64).expect("ler arquivo base64");
     std::fs::write(destino, decode_b64(&texto)).expect("gerar arquivo a partir do base64");
+}
+
+/// Bloco VERSIONINFO do Perin para o rc gerado no caminho MSVC,
+/// com a versão vinda do Cargo.toml. Só ASCII, para o rc.exe e o
+/// windres lerem igual. O mesmo bloco, com a versão escrita, fica
+/// em manifest.rc para o caminho MinGW.
+fn versioninfo_rc() -> String {
+    let versao = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.0.0".into());
+    let mut partes = versao.split('.');
+    let maior = partes.next().unwrap_or("2");
+    let menor = partes.next().unwrap_or("0");
+    let patch = partes.next().unwrap_or("0");
+    format!(
+        "1 VERSIONINFO\n\
+         FILEVERSION {maior},{menor},{patch},0\n\
+         PRODUCTVERSION {maior},{menor},{patch},0\n\
+         FILEFLAGSMASK 0x3fL\n\
+         FILEFLAGS 0x0L\n\
+         FILEOS 0x40004L\n\
+         FILETYPE 0x1L\n\
+         FILESUBTYPE 0x0L\n\
+         BEGIN\n\
+         BLOCK \"StringFileInfo\"\n\
+         BEGIN\n\
+         BLOCK \"040904b0\"\n\
+         BEGIN\n\
+         VALUE \"CompanyName\", \"Harley Nascimento\"\n\
+         VALUE \"FileDescription\", \"Perin, configurador de perifericos no PC\"\n\
+         VALUE \"FileVersion\", \"{versao}.0\"\n\
+         VALUE \"InternalName\", \"Perin\"\n\
+         VALUE \"OriginalFilename\", \"Perin.exe\"\n\
+         VALUE \"ProductName\", \"Perin\"\n\
+         VALUE \"ProductVersion\", \"{versao}.0\"\n\
+         END\n\
+         END\n\
+         BLOCK \"VarFileInfo\"\n\
+         BEGIN\n\
+         VALUE \"Translation\", 0x409, 1200\n\
+         END\n\
+         END\n"
+    )
 }
 
 fn main() {
@@ -80,8 +124,9 @@ fn main() {
         std::fs::write(
             &rc_icon,
             format!(
-                "1 ICON \"{}\"\n",
-                icone.display().to_string().replace('\\', "\\\\")
+                "1 ICON \"{}\"\n{}",
+                icone.display().to_string().replace('\\', "\\\\"),
+                versioninfo_rc()
             ),
         )
         .expect("gerar rc só com ícone");
