@@ -34,10 +34,6 @@ pub struct MouseState {
     /// mantém a última bateria conhecida, marcada como leitura
     /// antiga, e não registra o valor mantido como leitura nova.
     pub battery: Option<u8>,
-    /// Percentual lido pela identidade do cabo nesta rodada.
-    pub battery_cable: Option<u8>,
-    /// Percentual lido pela identidade do receptor nesta rodada.
-    pub battery_receiver: Option<u8>,
     /// Hora unix da leitura de bateria desta rodada. Zero quando
     /// nenhuma identidade leu, para a tela saber que o percentual
     /// mantido é antigo e qual era a hora dele.
@@ -57,8 +53,6 @@ impl Default for MouseState {
             connection: Connection::None,
             cable_present: false,
             battery: None,
-            battery_cable: None,
-            battery_receiver: None,
             last_read_secs: 0,
             charging_evidence: false,
             firmware: None,
@@ -611,7 +605,7 @@ fn refresh() -> MouseState {
             // Receptor presente e cabo presente: lê a identidade
             // também pelo cabo e prefere o percentual dele, porque
             // o do receptor pode ficar parado durante a carga.
-            // Os dois valores ficam guardados e no diagnóstico.
+            // Os dois valores vão para o diagnóstico e o escolhido para a tela.
             let battery_receiver = identity.as_ref().map(|i| i.0);
             let cable_identity = if cable_present {
                 read_cable_identity(&api, &mut diag)
@@ -637,8 +631,6 @@ fn refresh() -> MouseState {
                 connection: Connection::Receiver,
                 cable_present,
                 battery,
-                battery_cable,
-                battery_receiver,
                 last_read_secs: read_secs,
                 charging_evidence,
                 firmware: cable_identity
@@ -668,8 +660,6 @@ fn refresh() -> MouseState {
                 connection: Connection::Cable,
                 cable_present: true,
                 battery: Some(battery),
-                battery_cable: Some(battery),
-                battery_receiver: None,
                 last_read_secs: read_secs,
                 charging_evidence: true,
                 firmware: Some(firmware),

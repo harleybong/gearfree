@@ -60,6 +60,7 @@ pub enum Family {
 }
 
 impl Family {
+    #[cfg(test)]
     pub fn pid(self) -> u16 {
         match self {
             Family::Yc3121 => PID_YC3121,
@@ -250,6 +251,7 @@ pub fn decode_action(action: [u8; 4]) -> Action {
     }
 }
 
+#[cfg(test)]
 pub fn encode_action(action: Action) -> [u8; 4] {
     match action {
         Action::Disabled => action_disabled(),
@@ -373,7 +375,6 @@ pub enum Command {
     ReadMacro {
         index: u8,
     },
-    SetOptions(Options),
     SetSleep(Sleep),
     /// Debounce em milissegundos.
     SetDebounce(u8),
@@ -875,6 +876,7 @@ fn low_power_read_packet() -> Packet {
 /// flags sempre 0. YC3123: 09 00 fn anti-ghosting rapid trigger
 /// WASD. Sistema e baixo consumo da YC3123 não têm escrita
 /// documentada e não entram aqui.
+#[cfg(test)]
 fn options_write_packet(family: Family, merged: &Options) -> Packet {
     match family {
         Family::Yc3121 => {
@@ -1329,7 +1331,7 @@ fn wait_flash(dev: &HidDevice, family: Family) -> Result<(), String> {
 /// aparelho ou leitura estranha, e opcode da família errada não
 /// sai daqui.
 fn write_allowed(firmware_id: u32, pid_family: Family) -> bool {
-    Family::from_firmware_id(firmware_id) == Some(pid_family)
+    pid_family.expected_firmware_id() == firmware_id
 }
 
 /// Sessão aberta com o teclado identificado pelo 0x8F.
@@ -1808,127 +1810,6 @@ fn set_sleep(sleep: Sleep) -> OpOutcome {
         verified,
         echo_error,
     )
-}
-
-fn set_options(requested: Options) -> OpOutcome {
-    let session = match open_or_notice() {
-        Ok(session) => session,
-        Err(outcome) => return outcome,
-    };
-    if let Err(e) = session.check_write_allowed() {
-        return OpOutcome::fail(e);
-    }
-    // Ler, modificar e escrever: campo não pedido mantém o valor
-    // atual do aparelho. Sem leitura atual, nada é gravado.
-    let current = match read_options(&session) {
-        Ok(current) => current,
-        Err(e) => {
-            return OpOutcome::fail(format!(
-                "Não consegui ler as opções atuais antes de gravar, então não gravei nada: {e}"
-            ));
-        }
-    };
-    let mut merged = current;
-    let mut ignored: Vec<&str> = Vec::new();
-    let mut overlay =
-        |name: &'static str, wanted: Option<u8>, slot: &mut Option<u8>, writable: bool| {
-            if let Some(value) = wanted {
-                if writable {
-                    *slot = Some(value);
-                } else if *slot != Some(value) {
-                    ignored.push(name);
-                }
-            }
-        };
-    match session.family {
-        Family::Yc3121 => {
-            overlay("flags", requested.flags, &mut merged.flags, true);
-            overlay("fn", requested.fn_layer, &mut merged.fn_layer, true);
-            overlay("energia", requested.power, &mut merged.power, true);
-            overlay("sistema", requested.system_os, &mut merged.system_os, false);
-            overlay(
-                "anti-ghosting",
-                requested.anti_ghosting,
-                &mut merged.anti_ghosting,
-                false,
-            );
-            overlay(
-                "rapid trigger",
-                requested.rapid_trigger,
-                &mut merged.rapid_trigger,
-                false,
-            );
-            overlay("WASD", requested.wasd_swap, &mut merged.wasd_swap, false);
-        }
-        Family::Yc3123 => {
-            overlay("flags", requested.flags, &mut merged.flags, false);
-            overlay("fn", requested.fn_layer, &mut merged.fn_layer, true);
-            overlay("energia", requested.power, &mut merged.power, false);
-            overlay("sistema", requested.system_os, &mut merged.system_os, false);
-            overlay(
-                "anti-ghosting",
-                requested.anti_ghosting,
-                &mut merged.anti_ghosting,
-                true,
-            );
-            overlay(
-                "rapid trigger",
-                requested.rapid_trigger,
-                &mut merged.rapid_trigger,
-                true,
-            );
-            overlay("WASD", requested.wasd_swap, &mut merged.wasd_swap, true);
-        }
-    }
-    if let Some(wanted) = requested.low_power {
-        if current.low_power != Some(wanted) {
-            ignored.push("baixo consumo");
-        }
-    }
-    if session.family == Family::Yc3121
-        && requested
-            .flags
-            .map(|flags| flags & 0x02 != 0)
-            .unwrap_or(false)
-    {
-        ignored.push("bit 1 das flags, sempre gravado como 0");
-    }
-    if let Some(flags) = merged.flags {
-        merged.flags = Some(flags & !0x02);
-    }
-    let echo_error = match session.write_and_wait(&options_write_packet(session.family, &merged)) {
-        Ok(echo_error) => echo_error,
-        Err(e) => return OpOutcome::fail(e),
-    };
-    let verified = read_options(&session).map(|read| match session.family {
-        Family::Yc3121 => {
-            read.flags == merged.flags
-                && read.fn_layer == merged.fn_layer
-                && read.power == merged.power
-        }
-        Family::Yc3123 => {
-            read.fn_layer == merged.fn_layer
-                && read.anti_ghosting == merged.anti_ghosting
-                && read.rapid_trigger == merged.rapid_trigger
-                && read.wasd_swap == merged.wasd_swap
-        }
-    });
-    let mut outcome = verified_outcome(
-        "as opções",
-        "Opções gravadas no teclado e conferidas.".into(),
-        verified,
-        echo_error,
-    );
-    if outcome.notice.0 && !ignored.is_empty() {
-        outcome.notice = (
-            false,
-            format!(
-                "Opções gravadas e conferidas, mas isto não foi gravado como pedido, por não ter escrita documentada nesta família ou por regra do protocolo: {}.",
-                ignored.join(", ")
-            ),
-        );
-    }
-    outcome
 }
 
 fn slot_name(family: Family, slot: u8) -> String {
@@ -2426,7 +2307,6 @@ fn handle(command: Command) -> Report {
             events,
         } => set_macro(index, repeat, events),
         Command::ReadMacro { index } => read_macro_command(index),
-        Command::SetOptions(options) => set_options(options),
         Command::SetSleep(sleep) => set_sleep(sleep),
         Command::SetDebounce(ms) => set_debounce(ms),
         Command::ScreenClock(clock) => screen_clock(clock),
