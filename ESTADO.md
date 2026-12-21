@@ -676,3 +676,21 @@ páginas só enviando a 1 ms, progresso visível com barra e
 percentual, cancelamento a cada página, prazo total por
 quadro, atraso de GIF em milissegundos e comando de tela sem
 relêer a foto completa depois.
+
+Verde local da 2.0.4 na máquina do assistente: fmt, clippy
+rigoroso no alvo Windows sem aviso do código do Perin, 45
+testes de k86, device, protocol e paridade dos três idiomas
+em harness mais 3 testes puros de janela, build release
+Windows Perin.exe 15.968.768 bytes, importações só de
+bibliotecas do próprio Windows, instalador NSIS e zip
+Perin-2.0.4.zip SHA-256
+8feee60f956dfc00d73120cf8485c0a1c93350fdf1f35702afaa82506ff7e180.
+Push na main harleybong/gearfree, commit
+eef090fe4a1bfdb2fd272cabe2bf21f25fb1d230. O arquivo do
+workflow de release com a versão nova ficou só local: o
+conector recusou com 403 de integração, como já acontecia;
+disparar a release com a etiqueta v2.0.4 pelo navegador
+continua funcionando. Falta o teste real dele: minimizar,
+fechar para a bandeja, sair e voltar pelo Nightjar, segunda
+abertura pelo atalho, troca de conexão nos dois sentidos no
+mouse e no teclado, estatísticas e imagem na tela TFT.
