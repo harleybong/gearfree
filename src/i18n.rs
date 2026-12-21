@@ -131,7 +131,7 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "lectura por el receptor, carga por cable",
     ),
     ("Receptor 2,4 GHz ligado", "2.4 GHz receiver connected", "Receptor 2,4 GHz conectado"),
-    ("receptor 2,4 GHz", "2.4 GHz receiver", "receptor 2,4 GHz"),
+    ("receptor 2,4 GHz", "2.4 GHz receiver", "receptor de 2,4 GHz"),
     ("Receptor", "Receiver", "Receptor"),
     ("2,4 GHz, sem fio", "2.4 GHz, wireless", "2,4 GHz, inalámbrico"),
     ("cabo USB-C, carregando", "USB-C cable, charging", "cable USB-C, cargando"),
@@ -975,7 +975,6 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     // Receptor do K86, aviso por aparelho e bandeja por
     // interruptor, rodada 2.0.1.
-    ("receptor 2,4 GHz", "2.4 GHz receiver", "receptor de 2,4 GHz"),
     ("cabo USB", "USB cable", "cable USB"),
     ("Teclado · {} · {}", "Keyboard · {} · {}", "Teclado · {} · {}"),
     ("Teclado · {}", "Keyboard · {}", "Teclado · {}"),
@@ -995,7 +994,6 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Por el receptor de 2,4 GHz: lectura, iluminación principal, reposo y reloj de la pantalla. Perfil, iluminación lateral, debounce, remapeo, macros, color por tecla, estadísticas e imagen de la pantalla son por cable USB.",
     ),
     ("Todas", "All", "Todas"),
-    ("Nenhuma", "None", "Ninguna"),
     ("8BitDo Pro 3 · em breve", "8BitDo Pro 3 · soon", "8BitDo Pro 3 · pronto"),
     (
         "Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; nenhuma mantém só o ícone do Perin para abrir e sair.",
