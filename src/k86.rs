@@ -1,4 +1,5 @@
-//! Conversa com o teclado Attack Shark K86 pelo cabo USB.
+//! Conversa com o teclado Attack Shark K86 pelo cabo USB e pelo
+//! receptor 2,4 GHz.
 //!
 //! Os fatos do protocolo (opcodes, offsets, checksums e tabelas de
 //! slots) vêm de documentação aberta de projetos GPL e MIT. Esta é
@@ -17,9 +18,26 @@
 //! existe leitura correspondente. O aviso diz o que foi conferido
 //! e o que não foi, sem inventar confirmação.
 //!
-//! Bateria: não há leitura de bateria documentada neste protocolo,
-//! então o estado não traz percentual nenhum. Isso fica registrado
-//! no diagnóstico em vez de um número inventado.
+//! Receptor 2,4 GHz 3151:4011: a ponte interna exige selecionar
+//! o alvo teclado (F6 0A), definir o comprimento RF (FE 40),
+//! esperar escrita pronta e resposta pronta no status F7 e buscar
+//! a resposta bufferizada com FC, fatos documentados no projeto
+//! aberto ashk86, MIT, testados ao vivo na família YC3121. Pelo
+//! receptor entram leitura, iluminação principal, sono e relógio
+//! da tela, com gravação conferida por leitura de volta. Perfil,
+//! lateral, debounce, remapeamento, macros, cor por tecla,
+//! estatísticas, imagem e apagar tela ficam pelo cabo até prova
+//! no aparelho real, e a interface diz isso por função. Família
+//! pelo receptor só pelo id do 8F, nunca pelo pid do receptor, e
+//! escrita pelo receptor só na YC3121 de id 1168.
+//!
+//! Bateria: pelo cabo não há leitura, mas o receptor 2,4 GHz
+//! 3151:4011 responde ao status 0xF7 na coleção FFFF:0002 com o
+//! nível do teclado no byte 2 e offline no byte 4 da resposta
+//! com report ID, fato documentado no BatteryTray aberto, MIT,
+//! vindo do driver web oficial. Sem campo de carregando confiável:
+//! nada de inventar carga. Com cabo carregando em modo 2,4 GHz o
+//! nível pode vir inflado em alguns modelos da plataforma.
 
 use hidapi::{HidApi, HidDevice};
 use std::sync::mpsc::{Receiver, Sender};
@@ -28,6 +46,8 @@ use std::time::{Duration, Instant};
 pub const VID: u16 = 0x3151;
 pub const PID_YC3121: u16 = 0x4015;
 pub const PID_YC3123: u16 = 0x5002;
+/// Receptor 2,4 GHz do K86, onde mora a leitura de bateria.
+pub const PID_RECEIVER: u16 = 0x4011;
 pub const FIRMWARE_ID_YC3121: u32 = 1168;
 pub const FIRMWARE_ID_YC3123: u32 = 2730;
 pub const USAGE_PAGE: u16 = 0xFFFF;
@@ -318,12 +338,30 @@ pub struct ScreenStats {
 /// Lista de cores por tecla, slot e RGB, como a tela recebe.
 pub type PerKeyColors = Vec<(u8, (u8, u8, u8))>;
 
+/// Por onde a sessão falou com o teclado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transport {
+    Cable,
+    Receiver,
+}
+
+impl Transport {
+    pub fn label(self) -> &'static str {
+        match self {
+            Transport::Cable => "cabo USB",
+            Transport::Receiver => "receptor 2,4 GHz",
+        }
+    }
+}
+
 /// Foto do teclado depois de um comando. Campo `None` é leitura
-/// que falhou ou não se aplica, nunca valor inventado. Não há
-/// campo de bateria: sem leitura documentada, sem percentual.
+/// que falhou ou não se aplica, nunca valor inventado. A bateria
+/// vem do receptor 2,4 GHz, não do cabo.
 #[derive(Clone, Debug, Default)]
 pub struct K86State {
     pub connected: bool,
+    /// Transporte da sessão que leu esta foto, quando conectado.
+    pub transport: Option<Transport>,
     pub family: Option<Family>,
     pub firmware_id: Option<u32>,
     pub firmware_version: Option<u16>,
@@ -344,6 +382,15 @@ pub struct K86State {
     pub fn_keys: Vec<KeyBinding>,
     /// Última macro lida por `Command::ReadMacro`, quando houver.
     pub last_macro: Option<Macro>,
+    /// Bateria lida pelo receptor 2,4 GHz, 1 a 100. Zero do
+    /// receptor é sem leitura ainda, nunca bateria vazia.
+    pub battery: Option<u8>,
+    /// Teclado ligado ao receptor segundo o status 0xF7.
+    pub battery_online: bool,
+    /// Receptor 3151:4011 presente e respondendo.
+    pub battery_receiver: bool,
+    /// Hora unix da leitura de bateria, zero sem leitura.
+    pub battery_last_read_secs: u64,
     /// Diagnóstico da última leitura, para copiar nos Ajustes.
     pub diagnostic: String,
 }
@@ -1337,9 +1384,14 @@ fn write_allowed(firmware_id: u32, pid_family: Family) -> bool {
 /// Sessão aberta com o teclado identificado pelo 0x8F.
 struct Session {
     dev: HidDevice,
+    transport: Transport,
     family: Family,
-    pid_family: Family,
+    /// Família do pid enumerado, só no cabo. No receptor o pid é
+    /// do receptor e não diz a família do teclado.
+    pid_family: Option<Family>,
     firmware_id: u32,
+    /// Ponte do receptor já inicializada nesta sessão.
+    receiver_ready: std::cell::Cell<bool>,
     /// Resposta do 0x8F guardada, porque a versão da YC3123 vem
     /// nela.
     id_response: Packet,
@@ -1351,19 +1403,62 @@ impl Session {
     /// família do pid. Id fora disso, ou de outra família, lê mas
     /// não escreve nada.
     fn check_write_allowed(&self) -> Result<(), String> {
-        if write_allowed(self.firmware_id, self.pid_family) {
-            Ok(())
-        } else {
+        match self.transport {
+            Transport::Cable => {
+                let pid_family = self.pid_family.expect("cabo tem família do pid");
+                if write_allowed(self.firmware_id, pid_family) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "não gravei nada: o id de firmware {} não fecha com o pid da família {} (documentados: 1168 na YC3121 e 2730 na YC3123)",
+                        self.firmware_id,
+                        pid_family.label()
+                    ))
+                }
+            }
+            // Pelo receptor só a YC3121 de id 1168 tem prova ao
+            // vivo em fonte aberta. A YC3123 lê pelo receptor,
+            // mas gravar nela sem fio espera comparação com o
+            // cabo no aparelho real.
+            Transport::Receiver => {
+                if self.firmware_id == FIRMWARE_ID_YC3121 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "não gravei nada pelo receptor: o id de firmware {} não é o 1168 da YC3121, único com prova aberta sem fio. Ligue o cabo USB para gravar.",
+                        self.firmware_id
+                    ))
+                }
+            }
+        }
+    }
+
+    /// Função sem prova pelo receptor fica pelo cabo, com aviso
+    /// honesto em vez de tentativa silenciosa.
+    fn require_cable(&self, funcao: &str) -> Result<(), String> {
+        if self.transport == Transport::Receiver {
             Err(format!(
-                "não gravei nada: o id de firmware {} não fecha com o pid da família {} (documentados: 1168 na YC3121 e 2730 na YC3123)",
-                self.firmware_id,
-                self.pid_family.label()
+                "{funcao} pelo receptor 2,4 GHz ainda não tem prova no aparelho real, então não tentei. Ligue o cabo USB para usar."
             ))
+        } else {
+            Ok(())
         }
     }
 
     fn query(&self, packet: &Packet) -> Result<Packet, String> {
-        transact(&self.dev, packet)
+        match self.transport {
+            Transport::Cable => transact(&self.dev, packet),
+            Transport::Receiver => receiver_query(&self.dev, packet, &self.receiver_ready),
+        }
+    }
+
+    /// Envio sem esperar eco, para comando que não responde pelo
+    /// receptor. No cabo mantém a transação com eco de sempre.
+    fn send_only(&self, packet: &Packet) -> Result<(), String> {
+        match self.transport {
+            Transport::Cable => transact(&self.dev, packet).map(|_| ()),
+            Transport::Receiver => receiver_send(&self.dev, packet, &self.receiver_ready),
+        }
     }
 
     /// Escrita de configuração de um pacote só: envia, espera o
@@ -1372,19 +1467,173 @@ impl Session {
     /// valor lido, não pelo eco.
     fn write_and_wait(&self, packet: &Packet) -> Result<Option<String>, String> {
         self.check_write_allowed()?;
-        let echo_error = transact(&self.dev, packet).err();
-        wait_flash(&self.dev, self.family)?;
-        Ok(echo_error)
+        match self.transport {
+            Transport::Cable => {
+                let echo_error = transact(&self.dev, packet).err();
+                wait_flash(&self.dev, self.family)?;
+                Ok(echo_error)
+            }
+            // Escrita pelo receptor é envio único, sem repetir por
+            // falta de eco: espera a ponte ficar pronta e quem
+            // chama decide pelo valor lido de volta.
+            Transport::Receiver => {
+                receiver_send(&self.dev, packet, &self.receiver_ready)?;
+                std::thread::sleep(self.family.write_pause() + Duration::from_millis(200));
+                receiver_wait_write_ready(&self.dev)?;
+                Ok(None)
+            }
+        }
     }
 }
 
-/// Acha e abre o teclado. Candidatos são os aparelhos 3151:4015 e
+/// Status da ponte do receptor, já sem report ID: resposta
+/// pronta, bateria, offline, escrita terminada e vínculo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ReceiverStatus {
+    response_ready: bool,
+    keyboard_battery: u8,
+    keyboard_offline: bool,
+    write_done: bool,
+    link_mask: u8,
+}
+
+/// Recorte puro do status F7, com ou sem report ID na frente. O
+/// tamanho decide: mais de 64 bytes com zero na frente é report
+/// ID, porque sem ele o byte 0 é o sinal de resposta pronta.
+fn parse_receiver_bridge_status(buf: &[u8], n: usize) -> Option<ReceiverStatus> {
+    let fim = n.min(buf.len());
+    let dados = if fim > PACKET_LEN && buf[0] == 0 {
+        &buf[1..fim]
+    } else {
+        &buf[..fim]
+    };
+    if dados.len() < 7 {
+        return None;
+    }
+    Some(ReceiverStatus {
+        response_ready: dados[0] == 1,
+        keyboard_battery: dados[1],
+        keyboard_offline: dados[3] != 0,
+        write_done: dados[5] == 1,
+        link_mask: dados[6],
+    })
+}
+
+fn receiver_control(dev: &HidDevice, byte0: u8, byte1: u8) -> Result<(), String> {
+    let mut packet = [0u8; PACKET_LEN];
+    packet[0] = byte0;
+    packet[1] = byte1;
+    send_packet(dev, &packet)?;
+    pause();
+    Ok(())
+}
+
+fn receiver_status(dev: &HidDevice) -> Result<ReceiverStatus, String> {
+    let mut command = [0u8; PACKET_LEN + 1];
+    command[1] = 0xF7;
+    dev.send_feature_report(&command)
+        .map_err(|e| format!("status do receptor não saiu: {e}"))?;
+    pause();
+    let mut buf = [0u8; PACKET_LEN + 1];
+    let n = dev
+        .get_feature_report(&mut buf)
+        .map_err(|e| format!("status do receptor não voltou: {e}"))?;
+    parse_receiver_bridge_status(&buf, n)
+        .ok_or_else(|| "status do receptor veio curto demais".to_string())
+}
+
+/// Inicializa a ponte uma vez por sessão: comprimento RF de 64
+/// bytes e alvo teclado. Sem isso o pacote de configuração não
+/// chega ao teclado.
+fn receiver_init(dev: &HidDevice, ready: &std::cell::Cell<bool>) -> Result<(), String> {
+    if ready.get() {
+        return Ok(());
+    }
+    receiver_control(dev, 0xFE, 0x40)?;
+    receiver_control(dev, 0xF6, 0x0A)?;
+    ready.set(true);
+    Ok(())
+}
+
+fn receiver_wait_write_ready(dev: &HidDevice) -> Result<ReceiverStatus, String> {
+    for _ in 0..200 {
+        let status = receiver_status(dev)?;
+        if status.keyboard_offline || status.link_mask & 1 == 0 {
+            return Err(
+                "o teclado está dormindo, desligado ou fora do receptor. Acorde com uma tecla e confira a chave em 2,4 GHz."
+                    .into(),
+            );
+        }
+        if status.write_done {
+            return Ok(status);
+        }
+        pause();
+    }
+    Err("o receptor não ficou pronto para escrever".into())
+}
+
+/// Envio único pela ponte: espera escrita pronta, inicializa e
+/// manda o pacote do teclado sem esperar eco.
+fn receiver_send(
+    dev: &HidDevice,
+    packet: &Packet,
+    ready: &std::cell::Cell<bool>,
+) -> Result<(), String> {
+    receiver_wait_write_ready(dev)?;
+    receiver_init(dev, ready)?;
+    send_packet(dev, packet)
+}
+
+/// Leitura pela ponte: drena resposta velha, envia, espera o
+/// status dizer resposta pronta e busca com FC conferindo o eco.
+/// Até três tentativas da transação inteira, como na fonte.
+fn receiver_query(
+    dev: &HidDevice,
+    packet: &Packet,
+    ready: &std::cell::Cell<bool>,
+) -> Result<Packet, String> {
+    let mut last_error = String::new();
+    for _ in 0..3 {
+        match receiver_query_once(dev, packet, ready) {
+            Ok(response) => return Ok(response),
+            Err(e) => last_error = e,
+        }
+    }
+    Err(last_error)
+}
+
+fn receiver_query_once(
+    dev: &HidDevice,
+    packet: &Packet,
+    ready: &std::cell::Cell<bool>,
+) -> Result<Packet, String> {
+    // Drena resposta bufferizada de transação anterior.
+    if receiver_status(dev)?.response_ready {
+        receiver_control(dev, 0xFC, 0)?;
+        let mut buf = [0u8; PACKET_LEN + 1];
+        let _ = dev.get_feature_report(&mut buf);
+    }
+    receiver_send(dev, packet, ready)?;
+    for _ in 0..50 {
+        if receiver_status(dev)?.response_ready {
+            receiver_control(dev, 0xFC, 0)?;
+            return read_response(dev, packet[0]);
+        }
+        pause();
+    }
+    Err(format!(
+        "o teclado não respondeu pelo receptor ao opcode {:02X}",
+        packet[0]
+    ))
+}
+
+/// Acha e abre o teclado pelo cabo. Candidatos são os aparelhos 3151:4015 e
 /// 3151:5002, com a interface documentada, usage page 0xFFFF,
 /// usage 0x02 e interface 2, tentada primeiro. Como no Windows o
 /// número da interface nem sempre vem como no descritor, as outras
 /// interfaces do mesmo aparelho são tentadas depois, e só vale
 /// quem responder ao 0x8F com eco.
-fn open_session() -> Result<Session, String> {
+fn open_cable_session() -> Result<Session, String> {
     let api = HidApi::new().map_err(|e| format!("hidapi não iniciou: {e}"))?;
     let mut diagnostic: Vec<String> = Vec::new();
     let mut infos: Vec<_> = api
@@ -1446,9 +1695,11 @@ fn open_session() -> Result<Session, String> {
                 }
                 return Ok(Session {
                     dev,
+                    transport: Transport::Cable,
                     family,
-                    pid_family,
+                    pid_family: Some(pid_family),
                     firmware_id,
+                    receiver_ready: std::cell::Cell::new(false),
                     id_response: response,
                     diagnostic,
                 });
@@ -1463,6 +1714,108 @@ fn open_session() -> Result<Session, String> {
     }
     diagnostic.push("nenhuma interface respondeu ao 8F".into());
     Err(diagnostic.join("\n"))
+}
+
+/// Abre pelo receptor 2,4 GHz: só a interface de configuração
+/// documentada, status conferido antes de qualquer pacote e
+/// família só pelo id do 8F. Offline falha rápido, sem gastar
+/// as consultas de espera.
+fn open_receiver_session() -> Result<Session, String> {
+    let api = HidApi::new().map_err(|e| format!("hidapi não iniciou: {e}"))?;
+    let mut diagnostic: Vec<String> = Vec::new();
+    let infos: Vec<_> = api
+        .device_list()
+        .filter(|d| {
+            d.vendor_id() == VID
+                && d.product_id() == PID_RECEIVER
+                && d.usage_page() == USAGE_PAGE
+                && d.usage() == USAGE
+                && d.interface_number() == INTERFACE
+        })
+        .collect();
+    if infos.is_empty() {
+        diagnostic.push("receptor 3151:4011 interface 2 não está no USB".into());
+        return Err(diagnostic.join("\n"));
+    }
+    for info in infos {
+        let dev = match info.open_device(&api) {
+            Ok(dev) => dev,
+            Err(e) => {
+                diagnostic.push(format!("receptor não abriu: {e}"));
+                continue;
+            }
+        };
+        let status = match receiver_status(&dev) {
+            Ok(status) => status,
+            Err(e) => {
+                diagnostic.push(e);
+                continue;
+            }
+        };
+        diagnostic.push(format!(
+            "receptor: teclado {}, vínculo {}, bateria {}",
+            if status.keyboard_offline {
+                "dormindo ou desligado"
+            } else {
+                "ligado"
+            },
+            status.link_mask,
+            status.keyboard_battery
+        ));
+        if status.keyboard_offline || status.link_mask & 1 == 0 {
+            diagnostic.push(
+                "teclado fora do receptor: acorde com uma tecla e confira a chave em 2,4 GHz"
+                    .into(),
+            );
+            continue;
+        }
+        let ready = std::cell::Cell::new(false);
+        match receiver_query(&dev, &firmware_id_packet(), &ready) {
+            Ok(response) => {
+                let firmware_id = parse_firmware_id(&response);
+                let Some(family) = Family::from_firmware_id(firmware_id) else {
+                    diagnostic.push(format!(
+                        "id de firmware {firmware_id} fora do documentado pelo receptor: sem sessão"
+                    ));
+                    continue;
+                };
+                diagnostic.push(format!(
+                    "identificado pelo receptor: família {} pelo id {}",
+                    family.label(),
+                    firmware_id
+                ));
+                return Ok(Session {
+                    dev,
+                    transport: Transport::Receiver,
+                    family,
+                    pid_family: None,
+                    firmware_id,
+                    receiver_ready: ready,
+                    id_response: response,
+                    diagnostic,
+                });
+            }
+            Err(e) => diagnostic.push(format!("receptor não respondeu ao 8F: {e}")),
+        }
+    }
+    Err(diagnostic.join("\n"))
+}
+
+/// Cabo primeiro, receptor depois, sem troca silenciosa no meio
+/// de uma operação: a sessão nasce num transporte só.
+fn open_session() -> Result<Session, String> {
+    match open_cable_session() {
+        Ok(session) => Ok(session),
+        Err(cable_diagnostic) => match open_receiver_session() {
+            Ok(mut session) => {
+                session
+                    .diagnostic
+                    .insert(0, format!("cabo: {cable_diagnostic}"));
+                Ok(session)
+            }
+            Err(receiver_diagnostic) => Err(format!("{cable_diagnostic}\n{receiver_diagnostic}")),
+        },
+    }
 }
 
 fn read_profile(session: &Session) -> Result<u8, String> {
@@ -1568,16 +1921,151 @@ fn read_macro(session: &Session, index: u8) -> Result<(Macro, bool), String> {
     ))
 }
 
+/// Leitura de bateria pelo receptor, para a thread leve que
+/// alimenta tela e bandeja sem a foto completa do teclado.
+#[derive(Clone, Debug, Default)]
+pub struct BatteryReading {
+    pub level: Option<u8>,
+    pub online: bool,
+    pub receiver: bool,
+    pub last_read_secs: u64,
+    pub diagnostic: String,
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Recorte puro da resposta do status 0xF7 com report ID:
+/// [00 canRead kbBattery mouseBattery kbOffline mouseOffline].
+/// Tudo zero é receptor sem resposta pronta. Nível fora de
+/// 1 a 100 é sem leitura, e offline diferente de zero é
+/// teclado dormindo ou desligado.
+pub fn parse_receiver_status(reply: &[u8]) -> Option<(bool, Option<u8>)> {
+    if reply.len() < 6 || reply[0] != 0 {
+        return None;
+    }
+    if reply[1..6].iter().all(|b| *b == 0) {
+        return None;
+    }
+    let online = reply[4] == 0;
+    let level = if online && (1..=100).contains(&reply[2]) {
+        Some(reply[2])
+    } else {
+        None
+    };
+    Some((online, level))
+}
+
+/// Pergunta a bateria ao receptor 3151:4011: SetFeature com
+/// 0xF7 na interface 2, coleção FFFF:0002, espera curta e
+/// GetFeature, até três tentativas como na fonte aberta.
+pub fn query_receiver_battery() -> BatteryReading {
+    let mut reading = BatteryReading::default();
+    let api = match HidApi::new() {
+        Ok(api) => api,
+        Err(e) => {
+            reading.diagnostic = format!("bateria do K86: hidapi não iniciou: {e}");
+            return reading;
+        }
+    };
+    let mut infos: Vec<_> = api
+        .device_list()
+        .filter(|d| d.vendor_id() == VID && d.product_id() == PID_RECEIVER)
+        .collect();
+    if infos.is_empty() {
+        reading.diagnostic = "bateria do K86: receptor 3151:4011 não está no USB".into();
+        return reading;
+    }
+    infos.sort_by_key(|d| {
+        (
+            !(d.usage_page() == USAGE_PAGE && d.usage() == USAGE),
+            d.interface_number() != INTERFACE,
+        )
+    });
+    for info in infos {
+        if info.usage_page() != USAGE_PAGE || info.usage() != USAGE {
+            continue;
+        }
+        let dev = match info.open_device(&api) {
+            Ok(dev) => dev,
+            Err(e) => {
+                reading.diagnostic = format!("bateria do K86: receptor não abriu: {e}");
+                continue;
+            }
+        };
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            let mut command = [0u8; PACKET_LEN + 1];
+            command[1] = 0xF7;
+            if dev.send_feature_report(&command).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            let mut buf = [0u8; PACKET_LEN + 1];
+            if let Ok(n) = dev.get_feature_report(&mut buf) {
+                let fim = n.min(buf.len());
+                if let Some((online, level)) = parse_receiver_status(&buf[..fim]) {
+                    reading.online = online;
+                    reading.level = level;
+                    reading.receiver = true;
+                    if level.is_some() {
+                        reading.last_read_secs = now_secs();
+                    }
+                    reading.diagnostic = format!(
+                        "bateria do K86 pelo receptor: {}",
+                        match level {
+                            Some(b) => format!("{b}%"),
+                            None if online => "ligado, sem nível ainda".into(),
+                            None => "teclado dormindo ou desligado".into(),
+                        }
+                    );
+                    return reading;
+                }
+            }
+        }
+        reading.diagnostic = "bateria do K86: receptor presente, sem resposta ao status".into();
+    }
+    reading
+}
+
+/// Thread leve da bateria do teclado: pergunta ao receptor a
+/// cada 30 segundos, o mesmo ritmo da fonte aberta, sem acordar
+/// a foto completa do teclado na bandeja.
+pub fn spawn_battery() -> Receiver<BatteryReading> {
+    let (tx, rx) = std::sync::mpsc::channel::<BatteryReading>();
+    std::thread::spawn(move || loop {
+        let reading =
+            std::panic::catch_unwind(query_receiver_battery).unwrap_or_else(|_| BatteryReading {
+                diagnostic: "bateria do K86: leitura contida depois de falha".into(),
+                ..BatteryReading::default()
+            });
+        if tx.send(reading).is_err() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(30));
+    });
+    rx
+}
+
 /// Foto completa do teclado. Cada leitura que falha vira linha de
 /// diagnóstico e o campo fica vazio, sem derrubar as outras.
 fn refresh() -> K86State {
     let session = match open_session() {
         Ok(session) => session,
         Err(diagnostic) => {
+            let bateria = query_receiver_battery();
             return K86State {
-                diagnostic: format!(
-                    "{diagnostic}\nbateria: sem leitura documentada neste protocolo, nenhum percentual inventado"
-                ),
+                battery: bateria.level,
+                battery_online: bateria.online,
+                battery_receiver: bateria.receiver,
+                battery_last_read_secs: bateria.last_read_secs,
+                diagnostic: format!("{diagnostic}\n{}", bateria.diagnostic),
                 ..K86State::default()
             };
         }
@@ -1585,13 +2073,14 @@ fn refresh() -> K86State {
     let mut diagnostic = session.diagnostic.clone();
     let mut state = K86State {
         connected: true,
+        transport: Some(session.transport),
         family: Some(session.family),
         firmware_id: Some(session.firmware_id),
         ..K86State::default()
     };
-    if !write_allowed(session.firmware_id, session.pid_family) {
+    if session.check_write_allowed().is_err() {
         diagnostic.push(
-            "id de firmware fora do documentado ou de outra família que o pid: leitura liberada, escrita recusada"
+            "escrita recusada neste transporte e id: leitura liberada, gravação só pelo cabo ou na YC3121 pelo receptor"
                 .into(),
         );
     }
@@ -1649,9 +2138,13 @@ fn refresh() -> K86State {
     } else {
         diagnostic.push("sem perfil lido, matriz e cores por tecla não foram lidas".into());
     }
-    diagnostic.push(
-        "bateria: sem leitura documentada neste protocolo, nenhum percentual inventado".into(),
-    );
+    let bateria = query_receiver_battery();
+    state.battery = bateria.level;
+    state.battery_online = bateria.online;
+    state.battery_receiver = bateria.receiver;
+    state.battery_last_read_secs = bateria.last_read_secs;
+    diagnostic.push(format!("transporte: {}", session.transport.label()));
+    diagnostic.push(bateria.diagnostic);
     state.diagnostic = diagnostic.join("\n");
     state
 }
@@ -1685,7 +2178,7 @@ impl OpOutcome {
 fn open_or_notice() -> Result<Session, OpOutcome> {
     open_session().map_err(|diagnostic| {
         let mut outcome = OpOutcome::fail(
-            "Não achei o K86 ligado pelo cabo, ou ele não respondeu. Confira o cabo e tente de novo."
+            "Não achei o K86 pelo cabo nem pelo receptor, ou ele não respondeu. Confira o cabo, ou acorde o teclado no receptor 2,4 GHz, e tente de novo."
                 .into(),
         );
         outcome.diagnostic = diagnostic;
@@ -1726,6 +2219,9 @@ fn set_profile(profile: u8) -> OpOutcome {
         Ok(session) => session,
         Err(outcome) => return outcome,
     };
+    if let Err(e) = session.require_cable("A troca de perfil") {
+        return OpOutcome::fail(e);
+    }
     let echo_error = match session.write_and_wait(&profile_write_packet(session.family, profile)) {
         Ok(echo_error) => echo_error,
         Err(e) => return OpOutcome::fail(e),
@@ -1750,6 +2246,11 @@ fn set_lighting(side: bool, lighting: Lighting) -> OpOutcome {
         Ok(session) => session,
         Err(outcome) => return outcome,
     };
+    if side {
+        if let Err(e) = session.require_cable("A iluminação lateral") {
+            return OpOutcome::fail(e);
+        }
+    }
     let packet = lighting_write_packet(session.family, side, &lighting);
     let echo_error = match session.write_and_wait(&packet) {
         Ok(echo_error) => echo_error,
@@ -1781,6 +2282,9 @@ fn set_debounce(ms: u8) -> OpOutcome {
         Ok(session) => session,
         Err(outcome) => return outcome,
     };
+    if let Err(e) = session.require_cable("O debounce") {
+        return OpOutcome::fail(e);
+    }
     let echo_error = match session.write_and_wait(&debounce_write_packet(session.family, ms)) {
         Ok(echo_error) => echo_error,
         Err(e) => return OpOutcome::fail(e),
@@ -1833,6 +2337,9 @@ fn set_key(profile: u8, fn_layer: bool, slot: u8, action: [u8; 4]) -> OpOutcome 
         Ok(session) => session,
         Err(outcome) => return outcome,
     };
+    if let Err(e) = session.require_cable("O remapeamento") {
+        return OpOutcome::fail(e);
+    }
     // Na camada Fn da YC3123 o pacote leva o byte de sistema atual.
     // Sem ler esse byte, gravar seria chute, então não grava.
     let system_os = if session.family == Family::Yc3123 && fn_layer {
@@ -1892,6 +2399,9 @@ fn set_macro(index: u8, repeat: u16, events: Vec<MacroEvent>) -> OpOutcome {
         Err(outcome) => return outcome,
     };
     if let Err(e) = session.check_write_allowed() {
+        return OpOutcome::fail(e);
+    }
+    if let Err(e) = session.require_cable("A macro") {
         return OpOutcome::fail(e);
     }
     // Páginas em sequência, sem consulta no meio para não quebrar
@@ -1981,6 +2491,9 @@ fn set_per_key_colors(requested: PerKeyColors) -> OpOutcome {
         Err(outcome) => return outcome,
     };
     if let Err(e) = session.check_write_allowed() {
+        return OpOutcome::fail(e);
+    }
+    if let Err(e) = session.require_cable("A cor por tecla") {
         return OpOutcome::fail(e);
     }
     let profile = match read_profile(&session) {
@@ -2127,8 +2640,8 @@ fn screen_clock(clock: ScreenClock) -> OpOutcome {
     if let Err(e) = session.check_write_allowed() {
         return OpOutcome::fail(e);
     }
-    match transact(&session.dev, &screen_clock_packet(&clock)) {
-        Ok(_) => OpOutcome::new(
+    match session.send_only(&screen_clock_packet(&clock)) {
+        Ok(()) => OpOutcome::new(
             true,
             "Relógio enviado para a tela do teclado. Não há leitura de volta para conferir.".into(),
         ),
@@ -2145,6 +2658,9 @@ fn screen_stats(stats: ScreenStats) -> OpOutcome {
         Err(outcome) => return outcome,
     };
     if let Err(e) = session.check_write_allowed() {
+        return OpOutcome::fail(e);
+    }
+    if let Err(e) = session.require_cable("As estatísticas da tela") {
         return OpOutcome::fail(e);
     }
     match transact(&session.dev, &screen_stats_packet(&stats)) {
@@ -2182,6 +2698,9 @@ fn screen_image(frames: Vec<ScreenFrame>, frame_delay: u8) -> OpOutcome {
         Err(outcome) => return outcome,
     };
     if let Err(e) = session.check_write_allowed() {
+        return OpOutcome::fail(e);
+    }
+    if let Err(e) = session.require_cable("A imagem da tela") {
         return OpOutcome::fail(e);
     }
     let count = frames.len() as u8;
@@ -2260,6 +2779,9 @@ fn screen_erase() -> OpOutcome {
         Err(outcome) => return outcome,
     };
     if let Err(e) = session.check_write_allowed() {
+        return OpOutcome::fail(e);
+    }
+    if let Err(e) = session.require_cable("Apagar a tela") {
         return OpOutcome::fail(e);
     }
     match transact(&session.dev, &screen_erase_packet()) {
@@ -2999,5 +3521,53 @@ mod tests {
         assert_eq!(packet[4], (15 << 4) | 8);
         let packet = lighting_write_packet(Family::Yc3123, true, &lighting);
         assert_eq!(packet[2], 3);
+    }
+    #[test]
+    fn bateria_do_receptor_byte2_e_offline_byte4() {
+        // [00 canRead kb mouse kbOffline mouseOffline canSend]
+        assert_eq!(
+            parse_receiver_status(&[0, 1, 72, 55, 0, 0, 1]),
+            Some((true, Some(72)))
+        );
+        assert_eq!(
+            parse_receiver_status(&[0, 1, 72, 55, 1, 0, 1]),
+            Some((false, None))
+        );
+        assert_eq!(
+            parse_receiver_status(&[0, 1, 0, 55, 0, 0, 1]),
+            Some((true, None))
+        );
+        assert_eq!(parse_receiver_status(&[0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(
+            parse_receiver_status(&[0, 1, 140, 55, 0, 0, 1]),
+            Some((true, None))
+        );
+        assert_eq!(parse_receiver_status(&[1, 1, 72]), None);
+    }
+
+    #[test]
+    fn status_da_ponte_com_e_sem_report_id() {
+        // Sem report ID: [pronta, bateria kb, bateria mouse,
+        // offline kb, offline mouse, escrita pronta, vínculo].
+        let mut sem_id = [0u8; PACKET_LEN];
+        sem_id[..7].copy_from_slice(&[1, 72, 55, 0, 0, 1, 3]);
+        let status = parse_receiver_bridge_status(&sem_id, PACKET_LEN).unwrap();
+        assert!(status.response_ready && status.write_done);
+        assert_eq!(status.keyboard_battery, 72);
+        assert!(!status.keyboard_offline);
+        assert_eq!(status.link_mask, 3);
+        // Com report ID na frente, tudo desloca um byte.
+        let mut com_id = [0u8; PACKET_LEN + 1];
+        com_id[1..8].copy_from_slice(&[0, 45, 55, 1, 0, 1, 1]);
+        let status = parse_receiver_bridge_status(&com_id, PACKET_LEN + 1).unwrap();
+        assert!(!status.response_ready && status.keyboard_offline);
+        assert_eq!(status.keyboard_battery, 45);
+        assert_eq!(parse_receiver_bridge_status(&[1, 72], 2), None);
+        assert_eq!(
+            parse_receiver_bridge_status(&sem_id, 999)
+                .unwrap()
+                .keyboard_battery,
+            72
+        );
     }
 }

@@ -46,25 +46,26 @@ também não configura, e o Perin segue o mesmo limite do aparelho.
 - Tela TFT com imagem PNG, GIF animado ou BMP, relógio e
   estatísticas do PC. JPG ainda não entra: converta para PNG, GIF
   ou BMP antes de enviar
-- Sem leitura de bateria do K86 neste protocolo: nada de
-  percentual nem de previsão até haver uma leitura real
-  documentada. Quando houver, a previsão aprendida do seu uso
-  entra igual à do mouse
+- Bateria lida pelo receptor 2,4 GHz, com percentual, previsão
+  aprendida do seu uso igual à do mouse e hora da última leitura
 
-A configuração do K86 é pelo cabo USB. Por 2,4 GHz e Bluetooth o
-teclado continua digitando normal, mas configurar por esses modos
-fica para depois. Firmware só pelo programa oficial; o Perin não
-grava firmware.
+O K86 conecta pelo cabo USB e pelo receptor 2,4 GHz. Pelo
+receptor entram leitura, iluminação principal, sono e relógio da
+tela, com gravação conferida por leitura de volta. Perfil,
+iluminação lateral, debounce, remapeamento, macros, cor por
+tecla, estatísticas e imagem da tela são pelo cabo, e a tela diz
+isso. Firmware só pelo programa oficial; o Perin não grava
+firmware.
 
 Salvar grava no teclado e lê de volta para confirmar. Sem
 confirmação, o Perin avisa em vez de fingir que salvou.
 
 ## No Windows
 
-- Fecha para a bandeja de verdade, com ícone mostrando a bateria
-  do mouse, e volta com um clique. O teclado não tem leitura de
-  bateria neste protocolo, então o ícone dele não mostra
-  percentual
+- Fecha para a bandeja de verdade e volta com um clique. Ícone
+  circular de bateria por aparelho, com o aparelho reconhecível
+  no centro e o percentual, um interruptor por aparelho nos
+  Ajustes, com atalhos para todas e nenhuma
 - Inicia minimizado com o Windows, direto na bandeja, se você
   ligar a opção nos Ajustes
 - Instância única: abrir de novo só traz a janela que já existe
@@ -110,6 +111,21 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.0.1
+
+Bateria do K86 lida pelo receptor 2,4 GHz, com percentual na
+visão geral e na bandeja, histórico próprio e previsão aprendida
+igual ao mouse, sem inventar carregando. O teclado também conecta
+e configura pelo receptor, leitura, iluminação, sono e relógio,
+com o resto pelo cabo e a tela dizendo o que é de cada um. Ícones
+da bandeja refeitos em alta resolução, texto sem corte em nenhuma
+tela, aviso sempre no aparelho dono e Ajustes em grade de duas
+colunas com interruptor de bandeja por aparelho. Estatísticas do PC na
+tela TFT atualizando a cada 5 segundos, com temperatura da CPU
+quando a placa expõe a zona térmica. Temperatura da GPU fica
+fora: o painel nativo não tem campo para ela e painel próprio
+regravaria a memória da tela a cada atualização.
 
 ## Versão 2.0.0
 

@@ -521,3 +521,56 @@ Perin.exe 15.862.784 bytes, instalador NSIS e zip
 Perin-2.0.0.zip SHA-256
 275422302ac19c5609918a82098156ad1efcc08566c89ff3e25636679943882d.
 Falta teste no PC e aparelhos reais dele.
+
+## Perin 2.0.1, bateria do K86 e temperatura, 2026-12-21
+
+Correção dele: dá para ler a bateria do K86, o app de bandeja
+dele lê. Fonte aberta BatteryTray, MIT: receptor Rongyuan
+3151:4011, status 0xF7 na coleção FFFF:0002 interface 2,
+resposta com report ID [00 canRead kbBattery mouseBattery
+kbOffline mouseOffline], nível byte 2, offline byte 4, zero é
+sem leitura. Implementado: thread leve a cada 30 s, percentual
+na visão geral e na bandeja circular, histórico próprio
+battery-history-k86.json, previsão aprendida igual ao mouse,
+hora da última leitura, sem inventar carregando porque não há
+campo confiável. Com cabo carregando em 2,4 GHz o nível pode
+vir inflado em modelos da plataforma, limite registrado.
+
+Temperatura na tela LCD: o pacote nativo de estatísticas tem
+campo de temperatura da CPU no byte 17, confirmado no projeto
+aberto do K86 para Linux, que manda a cada 1 s. No Perin o
+botão de estatísticas virou liga e desliga, atualizando a cada
+5 s sem gravar na memória da tela. Temperatura da CPU pelo
+contador de zona térmica do Windows quando a placa expõe,
+valor fora da faixa vira zero. GPU não tem campo no painel
+nativo e painel próprio regravaria a memória da tela a cada
+atualização, então fica fora para não desgastar o teclado.
+
+Correções das capturas dele na 2.0.1, 2026-12-21: ícones da
+bandeja refeitos em 128 px com supersampling interno de 4x,
+silhueta cheia grande de mouse, teclado e controle e percentual
+em traço grosso, conferidos ampliados e em 24 e 16 px em barra
+clara e escura em previa/icones-bandeja-conferencia.png. Texto
+cortado: causa era item flex sem min_w(0), texto impunha a frase
+inteira como largura mínima; corrigido em texto, grade2,
+item_linha, coluna de conteúdo, rolagem e todos os flex_1, menu
+lateral rolável e token longo com ponto de quebra no aviso.
+Aviso com aparelho dono: aviso do teclado nunca aparece na tela
+do mouse. Bandeja nos Ajustes com interruptor por aparelho,
+atalhos Todas e Nenhuma, salvo em tray_devices com migração da
+config antiga, espaçamento compacto e Apoie, Atualização e
+Diagnóstico em grade de duas colunas.
+
+K86 pelo receptor 2,4 GHz 3151:4011: ponte documentada no
+ashk86 aberto, MIT, FE 40, F6 0A, status F7 com escrita e
+resposta prontas e busca com FC. Cabo primeiro, receptor
+depois. Pelo receptor: leitura, iluminação principal, sono e
+relógio da tela, gravação em envio único conferida por leitura
+de volta, escrita só na YC3121 de id 1168. Perfil, lateral,
+debounce, remapeamento, macros, cor por tecla, estatísticas,
+imagem e apagar tela pelo cabo, com nota na tela do teclado e
+aviso honesto ao tentar. Família pelo receptor só pelo id do
+8F. Verde local: fmt, clippy -D warnings alvo Windows, testes
+compilando e build release Windows. Zip 2.0.1 remontado com
+programa e instalador. Falta teste no PC e aparelhos reais:
+receptor, bandeja, texto e grade.

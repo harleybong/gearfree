@@ -161,6 +161,11 @@ struct Settings {
     tray_battery_mode: String,
     #[serde(default = "default_tray_device")]
     tray_device: String,
+    /// Aparelhos com ícone de bateria na bandeja, um interruptor
+    /// por aparelho. `None` é config antiga, derivada do modo e
+    /// do aparelho único na leitura; lista vazia é nenhuma.
+    #[serde(default)]
+    tray_devices: Option<Vec<String>>,
     /// Controle com dock de carregamento: com dock, sem previsão
     /// de bateria, só percentual e carregando; sem dock, previsão
     /// aprendida normal. Escolha do usuário, ordem de 2026-12-20.
@@ -182,6 +187,7 @@ impl Default for Settings {
             profile_names: default_profile_names(),
             tray_battery_mode: default_tray_mode(),
             tray_device: default_tray_device(),
+            tray_devices: None,
             controller_use_dock: true,
             battery_forecast_enabled: true,
         }
@@ -227,7 +233,14 @@ impl Settings {
     fn load() -> (Self, bool) {
         for caminho in [Self::path(), Self::path_antigo()] {
             if let Ok(texto) = std::fs::read_to_string(&caminho) {
-                if let Ok(settings) = serde_json::from_str::<Settings>(&texto) {
+                if let Ok(mut settings) = serde_json::from_str::<Settings>(&texto) {
+                    if settings.tray_devices.is_none() {
+                        settings.tray_devices = Some(if settings.tray_battery_mode == "all" {
+                            vec!["mouse".into(), "keyboard".into(), "controller".into()]
+                        } else {
+                            vec![settings.tray_device.clone()]
+                        });
+                    }
                     return (settings, true);
                 }
                 registrar_abertura("config ilegivel, usando padroes sem apagar o arquivo");
@@ -248,10 +261,21 @@ impl Settings {
         std::fs::write(&path, text).map_err(|e| e.to_string())
     }
 
-    fn save_or_notice(&self, notice: &mut Option<(bool, String)>) {
+    /// Aparelhos escolhidos para a bandeja, já migrados.
+    fn tray_devices(&self) -> Vec<String> {
+        self.tray_devices
+            .clone()
+            .unwrap_or_else(|| vec!["mouse".into(), "keyboard".into(), "controller".into()])
+    }
+
+    fn save_or_notice(&self, notice: &mut Option<(Option<Device>, bool, String)>) {
         if let Err(e) = self.save() {
             registrar_abertura(&format!("erro ao salvar config: {e}"));
-            *notice = Some((false, t("Não consegui salvar as configurações.").into()));
+            *notice = Some((
+                None,
+                false,
+                t("Não consegui salvar as configurações.").into(),
+            ));
         }
     }
 }
@@ -289,6 +313,12 @@ struct Perin {
     rep_rx: Receiver<device::Report>,
     kb_cmd_tx: Sender<k86::Command>,
     kb_rep_rx: Receiver<k86::Report>,
+    kb_battery_rx: Receiver<k86::BatteryReading>,
+    kb_battery_known: Option<(u8, u64)>,
+    kb_battery_online: bool,
+    kb_battery_receiver: bool,
+    kb_stats_stream: bool,
+    kb_stats_last: Instant,
     mouse: MouseState,
     kb: K86State,
     levels: [u16; DPI_LEVELS],
@@ -298,7 +328,9 @@ struct Perin {
     debounce_ms: u8,
     fine_dpi: u16,
     editor_dirty: bool,
-    notice: Option<(bool, String)>,
+    /// Aviso com o aparelho dono: aviso do teclado nunca aparece
+    /// na tela do mouse, e vice-versa. `None` é aviso geral.
+    notice: Option<(Option<Device>, bool, String)>,
     update_status: String,
     update_rx: Option<Receiver<String>>,
     last_refresh: Instant,
@@ -306,9 +338,7 @@ struct Perin {
     low_battery_warned: bool,
     battery_history: Vec<(u64, u8, bool)>,
     /// Histórico próprio do teclado para a previsão aprendida,
-    /// pronto para quando houver leitura de bateria do K86. Hoje
-    /// o protocolo documentado não traz percentual, então nada é
-    /// inventado e a tela diz isso com honestidade.
+    /// alimentado pela leitura do receptor 2,4 GHz.
     kb_battery_history: Vec<(u64, u8, bool)>,
     /// Carga inferida por evidência: bateria subiu entre leituras
     /// com o receptor ativo, mesmo sem aparelho cabo enumerado.
@@ -352,6 +382,7 @@ impl Perin {
         let (cmd_tx, rep_rx) = device::spawn();
         let _ = cmd_tx.send(Command::Refresh);
         let (kb_cmd_tx, kb_rep_rx) = k86::spawn();
+        let kb_battery_rx = k86::spawn_battery();
         let _ = kb_cmd_tx.send(k86::Command::Refresh);
         // Captura de macro pelo teclado do PC, só enquanto a
         // gravação está ligada na tela de macros do K86.
@@ -409,6 +440,12 @@ impl Perin {
             rep_rx,
             kb_cmd_tx,
             kb_rep_rx,
+            kb_battery_rx,
+            kb_battery_known: None,
+            kb_battery_online: false,
+            kb_battery_receiver: false,
+            kb_stats_stream: false,
+            kb_stats_last: Instant::now(),
             mouse: MouseState::default(),
             kb: K86State::default(),
             levels: [400, 800, 1600, 3200, 4800],
@@ -541,8 +578,8 @@ impl Perin {
             }
             self.mouse = report.state;
             record_battery(self);
-            if let Some(notice) = report.notice {
-                self.notice = Some(notice);
+            if let Some((ok, texto)) = report.notice {
+                self.notice = Some((Some(Device::Mouse), ok, texto));
             }
             if self.settings.low_battery_alert {
                 if let Some(b) = self.mouse.battery {
@@ -557,6 +594,19 @@ impl Perin {
                         self.low_battery_warned = false;
                     }
                 }
+            }
+        }
+        while let Ok(leitura) = self.kb_battery_rx.try_recv() {
+            self.kb_battery_online = leitura.online;
+            self.kb_battery_receiver = leitura.receiver;
+            if let Some(b) = leitura.level {
+                let hora = if leitura.last_read_secs > 0 {
+                    leitura.last_read_secs
+                } else {
+                    now_secs()
+                };
+                self.kb_battery_known = Some((b, hora));
+                record_kb_battery(self, b);
             }
         }
         while let Ok(report) = self.kb_rep_rx.try_recv() {
@@ -594,8 +644,19 @@ impl Perin {
                 }
             }
             self.kb = report.state;
-            if let Some(notice) = report.notice {
-                self.notice = Some(notice);
+            if let Some(b) = self.kb.battery {
+                let hora = if self.kb.battery_last_read_secs > 0 {
+                    self.kb.battery_last_read_secs
+                } else {
+                    now_secs()
+                };
+                self.kb_battery_known = Some((b, hora));
+                record_kb_battery(self, b);
+            }
+            self.kb_battery_online = self.kb_battery_online || self.kb.battery_online;
+            self.kb_battery_receiver = self.kb_battery_receiver || self.kb.battery_receiver;
+            if let Some((ok, texto)) = report.notice {
+                self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
         }
         if let Some(rx) = &self.update_rx {
@@ -623,10 +684,25 @@ impl Perin {
         // e só com a janela visível ou o teclado selecionado, para
         // não acordar o aparelho à toa na bandeja.
         if self.kb_last_refresh.elapsed() > Duration::from_secs(20)
+            && self.kb.transport != Some(k86::Transport::Receiver)
             && (self.device == Device::Keyboard || visibilidade_desejada())
         {
             self.kb_last_refresh = Instant::now();
             let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
+        }
+        // Estatísticas na tela TFT: pacote nativo de RAM, sem
+        // gravar na memória da tela, então repetir a cada 5 s é
+        // seguro. A fonte aberta manda a cada 1 s.
+        if self.kb_stats_stream
+            && self.kb.connected
+            && self.kb_stats_last.elapsed() > Duration::from_secs(5)
+        {
+            self.kb_stats_last = Instant::now();
+            let tx = self.kb_cmd_tx.clone();
+            std::thread::spawn(move || {
+                let stats = estatisticas_pc();
+                let _ = tx.send(k86::Command::ScreenStats(stats));
+            });
         }
     }
 
@@ -649,6 +725,22 @@ impl Perin {
             return t("previsão desligada nos Ajustes").into();
         }
         battery_forecast(&self.battery_history, self.charging(), battery, 0.60)
+    }
+
+    fn kb_battery_display(&self) -> Option<u8> {
+        self.kb
+            .battery
+            .or_else(|| self.kb_battery_known.map(|(b, _)| b))
+    }
+
+    fn kb_forecast(&self, battery: u8) -> String {
+        if !self.settings.battery_forecast_enabled {
+            return t("previsão desligada nos Ajustes").into();
+        }
+        // Sem campo de carregando no receptor: previsão de uso,
+        // nunca de carga inventada. Reserva de 0,5 h por ponto
+        // rotulada aprendendo, bateria de 4000 mAh.
+        battery_forecast(&self.kb_battery_history, false, battery, 0.50)
     }
 
     fn profile_index(&self) -> usize {
@@ -675,7 +767,7 @@ impl Perin {
             active: self.active_level,
             rate_index: self.rate_index,
         });
-        self.notice = Some((true, t("Salvando no mouse…").into()));
+        self.notice = Some((Some(Device::Mouse), true, t("Salvando no mouse…").into()));
     }
 
     fn save_settings_device(&mut self) {
@@ -689,7 +781,7 @@ impl Perin {
 
     fn kb_send(&mut self, command: k86::Command, aviso: &'static str) {
         let _ = self.kb_cmd_tx.send(command);
-        self.notice = Some((true, t(aviso).into()));
+        self.notice = Some((Some(Device::Keyboard), true, t(aviso).into()));
     }
 }
 
@@ -862,8 +954,32 @@ fn entrada(duracao_ms: u64) -> Animation {
     Animation::new(Duration::from_millis(duracao_ms)).with_easing(ease_out_quint())
 }
 
+/// Caminho ou erro sem espaço não pode passar da janela: insere
+/// ponto de quebra invisível depois de barra e sublinhado em
+/// palavra longa, só na exibição do aviso.
+fn quebrar_tokens_longos(texto: &str) -> String {
+    texto
+        .split(' ')
+        .map(|palavra| {
+            if palavra.chars().count() > 24 {
+                palavra
+                    .replace('\\', "\\\u{200b}")
+                    .replace('/', "/\u{200b}")
+                    .replace('_', "_\u{200b}")
+            } else {
+                palavra.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn texto(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
     div()
+        // Sem min_w(0) o texto impõe a frase inteira como largura
+        // mínima na linha flex e corta na direita sem quebrar.
+        .min_w(px(0.0))
+        .max_w_full()
         .text_size(px(tamanho))
         .text_color(rgb(cor))
         .whitespace_normal()
@@ -906,6 +1022,8 @@ fn barra_rel(fracao: f32, altura: f32) -> gpui::Div {
 
 fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
     let base = div()
+        .min_w(px(0.0))
+        .max_w_full()
         .rounded(px(999.0))
         .px(px(16.0))
         .py(px(9.0))
@@ -934,6 +1052,8 @@ fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
 
 fn chip(rotulo: impl Into<String>, ativo: bool) -> gpui::Div {
     let base = div()
+        .min_w(px(0.0))
+        .max_w_full()
         .rounded(px(999.0))
         .px(px(13.0))
         .py(px(8.0))
@@ -1003,8 +1123,21 @@ fn item_linha(rotulo: impl Into<String>, valor: impl Into<String>) -> gpui::Div 
         .rounded(px(12.0))
         .px(px(12.0))
         .py(px(10.0))
-        .child(texto(rotulo, 12.5, TEXTO))
-        .child(texto(valor, 12.5, SUAVE))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(texto(rotulo, 12.5, TEXTO)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .min_w(px(0.0))
+                .flex()
+                .justify_end()
+                .child(texto(valor, 12.5, SUAVE).text_right()),
+        )
 }
 
 fn nota(texto_nota: impl Into<String>) -> gpui::Div {
@@ -1029,9 +1162,10 @@ fn grade2(esquerda: gpui::Div, direita: gpui::Div) -> gpui::Div {
     div()
         .w_full()
         .flex()
+        .items_start()
         .gap(px(14.0))
-        .child(div().flex_1().child(esquerda))
-        .child(div().flex_1().child(direita))
+        .child(div().flex_1().min_w(px(0.0)).child(esquerda))
+        .child(div().flex_1().min_w(px(0.0)).child(direita))
 }
 
 fn cor_rgb(cor: (u8, u8, u8)) -> u32 {
@@ -1070,7 +1204,13 @@ impl Render for Perin {
             }
             Device::Keyboard => {
                 if self.kb.connected {
-                    (t("Cabo USB ligado"), true)
+                    (
+                        match self.kb.transport {
+                            Some(k86::Transport::Receiver) => t("Receptor 2,4 GHz ligado"),
+                            _ => t("Cabo USB ligado"),
+                        },
+                        true,
+                    )
                 } else {
                     (t("Teclado não encontrado"), false)
                 }
@@ -1136,6 +1276,7 @@ impl Render for Perin {
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .h_full()
                     .relative()
                     .child(
@@ -1176,6 +1317,7 @@ impl Render for Perin {
                                     .child(
                                         div()
                                             .flex_1()
+                                            .min_w(px(0.0))
                                             .flex()
                                             .flex_col()
                                             .gap(px(4.0))
@@ -1224,27 +1366,38 @@ impl Render for Perin {
                                             .child(texto_forte(pill, 12.0, 0x5eead4)),
                                     ),
                             )
-                            .children(self.notice.as_ref().map(|(ok, texto_aviso)| {
-                                div()
-                                    .w_full()
-                                    .rounded(px(12.0))
-                                    .border_1()
-                                    .border_color(rgb(if *ok { 0x1d5c4d } else { 0x6b5a1d }))
-                                    .bg(rgb(if *ok { 0x0c2b26 } else { 0x2b240c }))
-                                    .px(px(14.0))
-                                    .py(px(10.0))
-                                    .child(texto_forte(
-                                        texto_aviso.clone(),
-                                        13.0,
-                                        if *ok { ACENTO_CLARO } else { AMARELO },
-                                    ))
-                            }))
+                            .children(
+                                self.notice
+                                    .as_ref()
+                                    .filter(|(dono, _, _)| dono.is_none() || *dono == Some(device))
+                                    .map(|(_, ok, texto_aviso)| {
+                                        div()
+                                            .w_full()
+                                            .rounded(px(12.0))
+                                            .border_1()
+                                            .border_color(rgb(if *ok {
+                                                0x1d5c4d
+                                            } else {
+                                                0x6b5a1d
+                                            }))
+                                            .bg(rgb(if *ok { 0x0c2b26 } else { 0x2b240c }))
+                                            .px(px(14.0))
+                                            .py(px(10.0))
+                                            .child(texto_forte(
+                                                quebrar_tokens_longos(texto_aviso),
+                                                13.0,
+                                                if *ok { ACENTO_CLARO } else { AMARELO },
+                                            ))
+                                    }),
+                            )
                             // Rolagem interna: nada corta embaixo
                             // na janela fixa, em nenhum idioma.
                             .child(
                                 div()
                                     .id("conteudo")
                                     .flex_1()
+                                    .min_w(px(0.0))
+                                    .min_h(px(0.0))
                                     .w_full()
                                     .overflow_y_scroll()
                                     .track_scroll(&self.scroll)
@@ -1260,7 +1413,7 @@ impl Render for Perin {
 impl Perin {
     /// Menu lateral inteligente: aparelhos com estado real e só
     /// as abas que fazem sentido para o aparelho escolhido.
-    fn menu_lateral(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn menu_lateral(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let mouse_ligado = matches!(
             self.mouse.connection,
             Connection::Receiver | Connection::Cable
@@ -1276,10 +1429,16 @@ impl Perin {
             },
         };
         let kb_sub = if self.kb.connected {
+            let transporte = match self.kb.transport {
+                Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
+                _ => t("cabo USB"),
+            };
             match self.kb.family {
-                Some(familia) => tf("Teclado · cabo USB · {}", &[familia.label()]),
-                None => t("Teclado · cabo USB").into(),
+                Some(familia) => tf("Teclado · {} · {}", &[transporte, familia.label()]),
+                None => tf("Teclado · {}", &[transporte]),
             }
+        } else if self.kb_battery_online {
+            t("Teclado · receptor 2,4 GHz").into()
         } else {
             t("Teclado · sem ligação").into()
         };
@@ -1381,9 +1540,11 @@ impl Perin {
         }
 
         div()
+            .id("menu-lateral")
             .w(px(232.0))
             .flex_shrink_0()
             .h_full()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(14.0))
@@ -1445,7 +1606,7 @@ impl Perin {
                     .child(aparelho(
                         "Attack Shark K86",
                         kb_sub,
-                        self.kb.connected,
+                        self.kb.connected || self.kb_battery_online,
                         Device::Keyboard,
                         cx,
                     ))
@@ -1458,7 +1619,7 @@ impl Perin {
                     )),
             )
             .child(nav)
-            .child(div().flex_1())
+            .child(div().flex_1().min_w(px(0.0)).min_h(px(0.0)))
             .child(texto(
                 t("Sem conta, sem nuvem.\nTudo fica no aparelho."),
                 11.0,
@@ -1536,7 +1697,7 @@ impl Perin {
                 cartao_nivel.bg(rgb(CARTAO)).border_color(rgb(BORDA))
             };
             let cartao_nivel = std::rc::Rc::new(std::cell::RefCell::new(Some(cartao_nivel)));
-            linha = linha.child(div().flex_1().with_animation(
+            linha = linha.child(div().flex_1().min_w(px(0.0)).with_animation(
                 ("nivel-entrada", i),
                 entrada(700 + i as u64 * 120),
                 move |el, delta| {
@@ -1614,9 +1775,10 @@ impl Perin {
         };
         let medidor =
             |id: &'static str, rotulo: &'static str, valor: String, sub: String, duracao: u64| {
-                div()
-                    .flex_1()
-                    .with_animation(id, entrada(duracao), move |el, delta| {
+                div().flex_1().min_w(px(0.0)).with_animation(
+                    id,
+                    entrada(duracao),
+                    move |el, delta| {
                         el.relative()
                             .top(px((1.0 - delta) * 22.0))
                             .opacity(delta)
@@ -1630,7 +1792,8 @@ impl Perin {
                                     .child(texto_forte(valor.clone(), 27.0, TEXTO))
                                     .child(texto(sub.clone(), 12.5, SUAVE)),
                             )
-                    })
+                    },
+                )
             };
         div()
             .flex()
@@ -1731,7 +1894,7 @@ impl Perin {
                                 )
                                 .child(
                                     div()
-                                        .flex_1()
+                                        .flex_1().min_w(px(0.0))
                                         .flex()
                                         .flex_col()
                                         .gap(px(9.0))
@@ -1770,7 +1933,7 @@ impl Perin {
                     .flex()
                     .gap(px(12.0))
                     .w_full()
-                    .child(div().flex_1().with_animation(
+                    .child(div().flex_1().min_w(px(0.0)).with_animation(
                         "med-bateria",
                         entrada(900),
                         move |el, delta| {
@@ -2062,7 +2225,7 @@ impl Perin {
                 ))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     let _ = app.cmd_tx.send(Command::SwitchProfile(i as u8));
-                    app.notice = Some((true, t("Trocando de perfil…").into()));
+                    app.notice = Some((Some(Device::Mouse), true, t("Trocando de perfil…").into()));
                     cx.notify();
                 }));
             let cartao_perfil = std::rc::Rc::new(std::cell::RefCell::new(Some(if ativo {
@@ -2074,7 +2237,7 @@ impl Perin {
                     .bg(degrade(150.0, CARTAO_ALTO, CARTAO))
                     .border_color(rgb(BORDA))
             })));
-            linha = linha.child(div().flex_1().with_animation(
+            linha = linha.child(div().flex_1().min_w(px(0.0)).with_animation(
                 ("perfil-entrada", i),
                 entrada(750 + i as u64 * 140),
                 move |el, delta| {
@@ -2141,13 +2304,17 @@ impl Perin {
                 {
                     Ok(()) => {
                         self.notice = Some((
+                            None,
                             true,
                             tf("Perfil exportado para {}.", &[&path.display().to_string()]),
                         ))
                     }
                     Err(_) => {
-                        self.notice =
-                            Some((false, t("Não consegui gravar o arquivo do perfil.").into()))
+                        self.notice = Some((
+                            None,
+                            false,
+                            t("Não consegui gravar o arquivo do perfil.").into(),
+                        ))
                     }
                 }
             }
@@ -2186,13 +2353,17 @@ impl Perin {
                             }
                         }
                         self.notice = Some((
+                            None,
                             true,
                             t("Perfil importado. Toque em Salvar no mouse para gravar.").into(),
                         ));
                     }
                     None => {
-                        self.notice =
-                            Some((false, t("Esse arquivo não é um perfil do Perin.").into()))
+                        self.notice = Some((
+                            None,
+                            false,
+                            t("Esse arquivo não é um perfil do Perin.").into(),
+                        ))
                     }
                 }
             }
@@ -2336,11 +2507,11 @@ impl Perin {
                     .text_color(rgb(frente))
                     .child(if rotulo == "Space" { "" } else { rotulo });
                 tecla = if rotulo == "Space" {
-                    tecla.flex_1()
+                    tecla.flex_1().min_w(px(0.0))
                 } else if linha == 4 {
                     tecla.w(px(46.0)).flex_shrink_0()
                 } else {
-                    tecla.flex_1()
+                    tecla.flex_1().min_w(px(0.0))
                 };
                 if modo != KbDesenho::Geral {
                     tecla = tecla
@@ -2378,6 +2549,13 @@ impl Perin {
 
     fn kb_sem_ligacao(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         if self.kb.connected {
+            // Conectado pelo receptor: a tela diz o que fica pelo
+            // cabo, em vez de deixar o botão falhar sem explicação.
+            if self.kb.transport == Some(k86::Transport::Receiver) {
+                return Some(nota(t(
+                    "Pelo receptor 2,4 GHz: leitura, iluminação principal, sono e relógio da tela. Perfil, iluminação lateral, debounce, remapeamento, macros, cor por tecla, estatísticas e imagem da tela são pelo cabo USB.",
+                )));
+            }
             return None;
         }
         Some(
@@ -2387,7 +2565,7 @@ impl Perin {
                 .flex_col()
                 .gap(px(12.0))
                 .child(nota(t(
-                    "Teclado não encontrado pelo cabo USB. Ligue o cabo, confira a chave do K86 em modo cabo e leia de novo. Por 2,4 GHz e Bluetooth ele digita normal, mas configurar é pelo cabo.",
+                    "Teclado não encontrado pelo cabo nem pelo receptor. Ligue o cabo, ou confira o receptor no USB e a chave do K86 em 2,4 GHz, acorde com uma tecla e leia de novo. Pelo receptor entram leitura, iluminação, sono e relógio da tela; perfil, remapeamento, macros, cor por tecla e imagem da tela são pelo cabo.",
                 )))
                 .child(
                     div().flex().flex_wrap().gap(px(8.0)).child(
@@ -2397,7 +2575,7 @@ impl Perin {
                                 app.kb_last_refresh = Instant::now();
                                 let _ = app.kb_cmd_tx.send(k86::Command::Refresh);
                                 app.notice =
-                                    Some((true, t("Lendo o teclado…").into()));
+                                    Some((Some(Device::Keyboard), true, t("Lendo o teclado…").into()));
                                 cx.notify();
                             })),
                     ),
@@ -2451,21 +2629,36 @@ impl Perin {
                     .flex_col()
                     .gap(px(7.0))
                     .child(titulo_cartao(t("Bateria")))
-                    .child(texto_forte("--", 38.0, TEXTO))
-                    .child(barra_rel(0.0, 9.0))
+                    .child(texto_forte(
+                        match self.kb_battery_display() {
+                            Some(b) => format!("{b}%"),
+                            None => "--".into(),
+                        },
+                        38.0,
+                        TEXTO,
+                    ))
+                    .child(barra_rel(
+                        self.kb_battery_display().unwrap_or(0) as f32 / 100.0,
+                        9.0,
+                    ))
                     .child(texto(
-                        t("Sem leitura de bateria documentada neste protocolo, nenhum percentual inventado. A previsão aprendida pelo seu uso entra assim que houver leitura real, igual ao mouse."),
+                        match self.kb_battery_display() {
+                            Some(b) => self.kb_forecast(b),
+                            None if self.kb_battery_receiver && !self.kb_battery_online => {
+                                t("Teclado dormindo ou desligado no receptor. Acorde ele para ler a bateria.").into()
+                            }
+                            None => t("Sem leitura ainda. A bateria vem pelo receptor 2,4 GHz, confira se ele está no USB e o teclado em 2,4 GHz.").into(),
+                        },
                         12.0,
                         SUAVE,
                     ))
                     .child(texto(
-                        if self.kb_battery_history.is_empty() {
-                            t("última leitura: sem leitura ainda").to_string()
-                        } else {
-                            tf(
-                                "última leitura: sem leitura ainda · {} amostras guardadas",
-                                &[&self.kb_battery_history.len().to_string()],
-                            )
+                        match self.kb_battery_known {
+                            Some((_, hora)) => tf(
+                                "última leitura às {} pelo receptor 2,4 GHz",
+                                &[&hora_local(hora)],
+                            ),
+                            None => t("última leitura: sem leitura ainda").into(),
                         },
                         11.5,
                         0x6b7288,
@@ -2479,7 +2672,14 @@ impl Perin {
                     .child(item_linha(
                         t("Conexão"),
                         if self.kb.connected {
-                            t("Cabo USB")
+                            match self.kb.transport {
+                                Some(k86::Transport::Receiver) => {
+                                    t("Receptor 2,4 GHz")
+                                }
+                                _ => t("Cabo USB"),
+                            }
+                        } else if self.kb_battery_online {
+                            t("Receptor 2,4 GHz")
                         } else {
                             t("sem ligação")
                         },
@@ -3162,8 +3362,7 @@ impl Perin {
                                                 );
                                             }
                                             _ => {
-                                                app.notice = Some((
-                                                    false,
+                                                app.notice = Some((Some(Device::Keyboard), false,
                                                     t("Escolha a tecla e a função nova antes de aplicar.")
                                                         .into(),
                                                 ));
@@ -3215,13 +3414,17 @@ impl Perin {
                 {
                     Ok(()) => {
                         self.notice = Some((
+                            Some(Device::Keyboard),
                             true,
                             tf("Perfil exportado para {}.", &[&path.display().to_string()]),
                         ))
                     }
                     Err(_) => {
-                        self.notice =
-                            Some((false, t("Não consegui gravar o arquivo do perfil.").into()))
+                        self.notice = Some((
+                            Some(Device::Keyboard),
+                            false,
+                            t("Não consegui gravar o arquivo do perfil.").into(),
+                        ))
                     }
                 }
             }
@@ -3277,15 +3480,17 @@ impl Perin {
                                 .kb_cmd_tx
                                 .send(k86::Command::SetPerKeyColors(file.per_key_colors));
                         }
-                        self.notice = Some((
-                            true,
+                        self.notice = Some((Some(Device::Keyboard), true,
                             t("Perfil importado e enviado tecla por tecla, com conferência em cada gravação.")
                                 .into(),
                         ));
                     }
                     None => {
-                        self.notice =
-                            Some((false, t("Esse arquivo não é um perfil do Perin.").into()))
+                        self.notice = Some((
+                            Some(Device::Keyboard),
+                            false,
+                            t("Esse arquivo não é um perfil do Perin.").into(),
+                        ))
                     }
                 }
             }
@@ -3305,7 +3510,11 @@ impl Perin {
                         let _ = app
                             .kb_cmd_tx
                             .send(k86::Command::ReadMacro { index: indice });
-                        app.notice = Some((true, t("Lendo a macro do teclado…").into()));
+                        app.notice = Some((
+                            Some(Device::Keyboard),
+                            true,
+                            t("Lendo a macro do teclado…").into(),
+                        ));
                         cx.notify();
                     })),
             );
@@ -3483,8 +3692,7 @@ impl Perin {
                                 .on_click(cx.listener(|app, _, _, cx| {
                                     app.kb_macro_recording = !app.kb_macro_recording;
                                     app.kb_macro_last = None;
-                                    app.notice = Some((
-                                        true,
+                                    app.notice = Some((Some(Device::Keyboard), true,
                                         if app.kb_macro_recording {
                                             t("Gravando: digite no teclado do PC e toque em Parar gravação.")
                                                 .into()
@@ -3549,8 +3757,7 @@ impl Perin {
                                         app.kb_pending_action =
                                             Some(k86::action_macro(app.kb_macro_index, 0));
                                         app.go(Page::KbMapa);
-                                        app.notice = Some((
-                                            true,
+                                        app.notice = Some((Some(Device::Keyboard), true,
                                             t("Escolha a tecla no desenho e aplique para ligar a macro.")
                                                 .into(),
                                         ));
@@ -3612,7 +3819,7 @@ impl Perin {
                     .gap(px(12.0))
                     .child(titulo_cartao(t("Imagem e GIF")))
                     .child(texto(
-                        t("Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso de CPU, memória, disco e rede."),
+                        t("Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso e temperatura da CPU, memória, disco e rede, atualizando a cada 5 segundos."),
                         12.0,
                         SUAVE,
                     ))
@@ -3650,21 +3857,31 @@ impl Perin {
                                     })),
                             )
                             .child(
-                                botao(t("Estatísticas do PC"), false)
-                                    .id("kb-tela-stats")
-                                    .on_click(cx.listener(|app, _, _, cx| {
+                                botao(
+                                    if self.kb_stats_stream {
+                                        t("Parar estatísticas")
+                                    } else {
+                                        t("Estatísticas do PC")
+                                    },
+                                    self.kb_stats_stream,
+                                )
+                                .id("kb-tela-stats")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.kb_stats_stream = !app.kb_stats_stream;
+                                    if app.kb_stats_stream {
                                         app.kb_screen_label = "estatísticas do PC";
-                                        let tx = app.kb_cmd_tx.clone();
-                                        std::thread::spawn(move || {
-                                            let stats = estatisticas_pc();
-                                            let _ = tx.send(k86::Command::ScreenStats(stats));
-                                        });
-                                        app.notice = Some((
-                                            true,
-                                            t("Medindo o PC e enviando para a tela…").into(),
+                                        app.kb_stats_last =
+                                            Instant::now() - Duration::from_secs(10);
+                                        app.notice = Some((Some(Device::Keyboard), true,
+                                            t("Estatísticas ligadas na tela, atualizando a cada 5 segundos.").into(),
                                         ));
-                                        cx.notify();
-                                    })),
+                                    } else {
+                                        app.notice = Some((Some(Device::Keyboard), true,
+                                            t("Estatísticas paradas.").into(),
+                                        ));
+                                    }
+                                    cx.notify();
+                                })),
                             )
                             .child(
                                 botao(t("Apagar imagem"), false)
@@ -3685,7 +3902,7 @@ impl Perin {
                     ))
                     .child(item_linha(
                         t("Estatísticas do PC"),
-                        if self.kb_screen_label == "estatísticas do PC" {
+                        if self.kb_stats_stream {
                             t("Ligadas")
                         } else {
                             t("Desligadas")
@@ -3694,6 +3911,9 @@ impl Perin {
             ))
             .child(nota(t(
                 "A imagem é cortada no centro e reduzida para 240 por 135, o tamanho da tela. JPG ainda não entra: converta para PNG ou GIF antes de enviar.",
+            )))
+            .child(nota(t(
+                "Temperatura da CPU entra no painel nativo de estatísticas. Temperatura da GPU não tem campo nesse painel, e desenhar painel próprio a cada poucos segundos regravaria a memória da tela, então ela fica fora para não desgastar o teclado.",
             )))
     }
 
@@ -3724,8 +3944,7 @@ impl Perin {
                         );
                     }
                     Err(_) => {
-                        self.notice = Some((
-                            false,
+                        self.notice = Some((Some(Device::Keyboard), false,
                             t("Não consegui converter essa imagem. Envie PNG, GIF ou BMP; JPG ainda não entra.")
                                 .into(),
                         ));
@@ -3737,6 +3956,7 @@ impl Perin {
         {
             let _ = gif;
             self.notice = Some((
+                Some(Device::Keyboard),
                 false,
                 t("Enviar imagem é pelo seletor de arquivos do Windows.").into(),
             ));
@@ -3763,6 +3983,7 @@ impl Perin {
             .child(
                 div()
                     .flex_1()
+                    .min_w(px(0.0))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -3832,7 +4053,7 @@ impl Perin {
                                     .gap(px(12.0))
                                     .child(
                                         div()
-                                            .flex_1()
+                                            .flex_1().min_w(px(0.0))
                                             .flex()
                                             .flex_col()
                                             .gap(px(2.0))
@@ -3865,7 +4086,7 @@ impl Perin {
                                     .gap(px(12.0))
                                     .child(
                                         div()
-                                            .flex_1()
+                                            .flex_1().min_w(px(0.0))
                                             .flex()
                                             .flex_col()
                                             .gap(px(2.0))
@@ -4034,7 +4255,7 @@ impl Perin {
                                     .gap(px(12.0))
                                     .child(
                                         div()
-                                            .flex_1()
+                                            .flex_1().min_w(px(0.0))
                                             .flex()
                                             .flex_col()
                                             .gap(px(2.0))
@@ -4133,19 +4354,73 @@ impl Perin {
             }
         }
 
-        // Bandeja: um ícone por aparelho ou um só, escolha dele.
-        let mut bandeja_chips = linha_chips();
-        for (indice, (valor, rotulo)) in
-            [("all", "Todas as baterias"), ("single", "Um aparelho só")]
-                .into_iter()
-                .enumerate()
+        // Bandeja: um interruptor por aparelho, com atalhos para
+        // todas e nenhuma. Compacto, sem vão embaixo.
+        let escolhidos = self.settings.tray_devices();
+        let mut bandeja_linhas = div().flex().flex_col().gap(px(2.0)).w_full();
+        for (indice, (valor, rotulo, sub)) in [
+            ("mouse", "Mouse", "Darmoshark M3"),
+            ("keyboard", "Teclado", "Attack Shark K86"),
+            ("controller", "Controle", "8BitDo Pro 3 · em breve"),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            let selecionado = self.settings.tray_battery_mode == valor;
-            bandeja_chips = bandeja_chips.child(
-                chip(t(rotulo), selecionado)
-                    .id(("bandeja-modo", indice))
+            let ligado = escolhidos.iter().any(|d| d == valor);
+            bandeja_linhas = bandeja_linhas.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(12.0))
+                    .py(px(5.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(texto_forte(t(rotulo), 13.5, TEXTO))
+                            .child(texto(t(sub), 11.5, SUAVE)),
+                    )
+                    .child(
+                        interruptor(ligado)
+                            .id(("bandeja-aparelho", indice))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                let mut lista = app.settings.tray_devices();
+                                if lista.iter().any(|d| d == valor) {
+                                    lista.retain(|d| d != valor);
+                                } else {
+                                    lista.push(valor.to_string());
+                                }
+                                app.settings.tray_devices = Some(lista);
+                                let mut notice = None;
+                                app.settings.save_or_notice(&mut notice);
+                                if notice.is_some() {
+                                    app.notice = notice;
+                                }
+                                #[cfg(windows)]
+                                atualizar_bandeja(app);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        let mut bandeja_atalhos = linha_chips();
+        for (indice, (rotulo, todos)) in [("Todas", true), ("Nenhuma", false)]
+            .into_iter()
+            .enumerate()
+        {
+            bandeja_atalhos = bandeja_atalhos.child(
+                chip(t(rotulo), false)
+                    .id(("bandeja-atalho", indice))
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        app.settings.tray_battery_mode = valor.to_string();
+                        app.settings.tray_devices = Some(if todos {
+                            vec!["mouse".into(), "keyboard".into(), "controller".into()]
+                        } else {
+                            Vec::new()
+                        });
                         let mut notice = None;
                         app.settings.save_or_notice(&mut notice);
                         if notice.is_some() {
@@ -4156,33 +4431,6 @@ impl Perin {
                         cx.notify();
                     })),
             );
-        }
-        if self.settings.tray_battery_mode != "all" {
-            for (indice, (valor, rotulo)) in [
-                ("mouse", "Mouse"),
-                ("keyboard", "Teclado"),
-                ("controller", "Controle"),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let selecionado = self.settings.tray_device == valor;
-                bandeja_chips = bandeja_chips.child(
-                    chip(t(rotulo), selecionado)
-                        .id(("bandeja-aparelho", indice))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.settings.tray_device = valor.to_string();
-                            let mut notice = None;
-                            app.settings.save_or_notice(&mut notice);
-                            if notice.is_some() {
-                                app.notice = notice;
-                            }
-                            #[cfg(windows)]
-                            atualizar_bandeja(app);
-                            cx.notify();
-                        })),
-                );
-            }
         }
 
         let mut idiomas = div().flex().flex_wrap().gap(px(8.0));
@@ -4245,7 +4493,7 @@ impl Perin {
                 .p(px(18.0))
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
+                .gap(px(10.0))
                 .child(self.linha_opcao(
                     cx,
                     t("Aviso de bateria fraca"),
@@ -4334,8 +4582,7 @@ impl Perin {
                             Ok(status) => {
                                 app.autostart_status = status;
                                 if notice.is_none() {
-                                    app.notice = Some((
-                                        true,
+                                    app.notice = Some((None, true,
                                         if v {
                                             t("Início com o Windows ligado e conferido.")
                                                 .into()
@@ -4348,7 +4595,7 @@ impl Perin {
                             }
                             Err(erro) => {
                                 app.autostart_status = erro.clone();
-                                app.notice = Some((false, erro));
+                                app.notice = Some((None, false, erro));
                             }
                         }
                         if notice.is_some() && app.notice.is_none() {
@@ -4383,11 +4630,12 @@ impl Perin {
                         .w_full()
                         .child(texto_forte(t("Bateria na bandeja"), 15.0, TEXTO))
                         .child(texto(
-                            t("Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Todas mostra um ícone por aparelho conectado."),
+                            t("Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; nenhuma mantém só o ícone do Perin para abrir e sair."),
                             12.5,
                             SUAVE,
                         ))
-                        .child(bandeja_chips),
+                        .child(bandeja_linhas)
+                        .child(bandeja_atalhos),
                 ),
         )
         .child(
@@ -4400,7 +4648,7 @@ impl Perin {
                 .gap(px(12.0))
                 .child(
                     div()
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
@@ -4417,11 +4665,13 @@ impl Perin {
             div()
                 .flex()
                 .flex_wrap()
+                .items_start()
                 .gap(px(12.0))
                 .w_full()
                 .child(
                     cartao()
-                        .flex_1()
+                        .w(relative(0.485))
+                        .min_w(px(0.0))
                         .p(px(16.0))
                         .flex()
                         .flex_col()
@@ -4438,7 +4688,8 @@ impl Perin {
                 )
                 .child(
                     cartao()
-                        .flex_1()
+                        .w(relative(0.485))
+                        .min_w(px(0.0))
                         .p(px(16.0))
                         .flex()
                         .flex_col()
@@ -4465,7 +4716,8 @@ impl Perin {
                 )
                 .child(
                     cartao()
-                        .flex_1()
+                        .w(relative(0.485))
+                        .min_w(px(0.0))
                         .p(px(16.0))
                         .flex()
                         .flex_col()
@@ -4484,7 +4736,7 @@ impl Perin {
                                                 diagnostico_janelas()
                                             ));
                                             app.notice =
-                                                Some((true, t("Diagnóstico copiado.").into()));
+                                                Some((Some(Device::Keyboard), true, t("Diagnóstico copiado.").into()));
                                         }
                                         cx.notify();
                                     }),
@@ -4508,8 +4760,7 @@ impl Perin {
                 self.kb_send(k86::Command::SetSleep(sono), "Salvando o sono automático…");
             }
             None => {
-                self.notice = Some((
-                    false,
+                self.notice = Some((Some(Device::Keyboard), false,
                     t("Sem leitura dos tempos de sono ainda. Leia o teclado de novo antes de salvar.")
                         .into(),
                 ));
@@ -5379,18 +5630,33 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         ),
         tooltip: mouse_tooltip,
     };
-    // Teclado sem leitura de bateria documentada: ícone com o
-    // aparelho no centro e anel vazio, tooltip honesto, nenhum
-    // percentual inventado.
+    // Teclado com bateria pelo receptor 2,4 GHz. Sem campo de
+    // carregando confiável, o raio não aparece para ele.
+    let kb_bateria = app.kb_battery_display();
     let teclado = TrayInfo {
         device: Device::Keyboard,
-        battery: None,
-        charging: app.kb.connected,
-        connected: app.kb.connected,
-        tooltip: if app.kb.connected {
-            t("Perin · Attack Shark K86 · cabo USB · bateria sem leitura neste protocolo").into()
-        } else {
-            t("Perin · Attack Shark K86 · sem ligação").into()
+        battery: kb_bateria,
+        charging: false,
+        connected: app.kb.connected || app.kb_battery_online,
+        tooltip: match kb_bateria {
+            Some(b) => {
+                let previsao = app.kb_forecast(b);
+                let hora = match app.kb_battery_known {
+                    Some((_, hora)) => tf(" · última leitura às {}", &[&hora_local(hora)]),
+                    None => String::new(),
+                };
+                tf(
+                    "Perin · Attack Shark K86 · {}% · {}{}",
+                    &[&b.to_string(), &previsao, &hora],
+                )
+            }
+            None if app.kb_battery_receiver && !app.kb_battery_online => {
+                t("Perin · Attack Shark K86 · dormindo ou desligado").into()
+            }
+            None if app.kb.connected => {
+                t("Perin · Attack Shark K86 · cabo USB · sem leitura de bateria ainda").into()
+            }
+            None => t("Perin · Attack Shark K86 · sem ligação").into(),
         },
     };
     let controle = TrayInfo {
@@ -5404,35 +5670,35 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
             t("Perin · 8BitDo Pro 3 · em breve").into()
         },
     };
-    if app.settings.tray_battery_mode == "all" {
-        let mut infos = Vec::new();
-        if mouse.connected || mouse.battery.is_some() {
-            infos.push(mouse);
-        }
-        if teclado.connected {
-            infos.push(teclado);
-        }
-        // Controle entra quando o módulo dele existir e ele
-        // estiver conectado. Sem nenhum aparelho, o mouse fica
-        // como ícone da bandeja para fechar para a bandeja
-        // nunca deixar o app invisível sem saída.
-        if infos.is_empty() {
-            infos.push(TrayInfo {
-                device: Device::Mouse,
-                battery: mouse_bateria,
-                charging: false,
-                connected: false,
-                tooltip: t("Perin · nenhum aparelho conectado").into(),
-            });
-        }
-        infos
-    } else {
-        vec![match app.settings.tray_device.as_str() {
-            "keyboard" => teclado,
-            "controller" => controle,
-            _ => mouse,
-        }]
+    let escolhidos = app.settings.tray_devices();
+    let mut infos = Vec::new();
+    if escolhidos.iter().any(|d| d == "mouse") && (mouse.connected || mouse.battery.is_some()) {
+        infos.push(mouse);
     }
+    if escolhidos.iter().any(|d| d == "keyboard")
+        && (teclado.connected || teclado.battery.is_some())
+    {
+        infos.push(teclado);
+    }
+    // Controle entra quando o módulo dele existir e ele estiver
+    // conectado; o interruptor dele já fica salvo. Sem nenhum
+    // ícone de bateria, um ícone do Perin fica na bandeja para
+    // fechar para a bandeja nunca deixar o app sem saída.
+    let _ = controle;
+    if infos.is_empty() {
+        infos.push(TrayInfo {
+            device: Device::Mouse,
+            battery: if escolhidos.iter().any(|d| d == "mouse") {
+                mouse_bateria
+            } else {
+                None
+            },
+            charging: false,
+            connected: false,
+            tooltip: t("Perin · nenhum aparelho conectado").into(),
+        });
+    }
+    infos
 }
 
 #[cfg(windows)]
@@ -5509,8 +5775,8 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             let sair = MenuItem::with_id("perin-sair", t("Sair"), true, None);
             let _ = menu.append(&abrir);
             let _ = menu.append(&sair);
-            let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 64);
-            match tray_icon::Icon::from_rgba(rgba, 64, 64) {
+            let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 128);
+            match tray_icon::Icon::from_rgba(rgba, 128, 128) {
                 Ok(icon) => {
                     match tray_icon::TrayIconBuilder::new()
                         .with_id(format!("perin-{:?}", info.device))
@@ -5547,8 +5813,8 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             }
         } else if slot.last_key != chave {
             if let Some(tray) = &slot.icon {
-                let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 64);
-                if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, 64, 64) {
+                let rgba = tray_battery_rgba(info.device, info.battery, info.charging, 128);
+                if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, 128, 128) {
                     let _ = tray.set_icon(Some(icon));
                 }
             }
@@ -5567,234 +5833,302 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
     criados
 }
 
-fn set_px(rgba: &mut [u8], size: usize, x: i32, y: i32, cor: [u8; 4]) {
-    if x < 0 || y < 0 || x as usize >= size || y as usize >= size {
-        return;
+/// Mistura uma cor opaca sobre o pixel com cobertura `a` de 0 a
+/// 1, em alfa premultiplicado. É o antisserrilhado do ícone: cada
+/// forma devolve a distância até a borda e a cobertura sai dela.
+fn blend_px(px: [u8; 4], cor: [u8; 3], a: f32) -> [u8; 4] {
+    let a = a.clamp(0.0, 1.0);
+    if a <= 0.0 {
+        return px;
     }
-    let i = (y as usize * size + x as usize) * 4;
-    rgba[i..i + 4].copy_from_slice(&cor);
+    let alfa = px[3] as f32 / 255.0;
+    let saida = a + alfa * (1.0 - a);
+    if saida <= 0.0 {
+        return [0, 0, 0, 0];
+    }
+    let canal =
+        |i: usize| ((cor[i] as f32 * a + px[i] as f32 * alfa * (1.0 - a)) / saida).round() as u8;
+    [canal(0), canal(1), canal(2), (saida * 255.0).round() as u8]
 }
 
-fn fill_rect(rgba: &mut [u8], size: usize, x0: i32, y0: i32, x1: i32, y1: i32, cor: [u8; 4]) {
-    for y in y0..y1 {
-        for x in x0..x1 {
-            set_px(rgba, size, x, y, cor);
-        }
-    }
+/// Cobertura de uma forma pela distância assinada até a borda,
+/// negativa dentro. `ss` é a resolução interna: um pixel interno
+/// de transição, sem degrau visível depois da redução.
+fn cobertura(distancia: f32, ss: f32) -> f32 {
+    (0.004 - distancia) * ss
 }
 
-/// Dígitos 3 por 5, traço grosso para ler no tamanho real da
-/// bandeja, com o percentual exato também no tooltip.
-fn draw_digit(
-    rgba: &mut [u8],
-    size: usize,
-    digito: u8,
-    x0: i32,
-    y0: i32,
-    escala: i32,
-    cor: [u8; 4],
-) {
-    const FONT: [[&str; 5]; 10] = [
-        ["111", "101", "101", "101", "111"],
-        ["010", "110", "010", "010", "111"],
-        ["111", "001", "111", "100", "111"],
-        ["111", "001", "111", "001", "111"],
-        ["101", "101", "111", "001", "001"],
-        ["111", "100", "111", "001", "111"],
-        ["111", "100", "111", "101", "111"],
-        ["111", "001", "010", "010", "010"],
-        ["111", "101", "111", "101", "111"],
-        ["111", "101", "111", "001", "111"],
-    ];
-    if digito > 9 {
-        return;
-    }
-    for (linha, texto) in FONT[digito as usize].iter().enumerate() {
-        for (coluna, marca) in texto.chars().enumerate() {
-            if marca == '1' {
-                fill_rect(
-                    rgba,
-                    size,
-                    x0 + coluna as i32 * escala,
-                    y0 + linha as i32 * escala,
-                    x0 + (coluna as i32 + 1) * escala,
-                    y0 + (linha as i32 + 1) * escala,
-                    cor,
-                );
-            }
-        }
+/// Distância até um retângulo arredondado, negativa dentro.
+fn dist_retangulo(
+    u: f32,
+    v: f32,
+    cx: f32,
+    cy: f32,
+    meia_larg: f32,
+    meia_alt: f32,
+    raio: f32,
+) -> f32 {
+    let qx = (u - cx).abs() - (meia_larg - raio);
+    let qy = (v - cy).abs() - (meia_alt - raio);
+    let (ax, ay) = (qx.max(0.0), qy.max(0.0));
+    (ax * ax + ay * ay).sqrt() + qx.max(qy).min(0.0) - raio
+}
+
+/// Distância aproximada até uma elipse, negativa dentro.
+fn dist_elipse(u: f32, v: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> f32 {
+    let (x, y) = ((u - cx) / rx, (v - cy) / ry);
+    let k = (x * x + y * y).sqrt();
+    if k == 0.0 {
+        -rx.min(ry)
+    } else {
+        (k - 1.0) * rx.min(ry)
     }
 }
 
-fn draw_percent(rgba: &mut [u8], size: usize, battery: Option<u8>, cor: [u8; 4]) {
-    let s = size as i32;
-    match battery {
-        Some(b) => {
-            let texto = b.to_string();
-            let escala = (s / 32).max(1);
-            let largura = texto.len() as i32 * 4 * escala - escala;
-            let x0 = (s - largura) / 2;
-            let y0 = s * 62 / 100;
-            for (i, digito) in texto.bytes().enumerate() {
-                draw_digit(
-                    rgba,
-                    size,
-                    digito - b'0',
-                    x0 + i as i32 * 4 * escala,
-                    y0,
-                    escala,
-                    cor,
-                );
-            }
-        }
-        None => {
-            // Dois traços: sem leitura, sem número inventado.
-            let y = s * 68 / 100;
-            fill_rect(
-                rgba,
-                size,
-                s * 36 / 100,
-                y,
-                s * 46 / 100,
-                y + (s / 32).max(2),
-                cor,
-            );
-            fill_rect(
-                rgba,
-                size,
-                s * 54 / 100,
-                y,
-                s * 64 / 100,
-                y + (s / 32).max(2),
-                cor,
-            );
-        }
-    }
+/// Distância até um segmento de reta.
+fn dist_segmento(u: f32, v: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let t = (((u - x1) * dx + (v - y1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+    let (px, py) = (u - (x1 + t * dx), v - (y1 + t * dy));
+    (px * px + py * py).sqrt()
 }
 
-/// Aparelho no centro do círculo: mouse, teclado ou controle,
-/// desenhado em traço claro sobre o disco escuro.
-fn draw_device_glyph(rgba: &mut [u8], size: usize, device: Device, cor: [u8; 4]) {
-    let s = size as f32;
-    let cx = s / 2.0;
-    let cy = s * 0.40;
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f32 + 0.5 - cx) / s;
-            let v = (y as f32 + 0.5 - cy) / s;
-            let dentro = match device {
-                Device::Mouse => {
-                    // Elipse do mouse com roda no topo.
-                    let elipse = (u / 0.13).powi(2) + (v / 0.19).powi(2);
-                    let contorno = (0.72..=1.0).contains(&elipse);
-                    let roda = u.abs() < 0.022 && (-0.15..=-0.04).contains(&v);
-                    contorno || roda
-                }
-                Device::Keyboard => {
-                    // Retângulo do teclado com fileiras de teclas.
-                    let contorno =
-                        u.abs() < 0.24 && v.abs() < 0.13 && (u.abs() > 0.205 || v.abs() > 0.095);
-                    let teclas = u.abs() < 0.20
-                        && v.abs() < 0.09
-                        && ((u * 40.0).rem_euclid(1.0) < 0.45)
-                        && ((v * 40.0).rem_euclid(1.0) < 0.45);
-                    contorno || teclas
-                }
-                Device::Controller => {
-                    // Corpo do controle com cruz e botões.
-                    let corpo = (u / 0.25).powi(2) + (v / 0.14).powi(2);
-                    let contorno = (0.70..=1.0).contains(&corpo);
-                    let cruz = ((u + 0.11).abs() < 0.025 && v.abs() < 0.07)
-                        || ((u + 0.11).abs() < 0.07 && v.abs() < 0.025);
-                    let botoes = ((u - 0.12).powi(2) + (v + 0.04).powi(2) < 0.0016)
-                        || ((u - 0.17).powi(2) + v.powi(2) < 0.0016);
-                    contorno || cruz || botoes
-                }
-            };
-            if dentro {
-                set_px(rgba, size, x as i32, y as i32, cor);
-            }
-        }
-    }
-}
+/// Traços de cada dígito em caixa de 0 a 1, desenhados com ponta
+/// redonda e traço grosso para ler em 16 e 24 px.
+const TRACOS_DIGITO: [&[(f32, f32, f32, f32)]; 10] = [
+    &[
+        (0.0, 0.0, 1.0, 0.0),
+        (1.0, 0.0, 1.0, 1.0),
+        (1.0, 1.0, 0.0, 1.0),
+        (0.0, 1.0, 0.0, 0.0),
+    ],
+    &[
+        (0.25, 0.18, 0.62, 0.0),
+        (0.62, 0.0, 0.62, 1.0),
+        (0.2, 1.0, 0.95, 1.0),
+    ],
+    &[
+        (0.05, 0.12, 0.35, 0.0),
+        (0.35, 0.0, 0.8, 0.0),
+        (0.8, 0.0, 0.95, 0.15),
+        (0.95, 0.15, 0.05, 0.92),
+        (0.05, 1.0, 0.98, 1.0),
+    ],
+    &[
+        (0.05, 0.05, 0.85, 0.0),
+        (0.85, 0.0, 0.6, 0.48),
+        (0.35, 0.5, 0.85, 0.5),
+        (0.85, 0.5, 0.95, 0.85),
+        (0.95, 0.9, 0.7, 1.0),
+        (0.05, 0.95, 0.7, 1.0),
+    ],
+    &[
+        (0.75, 1.0, 0.75, 0.0),
+        (0.75, 0.0, 0.02, 0.68),
+        (0.02, 0.68, 0.98, 0.68),
+    ],
+    &[
+        (0.92, 0.0, 0.08, 0.0),
+        (0.08, 0.0, 0.08, 0.45),
+        (0.08, 0.45, 0.78, 0.45),
+        (0.9, 0.55, 0.9, 0.88),
+        (0.9, 0.95, 0.65, 1.0),
+        (0.05, 0.95, 0.65, 1.0),
+    ],
+    &[
+        (0.88, 0.08, 0.45, 0.0),
+        (0.45, 0.0, 0.08, 0.35),
+        (0.08, 0.35, 0.08, 0.85),
+        (0.08, 0.95, 0.3, 1.0),
+        (0.3, 1.0, 0.75, 1.0),
+        (0.92, 0.85, 0.92, 0.62),
+        (0.92, 0.5, 0.7, 0.45),
+        (0.08, 0.5, 0.7, 0.45),
+    ],
+    &[(0.02, 0.0, 0.98, 0.0), (0.98, 0.0, 0.45, 1.0)],
+    &[
+        (0.2, 0.0, 0.8, 0.0),
+        (0.95, 0.12, 0.95, 0.38),
+        (0.8, 0.5, 0.2, 0.5),
+        (0.05, 0.38, 0.05, 0.12),
+        (0.05, 0.62, 0.05, 0.88),
+        (0.2, 1.0, 0.8, 1.0),
+        (0.95, 0.88, 0.95, 0.62),
+    ],
+    &[
+        (0.12, 0.92, 0.55, 1.0),
+        (0.55, 1.0, 0.92, 0.65),
+        (0.92, 0.65, 0.92, 0.15),
+        (0.92, 0.05, 0.7, 0.0),
+        (0.7, 0.0, 0.25, 0.0),
+        (0.08, 0.15, 0.08, 0.38),
+        (0.08, 0.5, 0.3, 0.55),
+        (0.92, 0.5, 0.3, 0.55),
+    ],
+];
 
-/// Ícone circular de bateria da bandeja: disco escuro com
-/// contorno claro para barra clara e escura, anel proporcional
-/// na cor do nível, aparelho no centro, percentual embaixo e
-/// raio amarelo quando carregando.
+/// Ícone circular de bateria da bandeja, desenhado em resolução
+/// interna quatro vezes maior e reduzido por média premultiplicada
+/// para o tamanho pedido, que a bandeja mostra em 16 ou 24 px.
+/// Silhueta cheia e grande do aparelho, mouse, teclado ou
+/// controle, anel proporcional na cor do nível, percentual em
+/// traço grosso embaixo e selo de raio quando carregando. O disco
+/// escuro com contorno claro lê em barra clara e escura.
 fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: usize) -> Vec<u8> {
-    let mut rgba = vec![0u8; size * size * 4];
-    let s = size as f32;
-    let nivel_cor: [u8; 4] = match battery {
-        None => [0x5b, 0x63, 0x78, 255],
-        Some(b) if b <= 20 && !charging => [0xff, 0x5c, 0x5c, 255],
-        Some(b) if b <= 50 && !charging => [0xff, 0xd1, 0x66, 255],
-        Some(_) => [0x35, 0xe0, 0xb0, 255],
+    const SUPER: usize = 4;
+    let ss = size * SUPER;
+    let ssf = ss as f32;
+    let nivel_cor: [u8; 3] = match battery {
+        None => [0x5b, 0x63, 0x78],
+        Some(b) if b <= 20 && !charging => [0xff, 0x5c, 0x5c],
+        Some(b) if b <= 50 && !charging => [0xff, 0xd1, 0x66],
+        Some(_) => [0x35, 0xe0, 0xb0],
     };
     let fracao = battery.map(|b| b as f32 / 100.0).unwrap_or(0.0);
-    for y in 0..size {
-        for x in 0..size {
-            let u = (x as f32 + 0.5) / s - 0.5;
-            let v = (y as f32 + 0.5) / s - 0.5;
-            let r = (u * u + v * v).sqrt();
-            let px: [u8; 4] = if r > 0.49 {
-                [0, 0, 0, 0]
-            } else if r > 0.465 {
-                // Contorno claro: legível em barra clara e escura.
-                [0xee, 0xf1, 0xff, 255]
-            } else if r > 0.36 {
-                // Anel: fundo apagado e arco do nível a partir do
-                // topo, no sentido horário.
-                let mut angulo = u.atan2(-v) / std::f32::consts::TAU;
+    let branco: [u8; 3] = [0xf2, 0xf5, 0xff];
+    let escuro: [u8; 3] = [0x0b, 0x15, 0x24];
+    let trilho: [u8; 3] = [0x24, 0x33, 0x42];
+    let mut grande = vec![0u8; ss * ss * 4];
+    for y in 0..ss {
+        let v = (y as f32 + 0.5) / ssf;
+        for x in 0..ss {
+            let u = (x as f32 + 0.5) / ssf;
+            let (du, dv) = (u - 0.5, v - 0.5);
+            let r = (du * du + dv * dv).sqrt();
+            let mut px = [0u8; 4];
+            // Disco.
+            px = blend_px(px, escuro, cobertura(r - 0.495, ssf));
+            // Anel: trilho apagado e arco do nível a partir do
+            // topo, no sentido horário.
+            let anel = cobertura(r - 0.485, ssf).clamp(0.0, 1.0)
+                * cobertura(0.415 - r, ssf).clamp(0.0, 1.0);
+            if anel > 0.0 {
+                px = blend_px(px, trilho, anel);
+                let mut angulo = du.atan2(-dv) / std::f32::consts::TAU;
                 if angulo < 0.0 {
                     angulo += 1.0;
                 }
                 if battery.is_some() && angulo <= fracao {
-                    nivel_cor
-                } else {
-                    [0x1e, 0x2a, 0x33, 255]
-                }
-            } else {
-                [0x0b, 0x15, 0x24, 255]
-            };
-            set_px(&mut rgba, size, x as i32, y as i32, px);
-        }
-    }
-    draw_device_glyph(&mut rgba, size, device, [0xee, 0xf1, 0xff, 255]);
-    draw_percent(&mut rgba, size, battery, nivel_cor);
-    if charging {
-        // Raio no canto superior direito do disco.
-        let s_i = size as i32;
-        let pontos = [
-            (0.68, 0.10),
-            (0.56, 0.30),
-            (0.64, 0.30),
-            (0.54, 0.48),
-            (0.76, 0.26),
-            (0.67, 0.26),
-            (0.78, 0.10),
-        ];
-        for y in 0..size {
-            for x in 0..size {
-                let u = (x as f32 + 0.5) / s;
-                let v = (y as f32 + 0.5) / s;
-                // Ponto dentro do polígono do raio.
-                let mut dentro = false;
-                let mut j = pontos.len() - 1;
-                for i in 0..pontos.len() {
-                    let (xi, yi) = pontos[i];
-                    let (xj, yj) = pontos[j];
-                    if (yi > v) != (yj > v) && u < (xj - xi) * (v - yi) / (yj - yi) + xi {
-                        dentro = !dentro;
-                    }
-                    j = i;
-                }
-                if dentro {
-                    set_px(&mut rgba, size, x as i32, y as i32, [0xff, 0xd1, 0x66, 255]);
+                    px = blend_px(px, nivel_cor, anel);
                 }
             }
+            // Contorno claro fino na borda do disco.
+            let contorno = cobertura(r - 0.498, ssf).clamp(0.0, 1.0)
+                * cobertura(0.488 - r, ssf).clamp(0.0, 1.0);
+            px = blend_px(px, [0xdf, 0xe6, 0xf5], contorno * 0.9);
+            // Silhueta cheia do aparelho, grande o bastante para
+            // reconhecer em 16 px.
+            let glifo = match device {
+                Device::Mouse => dist_elipse(u, v, 0.5, 0.375, 0.145, 0.205).max(v - 0.575),
+                Device::Keyboard => dist_retangulo(u, v, 0.5, 0.385, 0.30, 0.165, 0.045),
+                Device::Controller => dist_retangulo(u, v, 0.5, 0.36, 0.27, 0.14, 0.07)
+                    .min(dist_segmento(u, v, 0.30, 0.42, 0.205, 0.565) - 0.075)
+                    .min(dist_segmento(u, v, 0.70, 0.42, 0.795, 0.565) - 0.075),
+            };
+            px = blend_px(px, branco, cobertura(glifo, ssf));
+            // Detalhes escuros dentro da silhueta.
+            let detalhe = match device {
+                Device::Mouse => dist_retangulo(u, v, 0.5, 0.285, 0.028, 0.075, 0.028)
+                    .min(dist_segmento(u, v, 0.5, 0.175, 0.5, 0.33) - 0.011),
+                Device::Keyboard => {
+                    let mut d = dist_retangulo(u, v, 0.5, 0.475, 0.17, 0.032, 0.010)
+                        .min(dist_retangulo(u, v, 0.255, 0.475, 0.036, 0.032, 0.010))
+                        .min(dist_retangulo(u, v, 0.745, 0.475, 0.036, 0.032, 0.010));
+                    for yy in [0.295, 0.385] {
+                        for i in 0..5 {
+                            let xx = 0.295 + i as f32 * 0.1025;
+                            d = d.min(dist_retangulo(u, v, xx, yy, 0.036, 0.032, 0.010));
+                        }
+                    }
+                    d
+                }
+                Device::Controller => dist_retangulo(u, v, 0.375, 0.375, 0.024, 0.075, 0.012)
+                    .min(dist_retangulo(u, v, 0.375, 0.375, 0.075, 0.024, 0.012))
+                    .min(((u - 0.625).powi(2) + (v - 0.325).powi(2)).sqrt() - 0.034)
+                    .min(((u - 0.69).powi(2) + (v - 0.395).powi(2)).sqrt() - 0.034),
+            };
+            px = blend_px(px, escuro, cobertura(detalhe, ssf));
+            // Percentual em traço grosso, menor com três dígitos
+            // para não encostar no anel.
+            let numero = match battery {
+                Some(b) => {
+                    let texto = b.to_string();
+                    let (altura, largura_rel) = if texto.len() >= 3 {
+                        (0.155, 0.50)
+                    } else {
+                        (0.205, 0.62)
+                    };
+                    let largura = altura * largura_rel;
+                    let espaco = altura * 0.16;
+                    let total = texto.len() as f32 * largura + (texto.len() - 1) as f32 * espaco;
+                    let x0 = 0.5 - total / 2.0;
+                    let y0 = if texto.len() >= 3 { 0.69 } else { 0.655 };
+                    let mut d = f32::MAX;
+                    for (i, digito) in texto.bytes().enumerate() {
+                        let ox = x0 + i as f32 * (largura + espaco);
+                        for &(a1, b1, a2, b2) in TRACOS_DIGITO[(digito - b'0') as usize] {
+                            d = d.min(
+                                dist_segmento(
+                                    u,
+                                    v,
+                                    ox + a1 * largura,
+                                    y0 + b1 * altura,
+                                    ox + a2 * largura,
+                                    y0 + b2 * altura,
+                                ) - if texto.len() >= 3 { 0.022 } else { 0.026 },
+                            );
+                        }
+                    }
+                    d
+                }
+                // Dois traços: sem leitura, sem número inventado.
+                None => {
+                    dist_segmento(u, v, 0.38, 0.75, 0.46, 0.75)
+                        .min(dist_segmento(u, v, 0.54, 0.75, 0.62, 0.75))
+                        - 0.02
+                }
+            };
+            px = blend_px(px, nivel_cor, cobertura(numero, ssf));
+            if charging {
+                // Selo amarelo com raio escuro no canto superior.
+                let selo = ((u - 0.79).powi(2) + (v - 0.20).powi(2)).sqrt() - 0.115;
+                px = blend_px(px, [0xff, 0xd1, 0x66], cobertura(selo, ssf));
+                let raio = dist_segmento(u, v, 0.815, 0.125, 0.755, 0.215)
+                    .min(dist_segmento(u, v, 0.755, 0.215, 0.80, 0.215))
+                    .min(dist_segmento(u, v, 0.80, 0.215, 0.765, 0.285))
+                    - 0.022;
+                px = blend_px(px, escuro, cobertura(raio, ssf));
+            }
+            let i = (y * ss + x) * 4;
+            grande[i..i + 4].copy_from_slice(&px);
         }
-        let _ = s_i;
+    }
+    // Redução por média premultiplicada: a borda transparente não
+    // escurece nem clareia o contorno.
+    let mut rgba = vec![0u8; size * size * 4];
+    let amostras = (SUPER * SUPER) as f32;
+    for y in 0..size {
+        for x in 0..size {
+            let mut soma = [0f32; 4];
+            for dy in 0..SUPER {
+                for dx in 0..SUPER {
+                    let i = ((y * SUPER + dy) * ss + x * SUPER + dx) * 4;
+                    let alfa = grande[i + 3] as f32 / 255.0;
+                    for c in 0..3 {
+                        soma[c] += grande[i + c] as f32 * alfa;
+                    }
+                    soma[3] += alfa;
+                }
+            }
+            let alfa = soma[3] / amostras;
+            let i = (y * size + x) * 4;
+            if alfa > 0.0 {
+                for c in 0..3 {
+                    rgba[i + c] = (soma[c] / amostras / alfa).round() as u8;
+                }
+                rgba[i + 3] = (alfa * 255.0).round() as u8;
+            }
+        }
     }
     rgba
 }
@@ -5884,8 +6218,7 @@ fn main() {
                                 "bandeja conferida na abertura: {criados} icone(s)"
                             ));
                             if criados == 0 {
-                                app.notice = Some((
-                                    false,
+                                app.notice = Some((None, false,
                                     t("Não consegui criar o ícone da bandeja. Fechar pode esconder o Perin sem saída visível.")
                                         .into(),
                                 ));
@@ -6104,6 +6437,32 @@ fn record_battery(st: &mut Perin) {
     }
 }
 
+/// Amostra da bateria do teclado no histórico próprio, mesmo
+/// ritmo do mouse. Cabo aqui é sempre falso: o receptor não
+/// marca carregando, e inventar carga estragaria a previsão.
+fn record_kb_battery(st: &mut Perin, b: u8) {
+    let now = now_secs();
+    if let Some((t, last, _)) = st.kb_battery_history.last() {
+        if *last == b && now.saturating_sub(*t) < 1800 {
+            return;
+        }
+    }
+    st.kb_battery_history.push((now, b, false));
+    let cutoff = now.saturating_sub(60 * 24 * 3600);
+    st.kb_battery_history.retain(|(t, _, _)| *t >= cutoff);
+    if st.kb_battery_history.len() > 4000 {
+        let excess = st.kb_battery_history.len() - 4000;
+        st.kb_battery_history.drain(..excess);
+    }
+    if let Ok(text) = serde_json::to_string(&st.kb_battery_history) {
+        let path = battery_history_path("battery-history-k86.json");
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+}
+
 /// Previsão aprendida genérica por aparelho, com histórico
 /// próprio: soma as quedas fora do cabo e divide pelas horas
 /// observadas, com peso maior para as recentes; carregando, usa
@@ -6280,9 +6639,66 @@ fn hora_local(secs: u64) -> String {
     format!("{:02}:{:02}", resto / 3600, (resto % 3600) / 60)
 }
 
+/// Temperatura da CPU pelo contador de zona térmica do Windows,
+/// em kelvin. Nem toda placa expõe a zona, e zona não é sempre o
+/// núcleo: valor fora de 0 a 120 graus vira zero, sem inventar.
+/// Temperatura de verdade do núcleo pediria driver de sensor.
+#[cfg(windows)]
+fn cpu_temp_c() -> u8 {
+    #[link(name = "pdh")]
+    extern "system" {
+        fn PdhOpenQueryW(source: *const u16, user: usize, query: *mut isize) -> i32;
+        fn PdhAddEnglishCounterW(
+            query: isize,
+            path: *const u16,
+            user: usize,
+            counter: *mut isize,
+        ) -> i32;
+        fn PdhCollectQueryData(query: isize) -> i32;
+        fn PdhGetFormattedCounterValue(
+            counter: isize,
+            format: u32,
+            kind: *mut u32,
+            value: *mut [u8; 16],
+        ) -> i32;
+        fn PdhCloseQuery(query: isize) -> i32;
+    }
+    const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+    unsafe {
+        let mut query: isize = 0;
+        if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
+            return 0;
+        }
+        let caminho = wide(r"\Thermal Zone Information(*)\Temperature");
+        let mut counter: isize = 0;
+        let mut temp = 0u8;
+        if PdhAddEnglishCounterW(query, caminho.as_ptr(), 0, &mut counter) == 0
+            && PdhCollectQueryData(query) == 0
+        {
+            let mut valor = [0u8; 16];
+            // PDH_FMT_COUNTERVALUE: status u32, depois double.
+            if PdhGetFormattedCounterValue(
+                counter,
+                PDH_FMT_DOUBLE,
+                std::ptr::null_mut(),
+                &mut valor,
+            ) == 0
+            {
+                let kelvin = f64::from_le_bytes(valor[8..16].try_into().unwrap_or([0; 8]));
+                let celsius = kelvin - 273.15;
+                if (1.0..=120.0).contains(&celsius) {
+                    temp = celsius.round() as u8;
+                }
+            }
+        }
+        PdhCloseQuery(query);
+        temp
+    }
+}
+
 /// Estatísticas do PC para a tela TFT: memória, disco do sistema,
-/// CPU medida em 400 ms e rede pelo netstat. Temperatura sem
-/// leitura confiável nesta versão vai zero, sem inventar.
+/// CPU medida em 400 ms, temperatura da zona térmica quando a
+/// placa expõe, e rede pelo netstat.
 #[allow(clippy::needless_return)]
 fn estatisticas_pc() -> k86::ScreenStats {
     #[cfg(windows)]
@@ -6363,7 +6779,7 @@ fn estatisticas_pc() -> k86::ScreenStats {
             memory_used_gb: mem_usada_gb,
             memory_total_gb: mem_total_gb,
             cpu_percent,
-            cpu_temp_c: 0,
+            cpu_temp_c: cpu_temp_c(),
             network_sent_gb: rede_enviada_gb,
             network_received_gb: rede_recebida_gb,
         };
@@ -7138,6 +7554,7 @@ mod tests {
         assert_eq!(settings.language, "system");
         assert_eq!(settings.tray_battery_mode, "all");
         assert_eq!(settings.tray_device, "mouse");
+        assert_eq!(settings.tray_devices().len(), 3);
         assert!(settings.controller_use_dock);
         assert!(settings.battery_forecast_enabled);
         assert_eq!(settings.profile_names.len(), 3);
@@ -7165,16 +7582,27 @@ mod tests {
 
     #[test]
     fn icone_bandeja_tem_tamanho_e_anel() {
-        let rgba = tray_battery_rgba(Device::Mouse, Some(72), false, 64);
-        assert_eq!(rgba.len(), 64 * 64 * 4);
+        let rgba = tray_battery_rgba(Device::Mouse, Some(72), false, 128);
+        assert_eq!(rgba.len(), 128 * 128 * 4);
         // Canto transparente, topo do anel colorido em 72%.
         assert_eq!(rgba[3], 0);
-        let topo = (2 * 64 + 32) * 4;
+        let topo = (6 * 128 + 64) * 4;
         assert_eq!(&rgba[topo..topo + 3], &[0x35, 0xe0, 0xb0]);
-        let sem_leitura = tray_battery_rgba(Device::Keyboard, None, false, 64);
-        assert_eq!(sem_leitura.len(), 64 * 64 * 4);
-        let controle = tray_battery_rgba(Device::Controller, Some(10), true, 64);
-        assert_eq!(controle.len(), 64 * 64 * 4);
+        // Silhueta branca grande no centro, reconhecível pequena:
+        // bem mais que um traço fino de pixels claros.
+        let claros = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 220 && px[1] > 220 && px[2] > 220 && px[3] == 255)
+            .count();
+        assert!(claros > 800, "silhueta pequena demais: {claros}");
+        for device in [Device::Mouse, Device::Keyboard, Device::Controller] {
+            let icone = tray_battery_rgba(device, Some(100), true, 128);
+            assert_eq!(icone.len(), 128 * 128 * 4);
+            let sem_leitura = tray_battery_rgba(device, None, false, 128);
+            assert_eq!(sem_leitura.len(), 128 * 128 * 4);
+        }
     }
 
     #[test]

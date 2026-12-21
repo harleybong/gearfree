@@ -531,11 +531,6 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ),
     ("Bateria", "Battery", "Batería"),
     (
-        "Sem leitura de bateria documentada neste protocolo, nenhum percentual inventado. A previsão aprendida pelo seu uso entra assim que houver leitura real, igual ao mouse.",
-        "No documented battery reading in this protocol, no invented percentage. The forecast learned from your usage comes in as soon as there is a real reading, just like the mouse.",
-        "Sin lectura de batería documentada en este protocolo, ningún porcentaje inventado. La previsión aprendida de tu uso entra en cuanto haya una lectura real, igual que en el mouse.",
-    ),
-    (
         "última leitura: sem leitura ainda",
         "last reading: no reading yet",
         "última lectura: sin lectura todavía",
@@ -848,11 +843,6 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Perin · Darmoshark M3 · sin lectura de batería",
     ),
     (
-        "Perin · Attack Shark K86 · cabo USB · bateria sem leitura neste protocolo",
-        "Perin · Attack Shark K86 · USB cable · battery with no reading in this protocol",
-        "Perin · Attack Shark K86 · cable USB · batería sin lectura en este protocolo",
-    ),
-    (
         "Perin · Attack Shark K86 · sem ligação",
         "Perin · Attack Shark K86 · not connected",
         "Perin · Attack Shark K86 · sin conexión",
@@ -933,6 +923,85 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("Todas as baterias", "All batteries", "Todas las baterías"),
     ("Um aparelho só", "One device only", "Un solo dispositivo"),
     ("Mouse", "Mouse", "Mouse"),
+    // Bateria do K86 pelo receptor e estatísticas com
+    // temperatura, rodada 2.0.1.
+    (
+        "Teclado dormindo ou desligado no receptor. Acorde ele para ler a bateria.",
+        "Keyboard asleep or off on the receiver. Wake it to read the battery.",
+        "Teclado dormido o apagado en el receptor. Despiértalo para leer la batería.",
+    ),
+    (
+        "Sem leitura ainda. A bateria vem pelo receptor 2,4 GHz, confira se ele está no USB e o teclado em 2,4 GHz.",
+        "No reading yet. Battery comes through the 2.4 GHz receiver, check it is in USB and the keyboard is in 2.4 GHz mode.",
+        "Sin lectura todavía. La batería viene por el receptor de 2,4 GHz, revisa que esté en el USB y el teclado en modo 2,4 GHz.",
+    ),
+    (
+        "última leitura às {} pelo receptor 2,4 GHz",
+        "last reading at {} through the 2.4 GHz receiver",
+        "última lectura a las {} por el receptor de 2,4 GHz",
+    ),
+    ("Receptor 2,4 GHz", "2.4 GHz receiver", "Receptor de 2,4 GHz"),
+    (
+        "Perin · Attack Shark K86 · {}% · {}{}",
+        "Perin · Attack Shark K86 · {}% · {}{}",
+        "Perin · Attack Shark K86 · {}% · {}{}",
+    ),
+    (
+        "Perin · Attack Shark K86 · dormindo ou desligado",
+        "Perin · Attack Shark K86 · asleep or off",
+        "Perin · Attack Shark K86 · dormido o apagado",
+    ),
+    (
+        "Perin · Attack Shark K86 · cabo USB · sem leitura de bateria ainda",
+        "Perin · Attack Shark K86 · USB cable · no battery reading yet",
+        "Perin · Attack Shark K86 · cable USB · sin lectura de batería todavía",
+    ),
+    (
+        "Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso e temperatura da CPU, memória, disco e rede, atualizando a cada 5 segundos.",
+        "Send a PNG, animated GIF or BMP to the little screen, sync the clock or show CPU use and temperature, memory, disk and network, updating every 5 seconds.",
+        "Enviar PNG, GIF animado o BMP a la pantallita, sincronizar el reloj o mostrar uso y temperatura de la CPU, memoria, disco y red, actualizando cada 5 segundos.",
+    ),
+    ("Parar estatísticas", "Stop stats", "Parar estadísticas"),
+    (
+        "Estatísticas ligadas na tela, atualizando a cada 5 segundos.",
+        "Stats on the screen, updating every 5 seconds.",
+        "Estadísticas en la pantalla, actualizando cada 5 segundos.",
+    ),
+    ("Estatísticas paradas.", "Stats stopped.", "Estadísticas paradas."),
+    (
+        "Temperatura da CPU entra no painel nativo de estatísticas. Temperatura da GPU não tem campo nesse painel, e desenhar painel próprio a cada poucos segundos regravaria a memória da tela, então ela fica fora para não desgastar o teclado.",
+        "CPU temperature goes into the native stats panel. GPU temperature has no field in that panel, and drawing a custom panel every few seconds would rewrite the screen memory, so it stays out to avoid wearing the keyboard.",
+        "La temperatura de la CPU entra en el panel nativo de estadísticas. La temperatura de la GPU no tiene campo en ese panel, y dibujar un panel propio cada pocos segundos regrabaría la memoria de la pantalla, así que queda fuera para no desgastar el teclado.",
+    ),
+    // Receptor do K86, aviso por aparelho e bandeja por
+    // interruptor, rodada 2.0.1.
+    ("receptor 2,4 GHz", "2.4 GHz receiver", "receptor de 2,4 GHz"),
+    ("cabo USB", "USB cable", "cable USB"),
+    ("Teclado · {} · {}", "Keyboard · {} · {}", "Teclado · {} · {}"),
+    ("Teclado · {}", "Keyboard · {}", "Teclado · {}"),
+    (
+        "Teclado · receptor 2,4 GHz",
+        "Keyboard · 2.4 GHz receiver",
+        "Teclado · receptor de 2,4 GHz",
+    ),
+    (
+        "Teclado não encontrado pelo cabo nem pelo receptor. Ligue o cabo, ou confira o receptor no USB e a chave do K86 em 2,4 GHz, acorde com uma tecla e leia de novo. Pelo receptor entram leitura, iluminação, sono e relógio da tela; perfil, remapeamento, macros, cor por tecla e imagem da tela são pelo cabo.",
+        "Keyboard not found by cable or receiver. Plug the cable, or check the receiver in USB and the K86 switch in 2.4 GHz mode, wake it with a key and read again. Through the receiver: reading, lighting, sleep and screen clock; profile, remapping, macros, per-key color and screen image are by cable.",
+        "Teclado no encontrado por cable ni por receptor. Conecta el cable, o revisa el receptor en el USB y la llave del K86 en 2,4 GHz, despiértalo con una tecla y lee de nuevo. Por el receptor: lectura, iluminación, reposo y reloj de la pantalla; perfil, remapeo, macros, color por tecla e imagen de la pantalla son por cable.",
+    ),
+    (
+        "Pelo receptor 2,4 GHz: leitura, iluminação principal, sono e relógio da tela. Perfil, iluminação lateral, debounce, remapeamento, macros, cor por tecla, estatísticas e imagem da tela são pelo cabo USB.",
+        "Through the 2.4 GHz receiver: reading, main lighting, sleep and screen clock. Profile, side lighting, debounce, remapping, macros, per-key color, stats and screen image are by USB cable.",
+        "Por el receptor de 2,4 GHz: lectura, iluminación principal, reposo y reloj de la pantalla. Perfil, iluminación lateral, debounce, remapeo, macros, color por tecla, estadísticas e imagen de la pantalla son por cable USB.",
+    ),
+    ("Todas", "All", "Todas"),
+    ("Nenhuma", "None", "Ninguna"),
+    ("8BitDo Pro 3 · em breve", "8BitDo Pro 3 · soon", "8BitDo Pro 3 · pronto"),
+    (
+        "Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; nenhuma mantém só o ícone do Perin para abrir e sair.",
+        "Round icon with the percentage, color by level and the device in the center. One switch per device; none keeps only the Perin icon to open and quit.",
+        "Icono circular con el porcentaje, color por nivel y el dispositivo en el centro. Un interruptor por dispositivo; ninguna mantiene solo el icono de Perin para abrir y salir.",
+    ),
 ];
 
 #[cfg(test)]
