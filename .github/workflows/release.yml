@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Etiqueta da versão, por exemplo v1.1.2"
+        description: "Etiqueta da versão, por exemplo v2.0.0"
         required: true
-        default: "v1.1.2"
+        default: "v2.0.0"
 
 permissions:
   contents: write
@@ -25,19 +25,19 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/gearfree.exe dist/GearFree.exe
+          Copy-Item target/release/Perin.exe dist/Perin.exe
       - name: Instalar o NSIS
         run: choco install nsis -y --no-progress
       - name: Fazer o instalador
         shell: pwsh
-        run: '& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" installer\gearfree.nsi'
+        run: '& "${env:ProgramFiles(x86)}\NSIS\makensis.exe" installer\perin.nsi'
       - name: Montar o zip
         shell: pwsh
         env:
           TAG_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           $versao = $env:TAG_NAME.TrimStart("v")
-          Compress-Archive -Path dist/GearFree.exe, "dist/GearFree-$versao-instalador.exe" -DestinationPath "dist/GearFree-$versao.zip" -Force
+          Compress-Archive -Path dist/Perin.exe, "dist/Perin-$versao-instalador.exe" -DestinationPath "dist/Perin-$versao.zip" -Force
       - name: Publicar a release com os arquivos
         shell: pwsh
         env:
@@ -46,15 +46,17 @@ jobs:
         run: |
           $versao = $env:TAG_NAME.TrimStart("v")
           $notas = @"
-          GearFree $versao, configurador leve e aberto para periféricos no PC, começando pelo Darmoshark M3.
+          Perin $versao, configurador leve e aberto para periféricos no PC: mouse Darmoshark M3 e teclado Attack Shark K86. Antes GearFree.
 
           O que funciona nesta versão:
           - Leitura do mouse pelo receptor 2,4 GHz e pelo cabo: bateria, DPI, taxa, conexão, perfil e firmware.
           - Salvar níveis de DPI, nível ativo, taxa de resposta, distância de levantamento e debounce, com leitura de volta para confirmar.
           - Previsão de bateria aprendendo o desgaste real do seu uso e, com o cabo ligado, previsão de carga até 100%.
           - Perfis do mouse, exportar e importar perfil, fechar para a bandeja, iniciar minimizado com o Windows e atualização pelo GitHub baixando o instalador.
-          - Botões ainda só leitura dos padrões. Controle 8BitDo Pro 3 em breve.
+          - Teclado Attack Shark K86 pelo cabo USB: iluminação, cor por tecla, remapeamento em três perfis e camada Fn, macros e tela TFT.
+          - Notificação de bateria com nome e ícone do Perin, atalhos pesquisáveis por função e limpeza do legado GearFree e MouseFree no instalador.
+          - Botões do mouse ainda só leitura dos padrões. Controle 8BitDo Pro 3 em breve.
 
           Baixe o instalador ou o zip com programa e instalador.
           "@
-          gh release create "$env:TAG_NAME" "dist/GearFree-$versao-instalador.exe" "dist/GearFree-$versao.zip" --title "GearFree $env:TAG_NAME" --notes $notas --target $env:GITHUB_SHA --latest
+          gh release create "$env:TAG_NAME" "dist/Perin-$versao-instalador.exe" "dist/Perin-$versao.zip" --title "Perin $env:TAG_NAME" --notes $notas --target $env:GITHUB_SHA --latest
