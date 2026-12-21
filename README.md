@@ -112,6 +112,11 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.0.3
+
+Ícone próprio do Perin sempre na bandeja, com abrir e sair,
+independente dos ícones de bateria escolhidos.
+
 ## Versão 2.0.2
 
 Correção de layout: marca, botões e valores não quebram mais letra por letra nem no meio de palavra.

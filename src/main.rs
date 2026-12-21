@@ -295,6 +295,8 @@ struct ProfileFile {
 /// para não redesenhar à toa quando nada mudou.
 #[cfg(windows)]
 struct TraySlot {
+    /// Ícone próprio do app, sempre presente, ou de bateria.
+    app: bool,
     device: Device,
     icon: Option<tray_icon::TrayIcon>,
     last_key: String,
@@ -4660,7 +4662,7 @@ impl Perin {
                         .w_full()
                         .child(texto_forte(t("Bateria na bandeja"), 15.0, TEXTO))
                         .child(texto(
-                            t("Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; nenhuma mantém só o ícone do Perin para abrir e sair."),
+                            t("Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; o ícone do Perin fica sempre na bandeja para abrir e sair."),
                             12.5,
                             SUAVE,
                         ))
@@ -5623,6 +5625,7 @@ fn guardar_hwnd(window: &Window) {
 // ----------------------------------------------------------------
 
 struct TrayInfo {
+    app: bool,
     device: Device,
     battery: Option<u8>,
     charging: bool,
@@ -5651,6 +5654,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         None => t("Perin · Darmoshark M3 · sem leitura de bateria").into(),
     };
     let mouse = TrayInfo {
+        app: false,
         device: Device::Mouse,
         battery: mouse_bateria,
         charging: app.charging(),
@@ -5664,6 +5668,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     // carregando confiável, o raio não aparece para ele.
     let kb_bateria = app.kb_battery_display();
     let teclado = TrayInfo {
+        app: false,
         device: Device::Keyboard,
         battery: kb_bateria,
         charging: false,
@@ -5690,6 +5695,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         },
     };
     let controle = TrayInfo {
+        app: false,
         device: Device::Controller,
         battery: None,
         charging: false,
@@ -5701,7 +5707,16 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         },
     };
     let escolhidos = app.settings.tray_devices();
-    let mut infos = Vec::new();
+    // Ícone próprio do Perin sempre presente, independente da
+    // seleção de baterias: abrir e sair nunca somem da bandeja.
+    let mut infos = vec![TrayInfo {
+        app: true,
+        device: Device::Mouse,
+        battery: None,
+        charging: false,
+        connected: true,
+        tooltip: format!("Perin · {}", t("periféricos no PC")),
+    }];
     if escolhidos.iter().any(|d| d == "mouse") && (mouse.connected || mouse.battery.is_some()) {
         infos.push(mouse);
     }
@@ -5711,23 +5726,9 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         infos.push(teclado);
     }
     // Controle entra quando o módulo dele existir e ele estiver
-    // conectado; o interruptor dele já fica salvo. Sem nenhum
-    // ícone de bateria, um ícone do Perin fica na bandeja para
-    // fechar para a bandeja nunca deixar o app sem saída.
+    // conectado; o interruptor dele já fica salvo. O ícone do
+    // app acima já garante saída mesmo sem nenhuma bateria.
     let _ = controle;
-    if infos.is_empty() {
-        infos.push(TrayInfo {
-            device: Device::Mouse,
-            battery: if escolhidos.iter().any(|d| d == "mouse") {
-                mouse_bateria
-            } else {
-                None
-            },
-            charging: false,
-            connected: false,
-            tooltip: t("Perin · nenhum aparelho conectado").into(),
-        });
-    }
     infos
 }
 
@@ -5766,22 +5767,26 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
     let infos = tray_infos(app);
     // Remove ícones de aparelhos que saíram da escolha ou
     // desconectaram na opção todas.
-    app.tray_slots
-        .retain(|slot| infos.iter().any(|info| info.device == slot.device));
+    app.tray_slots.retain(|slot| {
+        infos
+            .iter()
+            .any(|info| info.app == slot.app && info.device == slot.device)
+    });
     let mut criados = 0usize;
     for info in infos {
         let chave = format!(
-            "{:?}-{:?}-{}-{}",
-            info.device, info.battery, info.charging, info.connected
+            "{}-{:?}-{:?}-{}-{}",
+            info.app, info.device, info.battery, info.charging, info.connected
         );
         let posicao = app
             .tray_slots
             .iter()
-            .position(|slot| slot.device == info.device);
+            .position(|slot| slot.app == info.app && slot.device == info.device);
         let indice = match posicao {
             Some(indice) => indice,
             None => {
                 app.tray_slots.push(TraySlot {
+                    app: info.app,
                     device: info.device,
                     icon: None,
                     last_key: String::new(),
@@ -5806,11 +5811,19 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             let _ = menu.append(&abrir);
             let _ = menu.append(&sair);
             let tamanho = tamanho_icone_bandeja();
-            let rgba = tray_battery_rgba(info.device, info.battery, info.charging, tamanho);
+            let rgba = if info.app {
+                tray_app_rgba(tamanho)
+            } else {
+                tray_battery_rgba(info.device, info.battery, info.charging, tamanho)
+            };
             match tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
                 Ok(icon) => {
                     match tray_icon::TrayIconBuilder::new()
-                        .with_id(format!("perin-{:?}", info.device))
+                        .with_id(if info.app {
+                            "perin-app".to_string()
+                        } else {
+                            format!("perin-{:?}", info.device)
+                        })
                         .with_menu(Box::new(menu))
                         .with_menu_on_left_click(false)
                         .with_tooltip(&tooltip)
@@ -5845,7 +5858,11 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
         } else if slot.last_key != chave {
             if let Some(tray) = &slot.icon {
                 let tamanho = tamanho_icone_bandeja();
-                let rgba = tray_battery_rgba(info.device, info.battery, info.charging, tamanho);
+                let rgba = if info.app {
+                    tray_app_rgba(tamanho)
+                } else {
+                    tray_battery_rgba(info.device, info.battery, info.charging, tamanho)
+                };
                 if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
                     let _ = tray.set_icon(Some(icon));
                 }
@@ -6020,6 +6037,69 @@ fn tamanho_icone_bandeja() -> usize {
         }
     }
     32
+}
+
+/// Ícone próprio do Perin na bandeja: engrenagem verde-água em
+/// disco escuro, sempre presente com abrir e sair, independente
+/// dos ícones de bateria. Mesmo desenho e superamostragem deles.
+fn tray_app_rgba(size: usize) -> Vec<u8> {
+    const SUPER: usize = 8;
+    let ss = size * SUPER;
+    let ssf = ss as f32;
+    let teal: [u8; 3] = [0x35, 0xe0, 0xb0];
+    let escuro: [u8; 3] = [0x0b, 0x15, 0x24];
+    let mut grande = vec![0u8; ss * ss * 4];
+    for y in 0..ss {
+        let v = (y as f32 + 0.5) / ssf;
+        for x in 0..ss {
+            let u = (x as f32 + 0.5) / ssf;
+            let (du, dv) = (u - 0.5, v - 0.5);
+            let r = (du * du + dv * dv).sqrt();
+            let mut px = [0u8; 4];
+            px = blend_px(px, escuro, cobertura(r - 0.495, ssf));
+            let anel = cobertura(r - 0.485, ssf).clamp(0.0, 1.0)
+                * cobertura(0.415 - r, ssf).clamp(0.0, 1.0);
+            px = blend_px(px, teal, anel);
+            let contorno = cobertura(r - 0.498, ssf).clamp(0.0, 1.0)
+                * cobertura(0.488 - r, ssf).clamp(0.0, 1.0);
+            px = blend_px(px, [0xdf, 0xe6, 0xf5], contorno * 0.9);
+            // Engrenagem de oito dentes: raio externo maior nos
+            // dentes, corpo cheio e furo escuro no centro.
+            let angulo = dv.atan2(du);
+            let dente = (angulo * 8.0).cos() > 0.35;
+            let externo = if dente { 0.345 } else { 0.275 };
+            let engrenagem = (r - externo).max(0.115 - r);
+            px = blend_px(px, teal, cobertura(engrenagem, ssf));
+            let i = (y * ss + x) * 4;
+            grande[i..i + 4].copy_from_slice(&px);
+        }
+    }
+    let mut rgba = vec![0u8; size * size * 4];
+    let amostras = (SUPER * SUPER) as f32;
+    for y in 0..size {
+        for x in 0..size {
+            let mut soma = [0f32; 4];
+            for dy in 0..SUPER {
+                for dx in 0..SUPER {
+                    let i = ((y * SUPER + dy) * ss + x * SUPER + dx) * 4;
+                    let alfa = grande[i + 3] as f32 / 255.0;
+                    for c in 0..3 {
+                        soma[c] += grande[i + c] as f32 * alfa;
+                    }
+                    soma[3] += alfa;
+                }
+            }
+            let alfa = soma[3] / amostras;
+            let i = (y * size + x) * 4;
+            if alfa > 0.0 {
+                for c in 0..3 {
+                    rgba[i + c] = (soma[c] / amostras / alfa).round() as u8;
+                }
+                rgba[i + 3] = (alfa * 255.0).round() as u8;
+            }
+        }
+    }
+    rgba
 }
 
 fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: usize) -> Vec<u8> {
@@ -7626,6 +7706,19 @@ mod tests {
         assert!(!caminho_legado_temporario(
             "\"C:\\Users\\x\\AppData\\Local\\Perin\\Perin.exe\" --minimized"
         ));
+    }
+
+    #[test]
+    fn icone_do_app_na_bandeja_tem_engrenagem() {
+        let rgba = tray_app_rgba(128);
+        assert_eq!(rgba.len(), 128 * 128 * 4);
+        assert_eq!(rgba[3], 0);
+        // Dente da engrenagem verde-água à direita do centro e
+        // furo escuro no meio.
+        let dente = (64 * 128 + 100) * 4;
+        assert_eq!(&rgba[dente..dente + 3], &[0x35, 0xe0, 0xb0]);
+        let centro = (64 * 128 + 64) * 4;
+        assert_eq!(&rgba[centro..centro + 3], &[0x0b, 0x15, 0x24]);
     }
 
     #[test]

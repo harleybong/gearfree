@@ -996,9 +996,9 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("Todas", "All", "Todas"),
     ("8BitDo Pro 3 · em breve", "8BitDo Pro 3 · soon", "8BitDo Pro 3 · pronto"),
     (
-        "Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; nenhuma mantém só o ícone do Perin para abrir e sair.",
-        "Round icon with the percentage, color by level and the device in the center. One switch per device; none keeps only the Perin icon to open and quit.",
-        "Icono circular con el porcentaje, color por nivel y el dispositivo en el centro. Un interruptor por dispositivo; ninguna mantiene solo el icono de Perin para abrir y salir.",
+        "Ícone circular com o percentual, cor pelo nível e o aparelho no centro. Um interruptor por aparelho; o ícone do Perin fica sempre na bandeja para abrir e sair.",
+        "Round icon with the percentage, color by level and the device in the center. One switch per device; the Perin icon always stays in the tray to open and quit.",
+        "Icono circular con el porcentaje, color por nivel y el dispositivo en el centro. Un interruptor por dispositivo; el icono de Perin queda siempre en la bandeja para abrir y salir.",
     ),
 ];
 

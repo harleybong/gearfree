@@ -579,3 +579,14 @@ receptor, bandeja, texto e grade.
 ## 2.0.2 layout (2026-12-21)
 
 Capturas reais dele na 2.0.1: marca Perin, subtítulo, Carregando e botões Todas, Nenhuma, Ko-fi e Verificar quebrando letra por letra. Causa: min_w(0) no texto e botão deixava o flex espremer abaixo da maior palavra. Correção: largura mínima da maior palavra, botão e chip sem encolher e sem quebrar, marca em linha de largura total, valor grande com fonte menor quando longo. A 2.0.1 já tinha saído, correção como 2.0.2.
+
+
+## 2.0.3 ícone do app na bandeja (2026-12-21)
+
+Ele apontou: só apareciam os periféricos com bateria, não o
+app. Ícone próprio do Perin, engrenagem verde-água, sempre
+presente na bandeja com menu abrir e sair e clique abrindo a
+janela, independente da seleção de baterias e sem duplicar
+quando nenhuma está selecionada. A 2.0.2 já estava em release
+no navegador, então a correção vai como 2.0.3 para não misturar
+com o workflow em andamento.
