@@ -1392,6 +1392,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
     ("Modelo", "Model", "Modelo"),
     ("Nenhum Logitech encontrado", "No Logitech found", "Ningún Logitech encontrado"),
     (
+        "Nenhum aparelho conectado",
+        "No device connected",
+        "Ningún dispositivo conectado",
+    ),
+    (
         "Nenhum controle listado pelo aparelho nesta leitura.",
         "No control listed by the device in this reading.",
         "Ningún control listado por el dispositivo en esta lectura.",

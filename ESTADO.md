@@ -1124,3 +1124,40 @@ dentro, importações só de bibliotecas do próprio Windows,
 instalador NSIS e zip Perin-2.4.0.zip SHA-256
 fbd0d64a878c836daa2791e673f5e3af336e0ca0c462467222036cb76119c8b1.
 Sem aparelho Logitech aqui, nada disso é teste em hardware.
+
+## 2.4.1 menu só com conectado (2026-12-22)
+
+Correção da captura dele às 19h46: no menu lateral não tem que
+aparecer todos os dispositivos, apenas os conectados. Só aparecem
+os conectados, não os catalogados, principalmente se for só o
+nome da marca, como Logitech sem ligação. Regra registrada e
+vale para toda marca futura do calendário semanal: catalogado
+ausente some do menu, marca sem aparelho nunca aparece, receptor
+sozinho não conta como aparelho conectado.
+
+Conectado de verdade por aparelho, auditados os quatro: mouse
+com ligação pelo receptor ou cabo, ou cabo enumerado, receptor
+sem ligação fora; teclado com sessão, bateria online pelo
+receptor ou cabo presente; controle conectado incluindo o dock
+carregando; Logitech só com ping e identidade lidos, enumerado
+sem resposta e receptor sem aparelho fora. Sem nenhum conectado,
+o menu mostra Nenhum aparelho conectado nos três idiomas e só a
+aba Ajustes. Aparelho selecionado que desconectar troca a tela
+depois de folga de 2,5 segundos contra a tremida da troca de
+transporte, para o primeiro conectado ou para Ajustes; em
+Ajustes por escolha dele nada é puxado. Teste puro novo da lista
+do menu reproduzindo a captura, mouse e teclado ligados com
+controle e Logitech ausentes fora.
+
+Verde local da 2.4.1 na máquina do assistente, sem compilar no
+PC dele: fmt limpo, clippy rigoroso no alvo Windows com
+-D warnings sem aviso do código do Perin, só avisos antigos do
+GPUI vendorizado, testes compilando no alvo Windows, lógica pura
+do menu e chave nova nos três idiomas executadas em harness,
+build release Windows Perin.exe 16.300.032 bytes com a versão
+2.4.1 dentro, importações só de bibliotecas do próprio Windows,
+instalador NSIS e zip Perin-2.4.1.zip 13.555.494 bytes SHA-256
+042aeac09fd6cef921643c3df8e3e553952b3f99ab04ae76abd69d6cf0c9daa5.
+Falta o teste real dele: menu só com mouse e teclado, controle
+e Logitech ausentes fora, e plugar e desplugar aparecendo e
+sumindo sem ficar preso na tela do aparelho que saiu.

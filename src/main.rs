@@ -125,6 +125,28 @@ impl Page {
     }
 }
 
+/// Regra do menu lateral, pedido dele em 2026-12-22 com
+/// captura: só aparelho conectado de verdade aparece.
+/// Catalogado ausente some e marca sem aparelho, como
+/// Logitech sem ligação, nunca aparece. Receptor sozinho
+/// não é aparelho conectado.
+fn aparelhos_no_menu(mouse: bool, teclado: bool, controle: bool, logitech: bool) -> Vec<Device> {
+    let mut lista = Vec::new();
+    if mouse {
+        lista.push(Device::Mouse);
+    }
+    if teclado {
+        lista.push(Device::Keyboard);
+    }
+    if controle {
+        lista.push(Device::Controller);
+    }
+    if logitech {
+        lista.push(Device::Logitech);
+    }
+    lista
+}
+
 /// Aba interna da tela do controle, no estilo do Ultimate
 /// Software V2 aprovado na prévia do Pro 3.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -346,6 +368,10 @@ struct EnvioImagem {
 struct Perin {
     page: Page,
     device: Device,
+    /// Desde quando o aparelho selecionado está ausente, para
+    /// trocar de tela só depois de uma folga curta e não
+    /// piscar na troca de transporte.
+    device_absent_since: Option<Instant>,
     /// Sobe a cada troca de aba ou aparelho e reinicia a animação
     /// de entrada da tela, igual à prévia.
     page_seq: u64,
@@ -526,6 +552,7 @@ impl Perin {
         Self {
             page: Page::Inicio,
             device: Device::Mouse,
+            device_absent_since: None,
             page_seq: 0,
             scroll: ScrollHandle::new(),
             settings,
@@ -647,7 +674,57 @@ impl Perin {
         self.device = device;
     }
 
+    /// Conectado de verdade, por aparelho: mouse com ligação
+    /// ou cabo enumerado, teclado com sessão, bateria online
+    /// ou cabo, controle conectado incluindo o dock, e
+    /// Logitech só com ping e identidade lidos. Receptor
+    /// sozinho e catalogado ausente não contam.
+    fn device_connected(&self, device: Device) -> bool {
+        match device {
+            Device::Mouse => {
+                matches!(
+                    self.mouse.connection,
+                    Connection::Receiver | Connection::Cable
+                ) || self.mouse.cable_present
+            }
+            Device::Keyboard => self.kb.connected || self.kb_battery_online || self.kb_no_cabo(),
+            Device::Controller => self.ctrl.connected,
+            Device::Logitech => self.logi.connected,
+        }
+    }
+
+    fn menu_devices(&self) -> Vec<Device> {
+        aparelhos_no_menu(
+            self.device_connected(Device::Mouse),
+            self.device_connected(Device::Keyboard),
+            self.device_connected(Device::Controller),
+            self.device_connected(Device::Logitech),
+        )
+    }
+
+    /// Aparelho selecionado que desconectou some do menu,
+    /// então a tela acompanha: depois de uma folga curta
+    /// contra a tremida da troca de transporte, vai para o
+    /// primeiro conectado, ou para Ajustes se nenhum estiver.
+    /// Em Ajustes por escolha dele, nada é puxado.
+    fn ajustar_aparelho_selecionado(&mut self) {
+        if self.page == Page::Ajustes || self.device_connected(self.device) {
+            self.device_absent_since = None;
+            return;
+        }
+        let desde = *self.device_absent_since.get_or_insert_with(Instant::now);
+        if desde.elapsed() < Duration::from_millis(2500) {
+            return;
+        }
+        self.device_absent_since = None;
+        match self.menu_devices().first() {
+            Some(destino) => self.select_device(*destino),
+            None => self.go(Page::Ajustes),
+        }
+    }
+
     fn poll(&mut self) {
+        self.ajustar_aparelho_selecionado();
         while let Ok(report) = self.rep_rx.try_recv() {
             self.last_refresh = Instant::now();
             if let Some(s) = &report.state.snapshot {
@@ -2244,25 +2321,29 @@ impl Perin {
             };
 
         let mut nav = div().flex().flex_col().gap(px(5.0)).w_full();
-        let abas: &[(&'static str, Page)] = match self.device {
-            Device::Mouse => &[
-                ("Início", Page::Inicio),
-                ("DPI e taxa", Page::Dpi),
-                ("Botões", Page::Botoes),
-                ("Perfis", Page::Perfis),
-                ("Ajustes", Page::Ajustes),
-            ],
-            Device::Keyboard => &[
-                ("Visão geral", Page::KbGeral),
-                ("Iluminação", Page::KbLuz),
-                ("Cor por tecla", Page::KbTeclas),
-                ("Remapeamento", Page::KbMapa),
-                ("Macros", Page::KbMacros),
-                ("Tela TFT", Page::KbTela),
-                ("Ajustes", Page::Ajustes),
-            ],
-            Device::Controller => &[("Controle", Page::Controle), ("Ajustes", Page::Ajustes)],
-            Device::Logitech => &[("Logitech", Page::Logitech), ("Ajustes", Page::Ajustes)],
+        let abas: &[(&'static str, Page)] = if !self.device_connected(self.device) {
+            &[("Ajustes", Page::Ajustes)]
+        } else {
+            match self.device {
+                Device::Mouse => &[
+                    ("Início", Page::Inicio),
+                    ("DPI e taxa", Page::Dpi),
+                    ("Botões", Page::Botoes),
+                    ("Perfis", Page::Perfis),
+                    ("Ajustes", Page::Ajustes),
+                ],
+                Device::Keyboard => &[
+                    ("Visão geral", Page::KbGeral),
+                    ("Iluminação", Page::KbLuz),
+                    ("Cor por tecla", Page::KbTeclas),
+                    ("Remapeamento", Page::KbMapa),
+                    ("Macros", Page::KbMacros),
+                    ("Tela TFT", Page::KbTela),
+                    ("Ajustes", Page::Ajustes),
+                ],
+                Device::Controller => &[("Controle", Page::Controle), ("Ajustes", Page::Ajustes)],
+                Device::Logitech => &[("Logitech", Page::Logitech), ("Ajustes", Page::Ajustes)],
+            }
         };
         for (rotulo_pt, destino) in abas {
             let rotulo = t(rotulo_pt);
@@ -2348,41 +2429,50 @@ impl Perin {
                             .child(texto(t("periféricos no PC"), 11.0, SUAVE).whitespace_nowrap()),
                     ),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .w_full()
-                    .child(aparelho(
-                        "Darmoshark M3".into(),
-                        mouse_sub,
-                        mouse_ligado,
-                        Device::Mouse,
-                        cx,
-                    ))
-                    .child(aparelho(
-                        "Attack Shark K86".into(),
-                        kb_sub,
-                        self.kb.connected || self.kb_battery_online || self.kb_no_cabo(),
-                        Device::Keyboard,
-                        cx,
-                    ))
-                    .child(aparelho(
-                        "8BitDo Pro 3".into(),
-                        self.ctrl_menu_sub(),
-                        self.ctrl.connected,
-                        Device::Controller,
-                        cx,
-                    ))
-                    .child(aparelho(
-                        self.logi.display_name().to_string(),
-                        self.logi_menu_sub(),
-                        self.logi.connected,
-                        Device::Logitech,
-                        cx,
-                    )),
-            )
+            .child({
+                // Só conectado aparece, regra dele em
+                // 2026-12-22: catalogado ausente e marca sem
+                // aparelho nunca entram no menu.
+                let visiveis = self.menu_devices();
+                let mut lista = div().flex().flex_col().gap(px(8.0)).w_full();
+                if visiveis.is_empty() {
+                    lista =
+                        lista.child(texto(t("Nenhum aparelho conectado"), 12.0, SUAVE).w_full());
+                }
+                for destino in visiveis {
+                    lista = lista.child(match destino {
+                        Device::Mouse => aparelho(
+                            "Darmoshark M3".into(),
+                            mouse_sub.clone(),
+                            mouse_ligado,
+                            Device::Mouse,
+                            cx,
+                        ),
+                        Device::Keyboard => aparelho(
+                            "Attack Shark K86".into(),
+                            kb_sub.clone(),
+                            true,
+                            Device::Keyboard,
+                            cx,
+                        ),
+                        Device::Controller => aparelho(
+                            "8BitDo Pro 3".into(),
+                            self.ctrl_menu_sub(),
+                            true,
+                            Device::Controller,
+                            cx,
+                        ),
+                        Device::Logitech => aparelho(
+                            self.logi.display_name().to_string(),
+                            self.logi_menu_sub(),
+                            true,
+                            Device::Logitech,
+                            cx,
+                        ),
+                    });
+                }
+                lista
+            })
             .child(nav)
             .child(div().flex_1().min_w(px(0.0)).min_h(px(0.0)))
             .child(texto(
@@ -10882,6 +10972,21 @@ mod tests {
         assert!(settings.controller_use_dock);
         assert!(settings.battery_forecast_enabled);
         assert_eq!(settings.profile_names.len(), 3);
+    }
+
+    #[test]
+    fn menu_so_mostra_aparelho_conectado() {
+        // Captura dele em 2026-12-22: mouse e teclado ligados,
+        // controle e Logitech sem ligação não aparecem.
+        assert_eq!(
+            aparelhos_no_menu(true, true, false, false),
+            vec![Device::Mouse, Device::Keyboard]
+        );
+        assert!(aparelhos_no_menu(false, false, false, false).is_empty());
+        assert_eq!(
+            aparelhos_no_menu(false, false, true, true),
+            vec![Device::Controller, Device::Logitech]
+        );
     }
 
     #[test]

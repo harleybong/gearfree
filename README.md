@@ -185,6 +185,17 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.4.1
+
+Menu lateral inteligente só com aparelho conectado de verdade:
+catalogado ausente some do menu e marca sem aparelho, como
+Logitech sem ligação, nunca aparece. Receptor sozinho não conta
+como aparelho conectado. Se o aparelho selecionado desconectar,
+a tela acompanha depois de uma folga curta contra a tremida da
+troca de transporte, para o primeiro conectado ou para Ajustes
+se nenhum estiver ligado. Sem nenhum conectado, o menu mostra
+isso e só a aba Ajustes.
+
 ## Versão 2.4.0
 
 Logitech HID++ por descoberta de capacidades, catalogado e não
