@@ -344,6 +344,9 @@ struct Perin {
     /// bateria subindo seguia ligada depois de desplugar.
     kb_cable_was_present: bool,
     kb_last_battery_seen: Option<u8>,
+    /// Menor nível desde a última queda, base da subida
+    /// confirmada: um ponto só é tremida da leitura.
+    kb_battery_base: Option<u8>,
     kb_stats_stream: bool,
     /// Próximo envio de estatísticas, um por segundo com a
     /// fase mantida entre os tiques da interface.
@@ -376,6 +379,7 @@ struct Perin {
     /// com o receptor ativo, mesmo sem aparelho cabo enumerado.
     charging_inferred: bool,
     last_battery_seen: Option<u8>,
+    battery_base: Option<u8>,
     /// Última bateria conhecida do mouse com a hora da leitura.
     /// Quando uma rodada não lê a identidade, a tela mantém o
     /// valor marcado como leitura antiga em vez de fingir novo.
@@ -483,6 +487,7 @@ impl Perin {
             kb_charging_inferred: false,
             kb_cable_was_present: false,
             kb_last_battery_seen: None,
+            kb_battery_base: None,
             kb_stats_stream: false,
             kb_stats_next: Instant::now(),
             kb_stats_inflight: false,
@@ -505,6 +510,7 @@ impl Perin {
             kb_battery_history: load_battery_history("battery-history-k86.json"),
             charging_inferred: false,
             last_battery_seen: None,
+            battery_base: None,
             mouse_battery_known: None,
             mouse_battery_stale: false,
             kb_light: Lighting::default(),
@@ -585,11 +591,11 @@ impl Perin {
             // Bateria subindo entre leituras é evidência de carga,
             // mesmo quando o cabo não enumera como aparelho de
             // dados com a chave em 2,4 GHz. Queda encerra a inferência.
-            if let (Some(prev), Some(now)) = (self.last_battery_seen, report.state.battery) {
-                if now > prev {
-                    self.charging_inferred = true;
-                } else if now < prev {
-                    self.charging_inferred = false;
+            if let Some(now) = report.state.battery {
+                if let Some(estado) =
+                    observar_subida(&mut self.battery_base, self.last_battery_seen, now)
+                {
+                    self.charging_inferred = estado;
                 }
             }
             if report.state.battery.is_some() {
@@ -646,6 +652,10 @@ impl Perin {
             self.kb_battery_online = leitura.online;
             self.kb_battery_receiver = leitura.receiver;
             self.kb_cable_present = leitura.cable_present;
+            // Presença fresca manda nas duas cópias: somar a
+            // fresca com a velha da foto completa mantinha o
+            // cabo presente para sempre depois da retirada.
+            self.kb.cable_present = leitura.cable_present;
             self.kb_observar_cabo();
             if let Some(b) = leitura.level {
                 let hora = if leitura.last_read_secs > 0 {
@@ -670,6 +680,7 @@ impl Perin {
                 self.kb.connected = report.state.connected;
                 self.kb.transport = report.state.transport;
                 self.kb.cable_present = report.state.cable_present;
+                self.kb_cable_present = report.state.cable_present;
                 self.kb_observar_cabo();
                 self.kb.family = report.state.family;
                 self.kb.firmware_id = report.state.firmware_id;
@@ -923,12 +934,10 @@ impl Perin {
     /// caindo encerra. Igual mantém o estado, porque percentual
     /// parado carregando é comum neste aparelho.
     fn kb_observar_bateria(&mut self, nivel: u8) {
-        if let Some(anterior) = self.kb_last_battery_seen {
-            if nivel > anterior {
-                self.kb_charging_inferred = true;
-            } else if nivel < anterior {
-                self.kb_charging_inferred = false;
-            }
+        if let Some(estado) =
+            observar_subida(&mut self.kb_battery_base, self.kb_last_battery_seen, nivel)
+        {
+            self.kb_charging_inferred = estado;
         }
         self.kb_last_battery_seen = Some(nivel);
     }
@@ -7429,6 +7438,39 @@ fn cabo_retirado(antes: bool, agora: bool) -> bool {
     antes && !agora
 }
 
+/// Subida de bateria como evidência de carga, lógica pura.
+/// Um ponto só não basta: a leitura pelo receptor treme um
+/// ponto para cima e para baixo em uso normal, e um ponto
+/// ligava o carregando inferido sem cabo nenhum, preso até a
+/// próxima queda. Carregando de verdade sobe sem parar, então
+/// a evidência é subir dois pontos desde a menor leitura
+/// depois da última queda. Queda encerra na hora e vira a
+/// base nova. Igual mantém o estado. Devolve o estado novo
+/// do carregando inferido, ou nada para manter o atual.
+fn observar_subida(base: &mut Option<u8>, anterior: Option<u8>, nivel: u8) -> Option<bool> {
+    match anterior {
+        None => {
+            *base = Some(nivel);
+            None
+        }
+        Some(prev) if nivel < prev => {
+            *base = Some(nivel);
+            Some(false)
+        }
+        Some(prev) if nivel > prev => {
+            let b = base.unwrap_or(prev).min(prev);
+            *base = Some(b);
+            (nivel >= b.saturating_add(2)).then_some(true)
+        }
+        Some(_) => {
+            if base.is_none() {
+                *base = Some(nivel);
+            }
+            None
+        }
+    }
+}
+
 /// Bytes para GiB arredondado, como o llround da fonte aberta
 /// das estatísticas 0x22, nunca truncado, com teto do u16 do
 /// pacote.
@@ -8754,6 +8796,25 @@ mod tests {
         assert!(!cabo_retirado(true, true));
         assert!(!cabo_retirado(false, false));
         assert!(!cabo_retirado(false, true));
+    }
+
+    #[test]
+    fn subida_de_um_ponto_nao_e_carregando() {
+        // Tremida da leitura pelo receptor, captura dele na
+        // 2.1.1: 93 para 94 sem cabo não liga carregando.
+        let mut base = None;
+        assert_eq!(observar_subida(&mut base, None, 93), None);
+        assert_eq!(observar_subida(&mut base, Some(93), 94), None);
+        assert_eq!(observar_subida(&mut base, Some(94), 94), None);
+        // Queda encerra e vira base nova.
+        assert_eq!(observar_subida(&mut base, Some(94), 93), Some(false));
+        assert_eq!(observar_subida(&mut base, Some(93), 94), None);
+        // Subida sustentada de dois pontos é carga de verdade.
+        assert_eq!(observar_subida(&mut base, Some(94), 95), Some(true));
+        // Salto direto de dois pontos também.
+        let mut base = None;
+        assert_eq!(observar_subida(&mut base, None, 50), None);
+        assert_eq!(observar_subida(&mut base, Some(50), 52), Some(true));
     }
 
     #[test]

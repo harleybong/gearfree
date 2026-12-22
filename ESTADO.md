@@ -854,3 +854,49 @@ instalador NSIS e zip Perin-2.1.1.zip SHA-256
 df0a2c703dbf38a3a988a9d7cff1f4fd6f412413d38cfded767e3eea364d79c6.
 Falta o teste real dele: tirar o cabo em modo 2,4 GHz e ver o
 carregando sair na hora.
+
+## Fechamento de 2026-12-21 e sexta
+
+v2.1.1 publicada como Latest no GitHub na noite de 2026-12-21,
+commit b0a643f, CI verde, release com instalador e zip:
+https://github.com/harleybong/gearfree/releases/tag/v2.1.1
+Intermediárias 2.0.4, 2.0.5, 2.0.6 e 2.1.0 puladas ou
+canceladas antes de publicar, não relançar.
+
+Ao encerrar o dia ele mandou descansar e deixar para sexta
+2026-12-25 começar a trabalhar em otimizações, relatório
+primeiro e aprovação item a item, e no suporte ao 8BitDo
+Pro 3, prévia aprovada antes da interface, protocolo pela
+fonte e exceção de dock na previsão de bateria. O
+agendamento de sexta foi atualizado com essa ordem e com o
+teste real que falta, tirar o cabo do K86 em modo 2,4 GHz
+e ver o carregando sair na hora.
+
+## 2.1.2 carregando sem cabo, falso positivo (2026-12-22)
+
+Captura dele na 2.1.1: K86 pelo receptor 2,4 GHz, 94%, tela
+dizendo carregando pelo cabo USB sem cabo conectado. Causas
+provadas no código: um único ponto de bateria subindo, tremida
+normal da leitura pelo receptor, ligava o carregando inferido e
+ele só saía com queda do nível ou retirada de cabo que nunca
+esteve lá; e a presença fresca da thread leve de bateria não
+limpava a presença velha da foto completa, porque o estado
+somava as duas com OU. Correção: evidência pela bateria agora é
+subida sustentada de dois pontos desde a menor leitura depois
+da última queda, mesma regra no mouse; presença fresca manda
+nas duas cópias do estado, no reconhecimento parcial e no fim
+da foto completa; Bluetooth 3151:4012 do teclado nunca conta
+como cabo, aparelho pareado pode seguir enumerado no HID sem
+cabo nenhum. Plugar e tirar seguem pela presença no USB, que
+ele confirmou funcionando. Teste puro novo da tremida.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+fmt, clippy rigoroso no alvo Windows com -D warnings sem aviso
+do código do Perin, testes compilando no alvo Windows e lógica
+pura da subida executada em harness, build release Windows
+Perin.exe 16.009.728 bytes com a versão 2.1.2 dentro,
+importações só de bibliotecas do próprio Windows, instalador
+NSIS e zip Perin-2.1.2.zip SHA-256
+4026ec7a4fcf2319436c8258a86465f2d244afcc35e6a697cfa9c0fe92d7b031.
+Falta o teste real dele: sem cabo não mostrar carregando, e
+plugar e tirar seguirem reconhecidos na hora.

@@ -114,6 +114,16 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.1.2
+
+Carregando sem cabo corrigido: um ponto de bateria subindo era
+tremida da leitura pelo receptor e ligava o carregando inferido
+sem cabo nenhum. Agora a evidência pela bateria é subida
+sustentada de dois pontos, a presença fresca do cabo limpa a
+presença velha da leitura completa e o Bluetooth do teclado
+nunca conta como cabo. Plugar e tirar o cabo seguem reconhecidos
+na hora pela presença no USB.
+
 ## Versão 2.1.1
 
 Retirada do cabo reconhecida na hora: presença do cabo sumindo

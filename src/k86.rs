@@ -78,6 +78,9 @@ pub const PID_YC3121: u16 = 0x4015;
 pub const PID_YC3123: u16 = 0x5002;
 /// Receptor 2,4 GHz do K86, onde mora a leitura de bateria.
 pub const PID_RECEIVER: u16 = 0x4011;
+/// Bluetooth do K86: aparelho pareado pode continuar enumerado
+/// no HID do Windows sem cabo nenhum, nunca é presença de cabo.
+pub const PID_BLUETOOTH: u16 = 0x4012;
 /// Terceira família citada em projeto aberto como não suportada
 /// para configuração, mas a presença dela no USB ainda é o cabo
 /// do teclado ligado, sinal para inferir carregando.
@@ -2105,6 +2108,7 @@ pub struct BatteryReading {
 pub fn eh_cabo_k86(vendor_id: u16, product_id: u16, produto: Option<&str>) -> bool {
     vendor_id == VID
         && product_id != PID_RECEIVER
+        && product_id != PID_BLUETOOTH
         && (Family::from_pid(product_id).is_some()
             || product_id == PID_CABO_EXTRA
             || produto.is_some_and(|nome| nome.to_ascii_uppercase().contains("K86")))
@@ -2396,6 +2400,9 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
         diagnostic.push("sem perfil lido, matriz e cores por tecla não foram lidas".into());
     }
     let bateria = query_receiver_battery();
+    // Presença do fim da leitura, não a do começo: cabo
+    // retirado durante a foto completa não fica presente.
+    state.cable_present = bateria.cable_present || session.transport == Transport::Cable;
     state.battery = bateria.level;
     state.battery_online = bateria.online;
     state.battery_receiver = bateria.receiver;
@@ -3335,6 +3342,7 @@ mod tests {
         assert!(eh_cabo_k86(VID, PID_CABO_EXTRA, None));
         assert!(eh_cabo_k86(VID, 0x9999, Some("Attack Shark K86")));
         assert!(!eh_cabo_k86(VID, PID_RECEIVER, Some("K86 receiver")));
+        assert!(!eh_cabo_k86(VID, PID_BLUETOOTH, Some("Attack Shark K86")));
         assert!(!eh_cabo_k86(VID, 0x9999, Some("outro aparelho")));
         assert!(!eh_cabo_k86(0x248A, PID_YC3121, Some("K86")));
     }
