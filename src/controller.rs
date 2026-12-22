@@ -18,7 +18,11 @@
 //! - 310b acordado e 3109 ocioso: receptor 2,4 GHz em XInput de
 //!   fábrica, só quando a product string diz Pro 3 Receiver. O
 //!   310b sozinho também é de outro modelo (Ultimate 2), então
-//!   PID genérico nunca vira Pro 3.
+//!   PID genérico nunca vira Pro 3. Fonte do dock: relato no
+//!   SDL, issue 14252, 310b com o controle fora do dock e 3109
+//!   com o controle no dock. Por isso 3109 é estado próprio de
+//!   dock carregando, sem percentual inventado, e não um
+//!   genérico sem leitura.
 //! - 600a: telemetria do receptor. Reconhecida no diagnóstico e
 //!   nunca ativada nesta fase.
 //!
@@ -95,8 +99,8 @@ pub enum Transport {
     ModoD,
     /// Receptor 2,4 GHz em XInput, controle acordado.
     Receptor,
-    /// Receptor presente e ocioso, controle dormindo ou no dock.
-    ReceptorOcioso,
+    /// Receptor ocioso 3109: controle no dock, carregando.
+    Dock,
     /// Só a telemetria 600a enumerada, sem ativar nada.
     SoTelemetria,
 }
@@ -413,6 +417,22 @@ pub struct ControllerState {
     pub diagnostic: String,
 }
 
+/// Estado do controle no dock, pelo receptor ocioso 3109:
+/// presente e carregando nos contatos do dock, sem percentual,
+/// porque nesse estado não há leitura de bateria para mostrar.
+/// Função pura, testada sem hardware.
+pub fn estado_dock(produto: String) -> ControllerState {
+    ControllerState {
+        connected: true,
+        transport: Transport::Dock,
+        receiver_present: true,
+        product: produto,
+        charging: true,
+        charging_known: true,
+        ..Default::default()
+    }
+}
+
 pub enum Command {
     /// Vibração de teste pelo XInput, só a pedido na tela.
     RumbleStart,
@@ -486,7 +506,7 @@ mod win {
         match classe {
             Class::ModoD => "modo D 6009",
             Class::ReceptorAcordado => "receptor Pro 3 acordado",
-            Class::ReceptorOcioso => "receptor Pro 3 ocioso",
+            Class::ReceptorOcioso => "receptor Pro 3 ocioso 3109, controle no dock",
             Class::Telemetria => "telemetria 600a, nao ativada",
             Class::Outro8BitDo => "outro 8BitDo, ignorado",
             Class::NaoE8BitDo => "nao e 8BitDo",
@@ -788,7 +808,7 @@ mod win {
                         estado.xinput_index = (0..4u32).find(|i| xinput_mask & (1 << i) != 0);
                         estado.connected = estado.xinput_index.is_some();
                     } else {
-                        estado.transport = Transport::ReceptorOcioso;
+                        estado = estado_dock(produto.clone());
                     }
                 }
                 Assinatura::SoTelemetria => {
@@ -820,10 +840,7 @@ mod win {
                 }
             }
             self.estado.receiver_present = self.receiver_present
-                || matches!(
-                    self.estado.transport,
-                    Transport::Receptor | Transport::ReceptorOcioso
-                );
+                || matches!(self.estado.transport, Transport::Receptor | Transport::Dock);
         }
 
         /// Leitura passiva do modo D: abre só o 6009 confirmado e
@@ -1184,6 +1201,17 @@ mod tests {
         assert!(!confirmador.observar("cabo"));
         assert!(confirmador.observar("cabo"));
         assert_eq!(confirmador.confirmado(), Some(&"cabo"));
+    }
+
+    #[test]
+    fn dock_e_estado_proprio_carregando_sem_percentual() {
+        let estado = estado_dock("8BitDo Pro 3 Receiver".into());
+        assert!(estado.connected);
+        assert_eq!(estado.transport, Transport::Dock);
+        assert!(estado.receiver_present);
+        assert!(estado.charging && estado.charging_known);
+        assert_eq!(estado.battery, None);
+        assert_eq!(estado.pad, None);
     }
 
     #[test]

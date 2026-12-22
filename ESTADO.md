@@ -1018,3 +1018,48 @@ previa/conferencia-2.3.0-pro3.png, reconstrução da tela final
 em 1024 por 680, sem renderizador do app aqui. Falta o teste
 real dele no controle e a release pelo navegador com etiqueta
 v2.3.0.
+
+## 2.3.1 correção do Pro 3, prévia literal, dock e menu (2026-12-22)
+
+Capturas dele na 2.3.0: cores conflitantes com corpo claro sobre
+fundo escuro, controle no dock mostrando receptor ocioso sem
+leitura, item do menu lateral com texto quebrado e estado em
+coluna estreita sobreposta, e prévia aprovada para ser literal,
+exatamente desse jeito.
+
+Fonte do dock: relato no SDL, issue 14252, receptor 310b com o
+controle fora do dock e 3109 com o controle no dock. O 3109
+virou estado próprio Dock: presente e carregando no menu, na
+pílula, na tela e na bandeja, desenho com dock, sem percentual
+inventado porque nesse estado não há leitura de bateria. Limite
+honesto: o PID sozinho não prova carga completa nem distingue
+com certeza controle desligado longe do dock, o teste real dele
+confirma colocando e tirando do dock.
+
+Tela refeita medida por medida da prévia: sem cabeçalho global
+nem cartão, abas com respiro 14 e 22 e pílula à direita, corpo
+18 por 22, painel esquerdo de 250 com bateria real, trilho com
+botão redondo, conexão, modo, aparelho, índice XInput e uso com
+dock com interruptor 44 por 25, desenho nas coordenadas do SVG
+da prévia escalado para 494, bateria e legenda embaixo e barra
+de baixo fixa 13 por 22 com botões de canto 8. Menu lateral em
+216 com respiro 16, como na prévia, subtítulo na largura inteira
+do cartão e estado da barra com largura própria, auditados
+mouse e teclado no mesmo menu. Paleta harmonizada com o tema do
+Perin na tela e na prévia: corpo grafite azulado com borda
+verde-água, peças no tom dos cartões, B vermelho suave e A
+verde-água, desenho fiel mantido.
+
+Verde local da 2.3.1 na máquina do assistente, sem compilar no
+PC dele: fmt, clippy rigoroso no alvo Windows com -D warnings
+sem aviso do código do Perin, testes compilando no alvo
+Windows, lógica pura do controle com 6 testes e paridade dos
+três idiomas executadas em harness, build release Windows
+Perin.exe 16.181.248 bytes com a versão 2.3.1 dentro,
+importações só de bibliotecas do próprio Windows, instalador
+NSIS e zip Perin-2.3.1.zip SHA-256
+22323c4a700871ad326a7bdcb5df5c2a490dcf40ecd0b4c97197242acbfaa9c8.
+Sem renderizador do app aqui, a conferência visual foi
+geométrica contra a prévia, medida por medida. Falta o teste
+real dele: controle no dock mostrando carregando, tirando do
+dock voltando ao receptor, cores na tela e menu sem quebra.

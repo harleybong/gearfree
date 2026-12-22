@@ -68,8 +68,8 @@ Fase 1, só leitura segura, sem gravar nada no controle:
 
 - Conexão e modo reconhecidos ao vivo, sem reabrir: receptor
   2,4 GHz em XInput com a chave em X, cabo em modo D (DInput)
-  com a chave em D, receptor ocioso com o controle dormindo ou
-  no dock. A chave S é para Switch e Bluetooth no Windows não é
+  com a chave em D, receptor ocioso 3109 com o controle no dock,
+  estado próprio carregando sem percentual inventado. A chave S é para Switch e Bluetooth no Windows não é
   caminho oficial do manual; se o modo D aparecer por Bluetooth,
   ele é lido como candidato e a tela diz isso
 - Bateria real, percentual e carregando, no modo D. Pelo receptor
@@ -148,6 +148,22 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.3.1
+
+Correção do Pro 3 a partir da captura dele: tela final idêntica
+à prévia aprovada medida por medida, sem cabeçalho global nem
+cartão em volta, abas com pílula, painel esquerdo de 250 com
+bateria real, conexão, modo, aparelho, índice XInput e uso com
+dock, desenho nas coordenadas da prévia e barra de baixo fixa.
+Paleta harmonizada com o tema do Perin, corpo grafite azulado
+em vez do corpo claro destoando sobre o fundo escuro, mantendo
+o desenho fiel e B vermelho e A verde-água. Controle no dock
+reconhecido pela fonte, receptor ocioso 3109 com o controle no
+dock e 310b fora dele, como estado próprio carregando no menu,
+na pílula, na tela e na bandeja, sem percentual inventado.
+Item do menu lateral e barra de baixo sem texto quebrado em
+coluna estreita, auditados os outros aparelhos do menu.
 
 ## Versão 2.3.0
 

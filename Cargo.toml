@@ -1,6 +1,6 @@
 [package]
 name = "perin"
-version = "2.3.0"
+version = "2.3.1"
 edition = "2021"
 license = "MIT"
 description = "Configurador leve e aberto para periféricos no PC, Darmoshark M3, Attack Shark K86 e 8BitDo Pro 3, sem conta e sem nuvem"

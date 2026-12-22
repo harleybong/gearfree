@@ -1295,6 +1295,31 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "{} · phase 1, read only",
         "{} · fase 1, solo lectura",
     ),
+    // Correção 2.3.1: dock, paleta e menu do Pro 3.
+    ("No dock, carregando", "On the dock, charging", "En el dock, cargando"),
+    ("dock de carregamento", "charging dock", "dock de carga"),
+    ("no dock, carregando", "on the dock, charging", "en el dock, cargando"),
+    (
+        "Controle · no dock · carregando",
+        "Controller · on the dock · charging",
+        "Control · en el dock · cargando",
+    ),
+    (
+        "carregando no dock · sem leitura de bateria",
+        "charging on the dock · no battery reading",
+        "cargando en el dock · sin lectura de batería",
+    ),
+    ("Aparelho", "Device", "Dispositivo"),
+    (
+        "ligado, sem previsão de bateria",
+        "on, no battery forecast",
+        "activado, sin previsión de batería",
+    ),
+    (
+        "Perin · 8BitDo Pro 3 · no dock, carregando · sem leitura de bateria",
+        "Perin · 8BitDo Pro 3 · on the dock, charging · no battery reading",
+        "Perin · 8BitDo Pro 3 · en el dock, cargando · sin lectura de batería",
+    ),
     (
         "Perin · 8BitDo Pro 3 · {} · sem leitura de bateria",
         "Perin · 8BitDo Pro 3 · {} · no battery reading",

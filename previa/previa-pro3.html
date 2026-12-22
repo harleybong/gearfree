@@ -26,10 +26,10 @@
   .dot.off { background: #5b6378; }
   .foot { margin-top: auto; color: #8b93b8; font-size: 11px; line-height: 1.5; padding: 0 4px; }
   .foot b { color: #35e0b0; }
-  main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #10141b; }
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #101827; }
   /* Abas no topo, como no Ultimate Software V2: ícone e nome, ativa sublinhada */
-  .tabs { display: flex; gap: 4px; padding: 14px 22px 0; border-bottom: 1px solid #232a35; flex-wrap: wrap; }
-  .tabs button { all: unset; padding: 9px 14px 11px; color: #9aa3b2; font-size: 13px; cursor: pointer;
+  .tabs { display: flex; gap: 4px; padding: 14px 22px 0; border-bottom: 1px solid #22303f; flex-wrap: wrap; }
+  .tabs button { all: unset; padding: 9px 14px 11px; color: #8b93b8; font-size: 13px; cursor: pointer;
                  border-bottom: 3px solid transparent; transition: .2s; display: flex; gap: 7px; align-items: center; }
   .tabs button:hover { color: #fff; }
   .tabs button.on { color: #fff; font-weight: 700; border-bottom-color: #00bfa6; }
@@ -41,7 +41,7 @@
   .body { flex: 1; overflow-y: auto; padding: 18px 22px; }
   .states { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
   .states small { color: #8b93b8; font-size: 11px; }
-  .chip, .btn { border: 1px solid #2a3444; background: #1a212d; color: #dbe2ff; border-radius: 8px;
+  .chip, .btn { border: 1px solid #12352e; background: #1a212d; color: #dbe2ff; border-radius: 8px;
                 padding: 8px 13px; font-size: 12.5px; cursor: pointer; transition: .2s; text-decoration: none; display: inline-block; }
   .chip { border-radius: 999px; }
   .chip:hover, .btn:hover { border-color: #00bfa6; }
@@ -55,17 +55,17 @@
   .ctl { margin-bottom: 18px; }
   .ctl .lab { display: flex; justify-content: space-between; font-size: 12.5px; color: #c6cdd9; margin-bottom: 7px; }
   .ctl .lab b { color: #fff; }
-  .track { height: 6px; background: #262e3a; border-radius: 99px; position: relative; }
+  .track { height: 6px; background: #1e2a33; border-radius: 99px; position: relative; }
   .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: #00bfa6; transition: width .5s; }
   .track i::after { content: ""; position: absolute; right: -7px; top: 50%; transform: translateY(-50%);
                     width: 15px; height: 15px; border-radius: 50%; background: #e8e9eb; border: 2px solid #00bfa6; }
-  .rowline { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #1d2531; font-size: 12.5px; }
+  .rowline { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #22303f; font-size: 12.5px; }
   .rowline span { color: #8b93b8; text-align: right; }
   .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; }
   .switch-row b { font-size: 13px; display: block; }
   .switch-row span { color: #8b93b8; font-size: 11.5px; line-height: 1.45; display: block; margin-top: 2px; }
   .switch { width: 44px; height: 25px; flex: none; border-radius: 999px; border: 0; cursor: pointer;
-            background: #2a3444; position: relative; transition: .25s; }
+            background: #12352e; position: relative; transition: .25s; }
   .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: .25s; }
   .switch.on { background: #00bfa6; } .switch.on::after { left: 22px; }
   .pad-wrap { text-align: center; }
@@ -76,15 +76,15 @@
   .batt .shell i { position: absolute; inset: 2px; right: auto; width: 78%; background: #35e0b0; border-radius: 2px; }
   .batt .shell::after { content: ""; position: absolute; right: -6px; top: 3px; width: 3px; height: 6px; background: #35e0b0; border-radius: 2px; }
   /* Barra de baixo, como a deles: perfil à esquerda, ações à direita */
-  .bottombar { display: flex; align-items: center; gap: 10px; padding: 13px 22px; border-top: 1px solid #232a35; flex-wrap: wrap; }
-  .bottombar .who { color: #9aa3b2; font-size: 12.5px; margin-right: auto; }
+  .bottombar { display: flex; align-items: center; gap: 10px; padding: 13px 22px; border-top: 1px solid #22303f; flex-wrap: wrap; }
+  .bottombar .who { color: #8b93b8; font-size: 12.5px; margin-right: auto; }
   .bottombar .who b { color: #eef1ff; }
   .note { border: 1px solid #5c4d1d; color: #ffe1a8; background: #241d0d; border-radius: 12px;
           padding: 13px 15px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
   .hidden { display: none !important; }
   .svg-btn { transition: .18s; }
   .svg-btn.lit { fill: #00bfa6 !important; stroke: #5eead4; filter: drop-shadow(0 0 7px #00bfa6aa); }
-  .callout { fill: #9aa3b2; font-size: 12px; font-weight: 700; }
+  .callout { fill: #8b93b8; font-size: 12px; font-weight: 700; }
   .callout.lit { fill: #35e0b0; }
   .leader { stroke: #3a4658; stroke-width: 1.2; }
   .stick { transition: transform .18s linear; }
@@ -93,7 +93,7 @@
   .padbtn { min-width: 44px; text-align: center; cursor: default; }
   .padbtn.lit { background: #00bfa6; color: #04241f; font-weight: 700; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  .x { width: 34px; height: 34px; border-radius: 999px; border: 1px solid #2a3444; background: #1a212d;
+  .x { width: 34px; height: 34px; border-radius: 999px; border: 1px solid #12352e; background: #1a212d;
        color: #dbe2ff; font-size: 16px; cursor: pointer; }
   .test-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
   @media (max-width: 860px) { .stage { grid-template-columns: 1fr; } aside { width: 178px; } }
@@ -151,12 +151,12 @@
           </div>
 
           <figure class="pad-wrap" id="pad-figure">
-<svg viewBox="0 0 560 330" role="img" aria-label="Desenho frontal do 8BitDo Pro 3 em tom neutro, a partir da foto do aparelho">
+<svg viewBox="0 0 560 330" role="img" aria-label="Desenho frontal do 8BitDo Pro 3 na paleta do Perin, a partir da foto do aparelho">
 <defs>
-<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eceef0"/><stop offset=".6" stop-color="#d7dade"/><stop offset="1" stop-color="#bcc0c7"/></linearGradient>
-<linearGradient id="dockg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3444"/><stop offset="1" stop-color="#161e2a"/></linearGradient>
+<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#24344a"/><stop offset=".6" stop-color="#2a3a4d"/><stop offset="1" stop-color="#16202e"/></linearGradient>
+<linearGradient id="dockg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#12352e"/><stop offset="1" stop-color="#0c2420"/></linearGradient>
 <radialGradient id="cap" cx=".38" cy=".3" r=".95"><stop offset="0" stop-color="#4a5058"/><stop offset="1" stop-color="#262b31"/></radialGradient>
-<radialGradient id="btnGray" cx=".35" cy=".3" r=".95"><stop offset="0" stop-color="#f2f3f5"/><stop offset="1" stop-color="#c6c9cf"/></radialGradient>
+<radialGradient id="btnGray" cx=".35" cy=".3" r=".95"><stop offset="0" stop-color="#2a3a4d"/><stop offset="1" stop-color="#22303f"/></radialGradient>
 </defs>
 
 <!-- Rótulos com linhas-guia, como na tela de mapeamento deles -->
@@ -168,55 +168,55 @@
 <text x="498" y="252" class="callout" id="call-PR">PR</text><line class="leader" x1="494" y1="248" x2="442" y2="240"/>
 
 <!-- Gatilhos: só o filete que aparece atrás do topo, vista frontal como no app deles -->
-<rect id="svg-L2" class="svg-btn" x="128" y="34" width="86" height="26" rx="11" fill="#a9aeb7" stroke="#8d929c"/>
-<rect id="svg-R2" class="svg-btn" x="346" y="34" width="86" height="26" rx="11" fill="#a9aeb7" stroke="#8d929c"/>
+<rect id="svg-L2" class="svg-btn" x="128" y="34" width="86" height="26" rx="11" fill="#2a3a4d" stroke="#3a4f68"/>
+<rect id="svg-R2" class="svg-btn" x="346" y="34" width="86" height="26" rx="11" fill="#2a3a4d" stroke="#3a4f68"/>
 <!-- L4 e R4, filetes menores por dentro -->
-<rect id="svg-L4" class="svg-btn" x="222" y="40" width="40" height="16" rx="8" fill="#b7bbc2" stroke="#8d929c"/>
-<rect id="svg-R4" class="svg-btn" x="298" y="40" width="40" height="16" rx="8" fill="#b7bbc2" stroke="#8d929c"/>
+<rect id="svg-L4" class="svg-btn" x="222" y="40" width="40" height="16" rx="8" fill="#2a3a4d" stroke="#3a4f68"/>
+<rect id="svg-R4" class="svg-btn" x="298" y="40" width="40" height="16" rx="8" fill="#2a3a4d" stroke="#3a4f68"/>
 <text x="242" y="32" text-anchor="middle" class="callout" id="call-L4">L4</text>
 <text x="318" y="32" text-anchor="middle" class="callout" id="call-R4">R4</text>
 
 <!-- Dock em berço, atrás da parte de baixo -->
 <g class="dock-base">
 <path d="M168 238 Q280 222 392 238 L410 306 Q410 316 398 316 L162 316 Q150 316 150 306 Z" fill="url(#dockg)" stroke="#22303f" stroke-width="2"/>
-<text x="280" y="289" text-anchor="middle" fill="#d7dde8" font-size="18" font-weight="700" letter-spacing="1.5">8BitDo</text>
+<text x="280" y="289" text-anchor="middle" fill="#eef1ff" font-size="18" font-weight="700" letter-spacing="1.5">8BitDo</text>
 <rect x="196" y="298" width="168" height="4" rx="2" fill="#00bfa6" opacity=".7"/>
 </g>
 
-<!-- Corpo frontal em tom neutro claro, sem a cor da variante, forma da foto -->
+<!-- Corpo frontal grafite azulado do tema Perin, sem a cor da variante, forma da foto -->
 <path d="M112 104 Q112 58 168 54 L392 54 Q448 58 448 104 L458 216 Q461 272 416 276 Q382 279 363 232 L352 206 Q280 222 208 206 L197 232 Q178 279 144 276 Q99 272 102 216 Z"
-      fill="url(#body)" stroke="#9aa0a9" stroke-width="2"/>
+      fill="url(#body)" stroke="#3a4f68" stroke-width="2"/>
 <!-- Ombros sobre a borda superior, faixa fina -->
-<path id="svg-L1" class="svg-btn" d="M118 82 Q120 60 152 57 L216 57 Q226 57 224 68 Q222 78 208 78 L136 78 Q118 78 118 82 Z" fill="#c9ccd1" stroke="#9aa0a9"/>
-<path id="svg-R1" class="svg-btn" d="M442 82 Q440 60 408 57 L344 57 Q334 57 336 68 Q338 78 352 78 L424 78 Q442 78 442 82 Z" fill="#c9ccd1" stroke="#9aa0a9"/>
+<path id="svg-L1" class="svg-btn" d="M118 82 Q120 60 152 57 L216 57 Q226 57 224 68 Q222 78 208 78 L136 78 Q118 78 118 82 Z" fill="#2a3a4d" stroke="#3a4f68"/>
+<path id="svg-R1" class="svg-btn" d="M442 82 Q440 60 408 57 L344 57 Q334 57 336 68 Q338 78 352 78 L424 78 Q442 78 442 82 Z" fill="#2a3a4d" stroke="#3a4f68"/>
 
-<text x="252" y="82" text-anchor="middle" fill="#6b7280" font-size="11" font-weight="700">8BitDo</text>
-<text x="308" y="82" text-anchor="middle" fill="#6b7280" font-size="11">Pro 3</text>
-<line x1="232" y1="89" x2="328" y2="89" stroke="#a9aeb7"/>
+<text x="252" y="82" text-anchor="middle" fill="#8b93b8" font-size="11" font-weight="700">8BitDo</text>
+<text x="308" y="82" text-anchor="middle" fill="#8b93b8" font-size="11">Pro 3</text>
+<line x1="232" y1="89" x2="328" y2="89" stroke="#2a3a4d"/>
 
 <!-- D-pad em cruz, topo esquerdo -->
-<path id="svg-up" class="svg-btn" d="M158 92 h24 v22 h22 v24 h-22 v22 h-24 v-22 h-22 v-24 h22 z" fill="url(#btnGray)" stroke="#9aa0a9"/>
-<circle cx="170" cy="126" r="5" fill="#c6c9cf"/>
+<path id="svg-up" class="svg-btn" d="M158 92 h24 v22 h22 v24 h-22 v22 h-24 v-22 h-22 v-24 h22 z" fill="url(#btnGray)" stroke="#3a4f68"/>
+<circle cx="170" cy="126" r="5" fill="#22303f"/>
 <!-- Select e Start em pílula -->
-<rect id="svg-Select" class="svg-btn" x="238" y="100" width="36" height="13" rx="6.5" fill="url(#btnGray)" stroke="#9aa0a9"/>
-<rect id="svg-Start" class="svg-btn" x="286" y="100" width="36" height="13" rx="6.5" fill="url(#btnGray)" stroke="#9aa0a9"/>
-<text x="256" y="127" text-anchor="middle" fill="#6b7280" font-size="9">- select</text>
-<text x="304" y="127" text-anchor="middle" fill="#6b7280" font-size="9">+ start</text>
+<rect id="svg-Select" class="svg-btn" x="238" y="100" width="36" height="13" rx="6.5" fill="url(#btnGray)" stroke="#3a4f68"/>
+<rect id="svg-Start" class="svg-btn" x="286" y="100" width="36" height="13" rx="6.5" fill="url(#btnGray)" stroke="#3a4f68"/>
+<text x="256" y="127" text-anchor="middle" fill="#8b93b8" font-size="9">- select</text>
+<text x="304" y="127" text-anchor="middle" fill="#8b93b8" font-size="9">+ start</text>
 <!-- ABXY em losango: Y e X cinza, B vermelho, A verde água -->
-<circle id="svg-Y" class="svg-btn" cx="404" cy="88" r="17" fill="url(#btnGray)" stroke="#9aa0a9"/>
-<circle id="svg-X" class="svg-btn" cx="372" cy="116" r="17" fill="url(#btnGray)" stroke="#9aa0a9"/>
-<circle id="svg-B" class="svg-btn" cx="436" cy="116" r="17" fill="#e63946" stroke="#b91c2e"/>
-<circle id="svg-A" class="svg-btn" cx="404" cy="144" r="17" fill="#2ec4a6" stroke="#1d9c82"/>
-<text x="404" y="93" text-anchor="middle" fill="#8a8f98" font-size="14" font-weight="700">Y</text>
-<text x="372" y="121" text-anchor="middle" fill="#8a8f98" font-size="14" font-weight="700">X</text>
+<circle id="svg-Y" class="svg-btn" cx="404" cy="88" r="17" fill="url(#btnGray)" stroke="#3a4f68"/>
+<circle id="svg-X" class="svg-btn" cx="372" cy="116" r="17" fill="url(#btnGray)" stroke="#3a4f68"/>
+<circle id="svg-B" class="svg-btn" cx="436" cy="116" r="17" fill="#c94f5e" stroke="#3a4f68"/>
+<circle id="svg-A" class="svg-btn" cx="404" cy="144" r="17" fill="#00bfa6" stroke="#3a4f68"/>
+<text x="404" y="93" text-anchor="middle" fill="#eef1ff" font-size="14" font-weight="700">Y</text>
+<text x="372" y="121" text-anchor="middle" fill="#eef1ff" font-size="14" font-weight="700">X</text>
 <text x="436" y="121" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">B</text>
 <text x="404" y="149" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">A</text>
 <!-- Botões pequenos laterais -->
-<circle cx="150" cy="182" r="10" fill="#d7dade" stroke="#9aa0a9"/>
-<circle cx="418" cy="182" r="10" fill="#d7dade" stroke="#9aa0a9"/>
+<circle cx="150" cy="182" r="10" fill="#2a3a4d" stroke="#3a4f68"/>
+<circle cx="418" cy="182" r="10" fill="#2a3a4d" stroke="#3a4f68"/>
 <!-- LEDs e Home -->
-<circle cx="268" cy="142" r="2.2" fill="#9aa0a9"/><circle cx="280" cy="142" r="2.2" fill="#9aa0a9"/><circle cx="292" cy="142" r="2.2" fill="#9aa0a9"/>
-<rect id="svg-Home" class="svg-btn" x="265" y="152" width="30" height="13" rx="6.5" fill="#d7dade" stroke="#9aa0a9"/>
+<circle cx="268" cy="142" r="2.2" fill="#3a4f68"/><circle cx="280" cy="142" r="2.2" fill="#3a4f68"/><circle cx="292" cy="142" r="2.2" fill="#3a4f68"/>
+<rect id="svg-Home" class="svg-btn" x="265" y="152" width="30" height="13" rx="6.5" fill="#2a3a4d" stroke="#3a4f68"/>
 <!-- Analógicos simétricos originais, sem capa, com sobreposição translúcida como no app deles -->
 <g class="stick" id="stick-l">
   <circle cx="216" cy="182" r="34" fill="#00bfa6" opacity=".16"/>
@@ -233,8 +233,8 @@
   <ellipse cx="344" cy="175" rx="16" ry="12" fill="none" stroke="#565d66" stroke-width="2"/>
 </g>
 <!-- Traseiros indicados nas empunhaduras -->
-<rect id="svg-PL" class="svg-btn" x="112" y="234" width="30" height="12" rx="6" fill="#c9ccd1" stroke="#9aa0a9" transform="rotate(16 127 240)"/>
-<rect id="svg-PR" class="svg-btn" x="418" y="234" width="30" height="12" rx="6" fill="#c9ccd1" stroke="#9aa0a9" transform="rotate(-16 433 240)"/>
+<rect id="svg-PL" class="svg-btn" x="112" y="234" width="30" height="12" rx="6" fill="#2a3a4d" stroke="#3a4f68" transform="rotate(16 127 240)"/>
+<rect id="svg-PR" class="svg-btn" x="418" y="234" width="30" height="12" rx="6" fill="#2a3a4d" stroke="#3a4f68" transform="rotate(-16 433 240)"/>
 </svg>
             <div class="batt" id="batt-row"><span class="shell"><i id="batt-fill"></i></span><span id="batt-label">86% · carregando</span></div>
             <figcaption id="pad-caption">No dock, carregando.</figcaption>
