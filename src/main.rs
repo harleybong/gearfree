@@ -331,6 +331,13 @@ struct Perin {
     /// bateria, para inferir carregando mesmo com a sessão
     /// pelo receptor.
     kb_cable_present: bool,
+    /// Carregando inferido pela bateria do teclado subindo entre
+    /// leituras pelo receptor: no modo 2,4 GHz com o cabo ligado
+    /// só para carregar, o cabo pode não enumerar no USB e não
+    /// há campo de carregando no aparelho, então a subida do
+    /// nível é a evidência. Queda do nível encerra.
+    kb_charging_inferred: bool,
+    kb_last_battery_seen: Option<u8>,
     kb_stats_stream: bool,
     /// Próximo envio de estatísticas, um por segundo com a
     /// fase mantida entre os tiques da interface.
@@ -467,6 +474,8 @@ impl Perin {
             kb_battery_online: false,
             kb_battery_receiver: false,
             kb_cable_present: false,
+            kb_charging_inferred: false,
+            kb_last_battery_seen: None,
             kb_stats_stream: false,
             kb_stats_next: Instant::now(),
             kb_stats_inflight: false,
@@ -632,7 +641,11 @@ impl Perin {
                     now_secs()
                 };
                 self.kb_battery_known = Some((b, hora));
+                self.kb_observar_bateria(b);
                 record_kb_battery(self, b);
+            }
+            if !leitura.online && !self.kb_no_cabo() {
+                self.kb_charging_inferred = false;
             }
         }
         while let Ok(report) = self.kb_rep_rx.try_recv() {
@@ -724,6 +737,7 @@ impl Perin {
                     now_secs()
                 };
                 self.kb_battery_known = Some((b, hora));
+                self.kb_observar_bateria(b);
                 record_kb_battery(self, b);
             }
             // Sem somar com o valor velho: receptor que sumiu ou
@@ -799,6 +813,12 @@ impl Perin {
         // lento demais. Coleta fora da interface, com cache do
         // que é lento, e um envio por vez para não enfileirar
         // pacote velho atrás de imagem ou leitura longa.
+        if self.kb_stats_stream
+            && matches!(self.kb.family, Some(familia) if !familia.can_sync_system_info())
+        {
+            // Modelo sem leitura de estatísticas: nunca envia.
+            self.kb_stats_stream = false;
+        }
         if self.kb_stats_stream
             && self.kb.connected
             && self.kb.transport == Some(k86::Transport::Receiver)
@@ -877,7 +897,25 @@ impl Perin {
     /// conhecida abaixo de 100. Com 100 é carga completa no
     /// cabo e sem leitura não há percentual inventado.
     fn kb_charging(&self) -> bool {
-        kb_carregando(self.kb_no_cabo(), self.kb_battery_display())
+        kb_carregando(
+            self.kb_no_cabo() || self.kb_charging_inferred,
+            self.kb_battery_display(),
+        )
+    }
+
+    /// Registra uma leitura nova de bateria do teclado para a
+    /// inferência de carregando: nível subindo é carga, nível
+    /// caindo encerra. Igual mantém o estado, porque percentual
+    /// parado carregando é comum neste aparelho.
+    fn kb_observar_bateria(&mut self, nivel: u8) {
+        if let Some(anterior) = self.kb_last_battery_seen {
+            if nivel > anterior {
+                self.kb_charging_inferred = true;
+            } else if nivel < anterior {
+                self.kb_charging_inferred = false;
+            }
+        }
+        self.kb_last_battery_seen = Some(nivel);
     }
 
     fn kb_forecast(&self, battery: u8) -> String {
@@ -888,7 +926,12 @@ impl Perin {
         // completa com 100. Fora do cabo, previsão de uso.
         // Reserva de 0,5 h por ponto rotulada aprendendo,
         // bateria de 4000 mAh.
-        battery_forecast(&self.kb_battery_history, self.kb_no_cabo(), battery, 0.50)
+        battery_forecast(
+            &self.kb_battery_history,
+            self.kb_no_cabo() || self.kb_charging_inferred,
+            battery,
+            0.50,
+        )
     }
 
     fn profile_index(&self) -> usize {
@@ -1210,6 +1253,49 @@ fn botao(rotulo: impl Into<String>, primario: bool) -> gpui::Div {
                     .shadow_xl()
             })
     }
+}
+
+/// Dica ao passar o mouse, para função desativada neste modelo:
+/// o aviso não ocupa a tela, aparece só no hover do botão.
+struct Dica(String);
+
+impl Render for Dica {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(320.0))
+            .bg(rgb(0x0b1524))
+            .border_1()
+            .border_color(rgb(BORDA_HOVER))
+            .rounded(px(12.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .shadow_xl()
+            .child(texto(self.0.clone(), 12.5, TEXTO))
+    }
+}
+
+/// Botão desativado de verdade: cinza, sem clique e sem cursor
+/// de mão, com a explicação na dica ao passar o mouse.
+fn botao_desativado(rotulo: impl Into<String>, dica: String) -> gpui::Stateful<gpui::Div> {
+    let rotulo = rotulo.into();
+    div()
+        .id("botao-desativado")
+        .flex_shrink_0()
+        .min_w(px(largura_maior_palavra(&rotulo, 13.0) + 32.0))
+        .max_w_full()
+        .rounded(px(999.0))
+        .px(px(16.0))
+        .py(px(9.0))
+        .text_size(px(13.0))
+        .font_weight(FontWeight::BOLD)
+        .bg(rgb(0x141c2a))
+        .border_1()
+        .border_color(rgb(BORDA))
+        .text_color(rgb(0x5b6378))
+        .opacity(0.65)
+        .whitespace_nowrap()
+        .tooltip(move |_window, cx| cx.new(|_| Dica(dica.clone())).into())
+        .child(rotulo)
 }
 
 fn chip(rotulo: impl Into<String>, ativo: bool) -> gpui::Div {
@@ -1610,7 +1696,7 @@ impl Perin {
         let kb_sub = if self.kb_charging() {
             match self.kb_battery_display() {
                 Some(b) => tf("Teclado · carregando · {}%", &[&b.to_string()]),
-                None => t("Teclado · no cabo USB").into(),
+                None => t("Teclado · carregando").into(),
             }
         } else if self.kb_no_cabo() {
             match self.kb_battery_display() {
@@ -4084,42 +4170,55 @@ impl Perin {
                                     })),
                             )
                             .child(
-                                botao(
-                                    if self.kb_stats_stream {
-                                        t("Parar estatísticas")
-                                    } else {
-                                        t("Estatísticas do PC")
-                                    },
-                                    self.kb_stats_stream,
-                                )
-                                .id("kb-tela-stats")
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.kb_stats_stream = !app.kb_stats_stream;
-                                    if app.kb_stats_stream {
-                                        app.kb_screen_label = "estatísticas do PC";
-                                        app.kb_stats_next = Instant::now();
-                                        // Aviso honesto ao ligar: na
-                                        // YC3121 o programa original
-                                        // não oferece estatísticas e
-                                        // pode não aparecer. Só o
-                                        // envio é confirmado.
-                                        let aviso = match app.kb.family {
-                                            Some(familia)
-                                                if !familia.can_sync_system_info() =>
-                                            {
-                                                t("Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Neste modelo YC3121 o programa original não oferece estatísticas, então pode não aparecer na tela. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.")
-                                            }
-                                            _ => t("Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório."),
-                                        };
-                                        app.notice =
-                                            Some((Some(Device::Keyboard), true, aviso.into()));
-                                    } else {
-                                        app.notice = Some((Some(Device::Keyboard), true,
-                                            t("Estatísticas paradas.").into(),
-                                        ));
-                                    }
-                                    cx.notify();
-                                })),
+                                if matches!(self.kb.family, Some(familia) if !familia.can_sync_system_info()) {
+                                    // Neste modelo não há leitura de
+                                    // estatísticas: opção desativada,
+                                    // aviso só ao passar o mouse.
+                                    botao_desativado(
+                                        t("Estatísticas do PC"),
+                                        t("Neste modelo YC3121 não há como fazer a leitura de estatísticas do PC na tela do teclado, então esta opção fica desativada.").into(),
+                                    )
+                                    .id("kb-tela-stats-desativado")
+                                    .into_any_element()
+                                } else {
+                            botao(
+                                if self.kb_stats_stream {
+                                    t("Parar estatísticas")
+                                } else {
+                                    t("Estatísticas do PC")
+                                },
+                                self.kb_stats_stream,
+                            )
+                            .id("kb-tela-stats")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.kb_stats_stream = !app.kb_stats_stream;
+                                if app.kb_stats_stream {
+                                    app.kb_screen_label = "estatísticas do PC";
+                                    app.kb_stats_next = Instant::now();
+                                    // Aviso honesto ao ligar: na
+                                    // YC3121 o programa original
+                                    // não oferece estatísticas e
+                                    // pode não aparecer. Só o
+                                    // envio é confirmado.
+                                    let aviso = match app.kb.family {
+                                        Some(familia)
+                                            if !familia.can_sync_system_info() =>
+                                        {
+                                            t("Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Neste modelo YC3121 o programa original não oferece estatísticas, então pode não aparecer na tela. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.")
+                                        }
+                                        _ => t("Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório."),
+                                    };
+                                    app.notice =
+                                        Some((Some(Device::Keyboard), true, aviso.into()));
+                                } else {
+                                    app.notice = Some((Some(Device::Keyboard), true,
+                                        t("Estatísticas paradas.").into(),
+                                    ));
+                                }
+                                cx.notify();
+                            }))
+                                    .into_any_element()
+                                },
                             )
                             .child(
                                 botao(t("Apagar imagem"), false)
@@ -4194,18 +4293,18 @@ impl Perin {
                     ))
                     .child(item_linha(
                         t("Estatísticas do PC"),
-                        if self.kb_stats_stream {
-                            t("Ligadas")
-                        } else {
-                            t("Desligadas")
+                        match self.kb.family {
+                            Some(familia) if !familia.can_sync_system_info() => {
+                                t("Indisponível neste modelo")
+                            }
+                            _ if self.kb_stats_stream => t("Ligadas"),
+                            _ => t("Desligadas"),
                         },
                     )),
             ))
             .children(
                 match self.kb.family {
-                    Some(familia) if !familia.can_sync_system_info() => Some(nota(t(
-                        "Neste modelo YC3121 o programa original não oferece estatísticas do PC, então o envio pode não aparecer na tela. Se for testar, deixe a tela do teclado na página de informações pelo botão giratório.",
-                    ))),
+                    Some(familia) if !familia.can_sync_system_info() => None,
                     _ if self.kb_stats_stream => Some(nota(t(
                         "Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.",
                     ))),
@@ -6417,6 +6516,10 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
                     &[transporte, &b.to_string(), &previsao, &hora],
                 )
             }
+            None if app.kb_charging() => t(
+                "Perin · Attack Shark K86 · carregando pelo cabo · sem leitura de bateria ainda",
+            )
+            .into(),
             None if app.kb_no_cabo() => {
                 t("Perin · Attack Shark K86 · no cabo USB · sem leitura de bateria ainda").into()
             }
@@ -7280,12 +7383,14 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Carregando do K86, lógica pura: cabo presente e bateria
-/// conhecida abaixo de 100. Com 100 é carga completa no cabo,
-/// sem leitura não há carregando nem percentual inventado, e
-/// sem cabo nunca carrega.
+/// Carregando do K86, lógica pura: evidência de cabo, presença
+/// enumerada ou bateria subindo pelo receptor, e bateria
+/// diferente de 100. Sem leitura o estado carregando aparece
+/// sem percentual inventado, porque no modo 2,4 GHz com cabo o
+/// nível pode vir zero justamente durante a carga. Com 100 é
+/// carga completa e sem evidência nunca carrega.
 fn kb_carregando(cabo_presente: bool, bateria: Option<u8>) -> bool {
-    cabo_presente && matches!(bateria, Some(b) if b < 100)
+    cabo_presente && bateria != Some(100)
 }
 
 /// Bytes para GiB arredondado, como o llround da fonte aberta
@@ -7354,7 +7459,7 @@ fn record_battery(st: &mut Perin) {
 /// previsão aprendida separar carga de descarga. A repetição
 /// só é descartada com percentual e marca iguais.
 fn record_kb_battery(st: &mut Perin, b: u8) {
-    let cable = st.kb_no_cabo();
+    let cable = st.kb_no_cabo() || st.kb_charging_inferred;
     let now = now_secs();
     if let Some((t, last, last_cable)) = st.kb_battery_history.last() {
         if *last == b && *last_cable == cable && now.saturating_sub(*t) < 1800 {
@@ -8615,8 +8720,9 @@ mod tests {
         assert!(kb_carregando(true, Some(99)));
         // Com 100 é carga completa no cabo, não carregando.
         assert!(!kb_carregando(true, Some(100)));
-        // Sem leitura, sem percentual nem carregando inventado.
-        assert!(!kb_carregando(true, None));
+        // Sem leitura, carregando pela evidência do cabo, sem
+        // percentual inventado.
+        assert!(kb_carregando(true, None));
         // Sem cabo nunca carrega, com qualquer leitura.
         assert!(!kb_carregando(false, Some(80)));
         assert!(!kb_carregando(false, Some(100)));

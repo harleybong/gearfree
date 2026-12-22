@@ -794,3 +794,41 @@ ESTADO e workflow local. Falta o teste real dele: estatísticas
 na página de informações pelo botão giratório, sabendo que na
 YC3121 pode não aparecer, e carregando no cabo abaixo de 100,
 com 100 e sem leitura, na visão geral, pílula, menu e bandeja.
+
+## 2.1.0 carregando no 2,4 GHz com cabo e estatísticas desativadas no YC3121 (2026-12-21)
+
+Último update do dia, pedido dele. Relato: ainda não lia
+carregando com o teclado conectado no cabo e no modo 2,4 GHz.
+Sem campo de carregando em fonte aberta e, nesse modo, o cabo
+pode não enumerar como aparelho com fio das famílias conhecidas,
+então a presença antiga não via o cabo. Correção em três
+evidências: presença do cabo em qualquer forma enumerada, pid de
+família, pid extra 3151:5056 documentado ou nome de produto com
+K86, nunca o receptor 4011; bateria subindo entre leituras pelo
+receptor, com a thread leve de bateria a cada 10 segundos e
+queda do nível encerrando a inferência; e estado carregando sem
+leitura de bateria, sem percentual inventado, porque o nível
+pode vir zero justamente durante a carga. Visão geral, pílula,
+menu lateral e bandeja seguem o mesmo kb_charging, com previsão
+de carga aprendida e histórico marcando a evidência. Diagnóstico
+agora lista os aparelhos 3151 enumerados no USB, para o teste
+real mostrar exatamente o que o Windows vê nesse modo.
+
+Estatísticas: neste modelo YC3121 não há leitura de estatísticas
+do PC na tela do teclado. A opção fica desativada de verdade,
+cinza e sem clique, o aviso aparece só ao passar o mouse por
+cima dela, nos três idiomas, sem nota fixa ocupando a tela. O
+estado na tela diz Indisponível neste modelo e o envio nunca
+liga nessa família. YC3123 mantém estatísticas a cada 1 segundo.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+fmt, clippy rigoroso no alvo Windows com -D warnings sem aviso
+do código do Perin, paridade dos três idiomas executada,
+build release Windows Perin.exe 16.008.704 bytes com a versão
+2.1.0 dentro, importações só de bibliotecas do próprio
+Windows, instalador NSIS e zip Perin-2.1.0.zip SHA-256
+a05900f4b9a7b8a3dc289bde15e7b36ed26d3ac18c80f67928084918806e9d4e.
+Versão 2.1.0 em Cargo, lock, instalador, manifest.rc, README,
+ESTADO e workflow local. Falta o teste real dele: carregando no
+modo 2,4 GHz com o cabo ligado e a dica ao passar o mouse na
+opção desativada de estatísticas.

@@ -114,6 +114,19 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.1.0
+
+Teclado carregando também no modo 2,4 GHz com o cabo ligado:
+presença do cabo em qualquer forma enumerada no USB ou bateria
+subindo entre leituras pelo receptor, porque nesse modo o cabo
+pode não enumerar como aparelho com fio e não há campo de
+carregando no aparelho. Aparece na visão geral, na pílula, no
+menu lateral e na bandeja, com previsão de carga aprendida, e
+sem leitura de bateria o estado aparece sem percentual
+inventado. Neste modelo YC3121 não há leitura de estatísticas
+do PC na tela do teclado, então a opção fica desativada e o
+aviso aparece só ao passar o mouse por cima dela.
+
 ## Versão 2.0.6
 
 Estatísticas do PC na tela TFT enviadas a cada 1 segundo, o ritmo

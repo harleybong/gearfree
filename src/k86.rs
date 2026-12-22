@@ -61,8 +61,11 @@
 //! com report ID, fato documentado no BatteryTray aberto, MIT,
 //! vindo do driver web oficial. Sem campo de carregando confiável
 //! no K86 em fonte aberta: carregando é inferência da interface
-//! pela presença do cabo com bateria conhecida abaixo de 100, e
-//! o percentual continua sendo o lido, com a hora da leitura.
+//! pela presença do cabo enumerado, em qualquer forma do cabo, ou
+//! pela bateria subindo entre leituras pelo receptor, porque no
+//! modo 2,4 GHz com o cabo ligado só para carregar o teclado
+//! pode não enumerar como aparelho com fio. O percentual
+//! continua sendo o lido, com a hora da leitura.
 //! Com cabo carregando em modo 2,4 GHz o nível pode vir inflado
 //! em alguns modelos da plataforma.
 
@@ -75,6 +78,10 @@ pub const PID_YC3121: u16 = 0x4015;
 pub const PID_YC3123: u16 = 0x5002;
 /// Receptor 2,4 GHz do K86, onde mora a leitura de bateria.
 pub const PID_RECEIVER: u16 = 0x4011;
+/// Terceira família citada em projeto aberto como não suportada
+/// para configuração, mas a presença dela no USB ainda é o cabo
+/// do teclado ligado, sinal para inferir carregando.
+pub const PID_CABO_EXTRA: u16 = 0x5056;
 pub const FIRMWARE_ID_YC3121: u32 = 1168;
 pub const FIRMWARE_ID_YC3123: u32 = 2730;
 pub const USAGE_PAGE: u16 = 0xFFFF;
@@ -2088,15 +2095,57 @@ pub struct BatteryReading {
     pub diagnostic: String,
 }
 
-/// Cabo do teclado enumerado no USB agora: pid de família do
-/// K86 na lista HID, sem abrir aparelho nem mandar comando.
+/// Este aparelho enumerado é o cabo do K86? Lógica pura: pid de
+/// família, pid extra documentado ou nome de produto com K86,
+/// sempre no VID do teclado e nunca o receptor 4011. No modo
+/// 2,4 GHz com o cabo ligado só para carregar, o teclado pode
+/// não enumerar como aparelho com fio das famílias conhecidas,
+/// então a presença precisa aceitar essas outras formas sem
+/// confundir o receptor com cabo.
+pub fn eh_cabo_k86(vendor_id: u16, product_id: u16, produto: Option<&str>) -> bool {
+    vendor_id == VID
+        && product_id != PID_RECEIVER
+        && (Family::from_pid(product_id).is_some()
+            || product_id == PID_CABO_EXTRA
+            || produto.is_some_and(|nome| nome.to_ascii_uppercase().contains("K86")))
+}
+
+/// Cabo do teclado enumerado no USB agora, sem abrir aparelho
+/// nem mandar comando.
 fn cable_present_usb() -> bool {
     HidApi::new()
         .map(|api| {
             api.device_list()
-                .any(|d| d.vendor_id() == VID && Family::from_pid(d.product_id()).is_some())
+                .any(|d| eh_cabo_k86(d.vendor_id(), d.product_id(), d.product_string()))
         })
         .unwrap_or(false)
+}
+
+/// Aparelhos 3151 enumerados agora, para o diagnóstico mostrar
+/// exatamente o que o USB vê com o cabo ligado no modo 2,4 GHz.
+fn aparelhos_3151() -> String {
+    match HidApi::new() {
+        Ok(api) => {
+            let mut vistos: Vec<String> = Vec::new();
+            for d in api.device_list().filter(|d| d.vendor_id() == VID) {
+                let item = format!(
+                    "3151:{:04X} interface {} {}",
+                    d.product_id(),
+                    d.interface_number(),
+                    d.product_string().unwrap_or("")
+                );
+                if !vistos.contains(&item) {
+                    vistos.push(item);
+                }
+            }
+            if vistos.is_empty() {
+                "nenhum aparelho 3151 enumerado".into()
+            } else {
+                vistos.join("; ")
+            }
+        }
+        Err(e) => format!("hidapi não iniciou: {e}"),
+    }
 }
 
 fn now_secs() -> u64 {
@@ -2141,7 +2190,7 @@ pub fn query_receiver_battery() -> BatteryReading {
     };
     reading.cable_present = api
         .device_list()
-        .any(|d| d.vendor_id() == VID && Family::from_pid(d.product_id()).is_some());
+        .any(|d| eh_cabo_k86(d.vendor_id(), d.product_id(), d.product_string()));
     let mut infos: Vec<_> = api
         .device_list()
         .filter(|d| d.vendor_id() == VID && d.product_id() == PID_RECEIVER)
@@ -2205,8 +2254,10 @@ pub fn query_receiver_battery() -> BatteryReading {
 }
 
 /// Thread leve da bateria do teclado: pergunta ao receptor a
-/// cada 30 segundos, o mesmo ritmo da fonte aberta, sem acordar
-/// a foto completa do teclado na bandeja.
+/// cada 10 segundos, sem acordar a foto completa do teclado na
+/// bandeja. O ritmo mais curto é para a inferência de
+/// carregando pela bateria subindo aparecer logo no modo
+/// 2,4 GHz com o cabo ligado, quando o cabo não enumera.
 pub fn spawn_battery() -> Receiver<BatteryReading> {
     let (tx, rx) = std::sync::mpsc::channel::<BatteryReading>();
     std::thread::spawn(move || loop {
@@ -2218,7 +2269,7 @@ pub fn spawn_battery() -> Receiver<BatteryReading> {
         if tx.send(reading).is_err() {
             break;
         }
-        std::thread::sleep(Duration::from_secs(30));
+        std::thread::sleep(Duration::from_secs(10));
     });
     rx
 }
@@ -2264,6 +2315,7 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
         }
     };
     let mut diagnostic = session.diagnostic.clone();
+    diagnostic.push(format!("aparelhos 3151 no USB: {}", aparelhos_3151()));
     let mut state = K86State {
         connected: true,
         transport: Some(session.transport),
@@ -3184,7 +3236,7 @@ fn sonda_presenca(api: &mut Option<HidApi>) -> Option<(bool, bool)> {
     let mut cabo = false;
     let mut receptor = false;
     for d in api.device_list().filter(|d| d.vendor_id() == VID) {
-        if Family::from_pid(d.product_id()).is_some() {
+        if eh_cabo_k86(d.vendor_id(), d.product_id(), d.product_string()) {
             cabo = true;
         }
         if d.product_id() == PID_RECEIVER {
@@ -3275,6 +3327,17 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cabo_k86_reconhece_formas_sem_confundir_receptor() {
+        assert!(eh_cabo_k86(VID, PID_YC3121, None));
+        assert!(eh_cabo_k86(VID, PID_YC3123, None));
+        assert!(eh_cabo_k86(VID, PID_CABO_EXTRA, None));
+        assert!(eh_cabo_k86(VID, 0x9999, Some("Attack Shark K86")));
+        assert!(!eh_cabo_k86(VID, PID_RECEIVER, Some("K86 receiver")));
+        assert!(!eh_cabo_k86(VID, 0x9999, Some("outro aparelho")));
+        assert!(!eh_cabo_k86(0x248A, PID_YC3121, Some("K86")));
+    }
 
     #[test]
     fn checksum_bit7_no_byte7() {

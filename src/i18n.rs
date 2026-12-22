@@ -1069,6 +1069,18 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "On this YC3121 model the original program does not offer PC stats, so the sending may not show on the screen. If you test it, leave the keyboard screen on the information page with the rotary knob.",
         "En este modelo YC3121 el programa original no ofrece estadísticas de la PC, así que el envío puede no aparecer en la pantalla. Si lo pruebas, deja la pantalla del teclado en la página de información con el botón giratorio.",
     ),
+    (
+        "Neste modelo YC3121 não há como fazer a leitura de estatísticas do PC na tela do teclado, então esta opção fica desativada.",
+        "On this YC3121 model there is no way to read PC stats on the keyboard screen, so this option stays disabled.",
+        "En este modelo YC3121 no hay forma de leer las estadísticas de la PC en la pantalla del teclado, así que esta opción queda desactivada.",
+    ),
+    ("Indisponível neste modelo", "Unavailable on this model", "No disponible en este modelo"),
+    ("Teclado · carregando", "Keyboard · charging", "Teclado · cargando"),
+    (
+        "Perin · Attack Shark K86 · carregando pelo cabo · sem leitura de bateria ainda",
+        "Perin · Attack Shark K86 · charging via cable · no battery reading yet",
+        "Perin · Attack Shark K86 · cargando por cable · sin lectura de batería todavía",
+    ),
     ("Carregando pelo cabo USB", "Charging via USB cable", "Cargando por cable USB"),
     ("No cabo USB, carga completa", "On the USB cable, fully charged", "En el cable USB, carga completa"),
     ("No cabo USB", "On the USB cable", "En el cable USB"),
