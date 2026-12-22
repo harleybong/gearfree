@@ -971,3 +971,50 @@ fase, o caminho X é o receptor. Falta o teste real dele:
 receptor acordado e ocioso, cabo em D, bateria e carregando,
 teste ao vivo, vibração pelo receptor, bandeja e troca de
 transporte ao vivo nos dois sentidos.
+
+## Desenho fiel ao modelo conectado (2026-12-22)
+
+Regra dele: todo controle que aparecer no Perin tem
+similaridade com o modelo conectado, nunca um ícone genérico
+para todos. Cada modelo ganha desenho próprio fiel à forma,
+cores e arranjo reais, vetor próprio sem copiar arte oficial.
+Vale para o Pro 3 e para controles futuros.
+
+Prévia do Pro 3 refeita a partir da foto real do controle
+dele: corpo roxo azulado, D-pad cinza em cruz no topo
+esquerdo, Y e X cinza, B vermelho e A verde água em losango
+no topo direito, select e start em pílula no centro com
+rótulos, analógicos simétricos baixos originais sem as capas
+de estrela da foto, por correção dele, botões pequenos
+laterais, LEDs e Home no centro e dock roxo em berço frontal
+ocupando a parte de baixo. Teste ao vivo acendendo no desenho.
+Aguardando aprovação dele antes de construir a tela idêntica.
+
+## 2.3.0 tela final do Pro 3 (2026-12-22)
+
+Prévia aprovada por ele no estilo do Ultimate Software V2, com
+o ajuste de colocar o nome 8BitDo no dock, aplicada na prévia
+previa/previa-pro3.html e na tela final idêntica: abas Controle,
+Teste ao vivo e Ajustes no topo com a ativa sublinhada, painel
+à esquerda com bateria, conexão, modo, aparelho enumerado,
+índice XInput e interruptor de dock, desenho frontal fiel ao
+Pro 3 da foto à direita em corpo claro neutro sem a cor da
+variante e sem capa nos analógicos, D-pad em cruz, ABXY em
+losango com B vermelho e A verde água, select e start em
+pílula, analógicos simétricos baixos movendo com a leitura,
+gatilhos e ombros pelo filete atrás da borda, rótulos L1, L2,
+L4, R1, R2, R4, PL e PR com linhas-guia acendendo no teste,
+dock em berço com o nome 8BitDo quando carregando ou com o
+receptor ocioso, bateria embaixo do desenho, legenda do estado
+e barra de baixo com aparelho à esquerda e vibração, programa
+oficial e teste ao vivo à direita. Estados conectado no dock,
+fora do dock e não encontrado com aviso. Teste ao vivo em aba
+própria com X para fechar e voltar. Ajustes em aba própria com
+dock, bandeja e programa oficial. Dados reais da fase 1, sem
+percentual inventado pelo receptor. Chaves novas nos três
+idiomas, versão 2.3.0 em Cargo, lock, manifest.rc, instalador e
+workflow local. Conferência visual geométrica em
+previa/conferencia-2.3.0-pro3.png, reconstrução da tela final
+em 1024 por 680, sem renderizador do app aqui. Falta o teste
+real dele no controle e a release pelo navegador com etiqueta
+v2.3.0.

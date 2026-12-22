@@ -118,6 +118,15 @@ impl Page {
     }
 }
 
+/// Aba interna da tela do controle, no estilo do Ultimate
+/// Software V2 aprovado na prévia do Pro 3.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CtrlTab {
+    Controle,
+    Teste,
+    Ajustes,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -425,7 +434,7 @@ struct Perin {
     ctrl: ControllerState,
     ctrl_battery_history: Vec<(u64, u8, bool)>,
     ctrl_low_battery_warned: bool,
-    ctrl_test_open: bool,
+    ctrl_tab: CtrlTab,
     ctrl_rumble_until: Option<Instant>,
     autostart_status: String,
     #[cfg(windows)]
@@ -555,7 +564,7 @@ impl Perin {
             ctrl: ControllerState::default(),
             ctrl_battery_history: load_battery_history("battery-history-pro3.json"),
             ctrl_low_battery_warned: false,
-            ctrl_test_open: true,
+            ctrl_tab: CtrlTab::Controle,
             ctrl_rumble_until: None,
             autostart_status,
             #[cfg(windows)]
@@ -5524,37 +5533,431 @@ impl Perin {
             ))
     }
 
-    /// Cartão do programa oficial: firmware, perfis e
-    /// remapeamento do Pro 3 só pelo Ultimate Software V2 nesta
-    /// fase, com botão que abre a página oficial.
-    fn cartao_oficial_controle(&self) -> gpui::Div {
-        cartao()
-            .p(px(18.0))
+    /// Abas da tela do controle, como no Ultimate Software V2:
+    /// Controle, Teste ao vivo e Ajustes, ativa sublinhada.
+    fn abas_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut abas = div()
+            .w_full()
             .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(titulo_cartao(t("Programa oficial")))
-            .child(texto(
-                t("Firmware, perfis, remapeamento e macros do Pro 3 ficam no Ultimate Software V2 oficial. O Perin não grava firmware nem configuração no controle nesta fase."),
-                12.5,
-                SUAVE,
+            .flex_wrap()
+            .items_end()
+            .gap(px(4.0))
+            .border_b_1()
+            .border_color(rgb(0x232a35));
+        for (indice, (icone, rotulo, destino)) in [
+            ("🎮", "Controle", CtrlTab::Controle),
+            ("◎", "Teste ao vivo", CtrlTab::Teste),
+            ("⚙", "Ajustes", CtrlTab::Ajustes),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let ativa = self.ctrl_tab == destino;
+            abas = abas.child(
+                div()
+                    .id(("aba-controle", indice))
+                    .flex_shrink_0()
+                    .px(px(14.0))
+                    .py(px(9.0))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .hover(|s| s.text_color(rgb(0xffffff)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(texto(icone, 13.0, if ativa { TEXTO } else { 0x9aa3b2 }))
+                            .child(if ativa {
+                                texto_forte(t(rotulo), 13.0, TEXTO)
+                            } else {
+                                texto(t(rotulo), 13.0, 0x9aa3b2)
+                            }),
+                    )
+                    .child(div().w_full().h(px(3.0)).rounded_full().bg(rgb(if ativa {
+                        ACENTO
+                    } else {
+                        0x10141b
+                    })))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.ctrl_tab = destino;
+                        if destino != CtrlTab::Teste && app.ctrl_rumble_until.is_some() {
+                            app.ctrl_rumble_until = None;
+                            let _ = app.ctrl_cmd_tx.send(controller::Command::RumbleStop);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        abas
+    }
+
+    /// Desenho frontal do Pro 3 fiel ao modelo conectado, regra
+    /// dele: cada controle desenhado parecido com o aparelho, sem
+    /// ícone genérico. Corpo claro neutro, sem a cor da variante
+    /// que o USB não identifica, analógicos originais sem capa,
+    /// gatilhos e ombros só pelo filete atrás da borda e rótulos
+    /// com linhas-guia, como no Ultimate Software V2. Botões,
+    /// direcional, analógicos e gatilhos acendem com a leitura
+    /// real. Dock em berço com o nome 8BitDo quando carregando ou
+    /// com o receptor ocioso, apagado quando não encontrado.
+    fn desenho_pro3(&self) -> gpui::Div {
+        let pad = self.ctrl.pad.unwrap_or_default();
+        let conectado = self.ctrl.connected;
+        let no_dock = self.ctrl.charging || self.ctrl.transport == CtrlTransport::ReceptorOcioso;
+        let ausente = !conectado && !no_dock;
+        let aceso = |bit: u32| conectado && pad.pressed(bit);
+        let cor_botao = |bit: u32, normal: u32| if aceso(bit) { ACENTO } else { normal };
+        // Peça absoluta do desenho, coordenadas da prévia aprovada
+        // reduzidas para a largura da coluna da direita.
+        let peca = |x: f32, y: f32, w: f32, h: f32, raio: f32, cor: u32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .rounded(px(raio))
+                .bg(rgb(cor))
+        };
+        let rotulo = |x: f32, y: f32, nome: &'static str, bit: u32| {
+            div().absolute().left(px(x)).top(px(y)).child(texto_forte(
+                nome,
+                11.0,
+                if aceso(bit) { ACENTO_CLARO } else { 0x9aa3b2 },
+            ))
+        };
+        let guia = |x: f32, y: f32, w: f32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(1.0))
+                .bg(rgb(0x3a4658))
+        };
+        let circulo = |x: f32, y: f32, d: f32, cor: u32, letra: &'static str, cor_letra: u32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(d))
+                .h(px(d))
+                .rounded_full()
+                .bg(rgb(cor))
+                .border_1()
+                .border_color(rgb(0x9aa0a9))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(texto_forte(letra, 13.0, cor_letra))
+        };
+        let analogico = |cx0: f32, eixo_x: i16, eixo_y: i16, bit: u32| {
+            let dx = eixo_x as f32 / 32768.0 * 8.0;
+            let dy = eixo_y as f32 / 32768.0 * 8.0;
+            div()
+                .absolute()
+                .left(px(cx0 - 29.0))
+                .top(px(128.0))
+                .w(px(58.0))
+                .h(px(58.0))
+                .rounded_full()
+                .bg(rgb(0x12352e))
+                .border_1()
+                .border_color(rgb(ACENTO))
+                .opacity(0.9)
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(8.0 + dx))
+                        .top(px(8.0 + dy))
+                        .w(px(42.0))
+                        .h(px(42.0))
+                        .rounded_full()
+                        .bg(rgb(if aceso(bit) { ACENTO } else { 0x2b3038 }))
+                        .border_1()
+                        .border_color(rgb(0x565d66))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded_full()
+                                .bg(rgb(0x1d2126))
+                                .border_1()
+                                .border_color(rgb(0x565d66)),
+                        ),
+                )
+        };
+        // Direcional em cruz: cada direção acende pelo chapéu.
+        let dir_acesa = |dirs: &[u8]| conectado && dirs.contains(&pad.hat);
+        let cor_dir = |dirs: &[u8]| if dir_acesa(dirs) { ACENTO } else { 0xd7dade };
+
+        let mut desenho = div()
+            .relative()
+            .w(px(470.0))
+            .h(px(286.0))
+            .flex_shrink_0()
+            // Rótulos com linhas-guia nas laterais.
+            .child(rotulo(8.0, 28.0, "L2", controller::BTN_L2))
+            .child(guia(34.0, 34.0, 62.0))
+            .child(rotulo(8.0, 60.0, "L1", controller::BTN_L1))
+            .child(guia(34.0, 66.0, 58.0))
+            .child(rotulo(8.0, 204.0, "PL", controller::BTN_PL))
+            .child(guia(36.0, 210.0, 52.0))
+            .child(rotulo(434.0, 28.0, "R2", controller::BTN_R2))
+            .child(guia(374.0, 34.0, 56.0))
+            .child(rotulo(434.0, 60.0, "R1", controller::BTN_R1))
+            .child(guia(378.0, 66.0, 52.0))
+            .child(rotulo(434.0, 204.0, "PR", controller::BTN_PR))
+            .child(guia(382.0, 210.0, 48.0))
+            .child(rotulo(196.0, 8.0, "L4", controller::BTN_L4))
+            .child(rotulo(260.0, 8.0, "R4", controller::BTN_R4))
+            // Gatilhos e extras: só o filete atrás do topo.
+            .child(peca(
+                98.0,
+                24.0,
+                72.0,
+                22.0,
+                10.0,
+                cor_botao(controller::BTN_L2, 0xa9aeb7),
+            ))
+            .child(peca(
+                300.0,
+                24.0,
+                72.0,
+                22.0,
+                10.0,
+                cor_botao(controller::BTN_R2, 0xa9aeb7),
+            ))
+            .child(peca(
+                178.0,
+                28.0,
+                34.0,
+                14.0,
+                7.0,
+                cor_botao(controller::BTN_L4, 0xb7bbc2),
+            ))
+            .child(peca(
+                258.0,
+                28.0,
+                34.0,
+                14.0,
+                7.0,
+                cor_botao(controller::BTN_R4, 0xb7bbc2),
+            ));
+        if no_dock {
+            desenho = desenho.child(
+                div()
+                    .absolute()
+                    .left(px(118.0))
+                    .top(px(196.0))
+                    .w(px(234.0))
+                    .h(px(82.0))
+                    .rounded(px(16.0))
+                    .bg(degrade(180.0, 0x2a3444, 0x161e2a))
+                    .border_1()
+                    .border_color(rgb(BORDA))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(7.0))
+                    .pb(px(10.0))
+                    .child(texto_forte("8BitDo", 17.0, 0xd7dde8))
+                    .child(div().w(px(140.0)).h(px(4.0)).rounded_full().bg(rgb(ACENTO))),
+            );
+        }
+        desenho
+            // Empunhaduras e corpo frontal em tom neutro claro.
+            .child(peca(78.0, 126.0, 76.0, 116.0, 36.0, 0xd7dade))
+            .child(peca(316.0, 126.0, 76.0, 116.0, 36.0, 0xd7dade))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(72.0))
+                    .top(px(44.0))
+                    .w(px(326.0))
+                    .h(px(152.0))
+                    .rounded(px(64.0))
+                    .bg(degrade(180.0, 0xeceef0, 0xbcc0c7))
+                    .border_1()
+                    .border_color(rgb(0x9aa0a9)),
+            )
+            // Ombros sobre a borda superior, faixa fina.
+            .child(peca(
+                92.0,
+                50.0,
+                88.0,
+                18.0,
+                9.0,
+                cor_botao(controller::BTN_L1, 0xc9ccd1),
+            ))
+            .child(peca(
+                290.0,
+                50.0,
+                88.0,
+                18.0,
+                9.0,
+                cor_botao(controller::BTN_R1, 0xc9ccd1),
             ))
             .child(
-                div().flex().flex_wrap().gap(px(8.0)).child(
-                    botao(t("Abrir o Ultimate Software V2"), false)
-                        .id("ultimate-software-v2")
-                        .on_click(|_, _, _| open_url(ULTIMATE_SOFTWARE_V2)),
-                ),
+                div()
+                    .absolute()
+                    .left(px(185.0))
+                    .top(px(62.0))
+                    .w(px(100.0))
+                    .flex()
+                    .justify_center()
+                    .child(texto_forte("8BitDo  Pro 3", 10.0, 0x6b7280)),
+            )
+            // D-pad em cruz, topo esquerdo.
+            .child(peca(128.0, 72.0, 20.0, 20.0, 3.0, cor_dir(&[7, 0, 1])))
+            .child(peca(109.0, 91.0, 19.0, 20.0, 3.0, cor_dir(&[5, 6, 7])))
+            .child(peca(128.0, 91.0, 20.0, 20.0, 2.0, 0xd7dade))
+            .child(peca(148.0, 91.0, 19.0, 20.0, 3.0, cor_dir(&[1, 2, 3])))
+            .child(peca(128.0, 111.0, 20.0, 20.0, 3.0, cor_dir(&[3, 4, 5])))
+            // Select e Start em pílula, com rótulos.
+            .child(peca(
+                198.0,
+                82.0,
+                30.0,
+                11.0,
+                6.0,
+                cor_botao(controller::BTN_SELECT, 0xe8eaed),
+            ))
+            .child(peca(
+                242.0,
+                82.0,
+                30.0,
+                11.0,
+                6.0,
+                cor_botao(controller::BTN_START, 0xe8eaed),
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(192.0))
+                    .top(px(96.0))
+                    .child(texto("- select", 8.0, 0x6b7280)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(242.0))
+                    .top(px(96.0))
+                    .child(texto("+ start", 8.0, 0x6b7280)),
+            )
+            // ABXY em losango: Y e X cinza, B vermelho, A verde água.
+            .child(circulo(
+                330.0,
+                60.0,
+                29.0,
+                cor_botao(controller::BTN_Y, 0xe8eaed),
+                "Y",
+                0x8a8f98,
+            ))
+            .child(circulo(
+                302.0,
+                88.0,
+                29.0,
+                cor_botao(controller::BTN_X, 0xe8eaed),
+                "X",
+                0x8a8f98,
+            ))
+            .child(circulo(
+                358.0,
+                88.0,
+                29.0,
+                cor_botao(controller::BTN_B, 0xe63946),
+                "B",
+                0xffffff,
+            ))
+            .child(circulo(
+                330.0,
+                116.0,
+                29.0,
+                cor_botao(controller::BTN_A, 0x2ec4a6),
+                "A",
+                0xffffff,
+            ))
+            // Botões pequenos laterais, LEDs e Home.
+            .child(circulo(112.0, 148.0, 17.0, 0xd7dade, "", 0x6b7280))
+            .child(circulo(356.0, 148.0, 17.0, 0xd7dade, "", 0x6b7280))
+            .child(peca(222.0, 116.0, 5.0, 5.0, 3.0, 0x9aa0a9))
+            .child(peca(233.0, 116.0, 5.0, 5.0, 3.0, 0x9aa0a9))
+            .child(peca(244.0, 116.0, 5.0, 5.0, 3.0, 0x9aa0a9))
+            .child(peca(
+                222.0,
+                128.0,
+                26.0,
+                11.0,
+                6.0,
+                cor_botao(controller::BTN_HOME, 0xd7dade),
+            ))
+            // Analógicos simétricos originais, sem capa, movendo
+            // com a leitura real.
+            .child(analogico(186.0, pad.lx, pad.ly, controller::BTN_L3))
+            .child(analogico(314.0, pad.rx, pad.ry, controller::BTN_R3))
+            // Traseiros nas empunhaduras.
+            .child(peca(
+                92.0,
+                202.0,
+                26.0,
+                10.0,
+                5.0,
+                cor_botao(controller::BTN_PL, 0xc9ccd1),
+            ))
+            .child(peca(
+                352.0,
+                202.0,
+                26.0,
+                10.0,
+                5.0,
+                cor_botao(controller::BTN_PR, 0xc9ccd1),
+            ))
+            .opacity(if ausente { 0.35 } else { 1.0 })
+    }
+
+    /// Linha plana rótulo e valor do painel esquerdo, como na
+    /// prévia aprovada, sem caixa em volta.
+    fn linha_plana(rotulo: impl Into<String>, valor: impl Into<String>) -> gpui::Div {
+        div()
+            .w_full()
+            .flex()
+            .justify_between()
+            .gap(px(12.0))
+            .py(px(9.0))
+            .border_b_1()
+            .border_color(rgb(0x1d2531))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .child(texto(rotulo, 12.5, TEXTO)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .justify_end()
+                    .child(texto(valor, 12.5, SUAVE).text_right()),
             )
     }
 
-    /// Teste ao vivo simples na tela atual: botões acendem,
-    /// analógicos e gatilhos com valor e barra. Painel com X
-    /// visível para fechar, regra de todo painel sobreposto, e
-    /// botão para abrir de novo. Vibração de teste só pelo
-    /// receptor XInput, a pedido, com parada automática; no modo
-    /// D ela entra depois da prova no aparelho real.
-    fn cartao_teste_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
+    /// Teste ao vivo na aba própria, com X visível para fechar e
+    /// voltar à aba Controle, regra de todo painel. Botões
+    /// acendem, analógicos e gatilhos com valor e barra, e o
+    /// desenho na aba Controle acende junto com a mesma leitura.
+    /// Vibração de teste só pelo receptor XInput, a pedido, com
+    /// parada automática; no modo D ela entra depois da prova no
+    /// aparelho real.
+    fn teste_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
         let pad = self.ctrl.pad.unwrap_or_default();
         let mut botoes = linha_chips();
         for (indice, (bit, nome)) in controller::BUTTONS.iter().enumerate() {
@@ -5605,17 +6008,17 @@ impl Perin {
                 .child(barra_rel(valor as f32 / 255.0, 7.0))
         };
         let pelo_receptor = self.ctrl.transport == CtrlTransport::Receptor;
-        cartao()
-            .p(px(18.0))
+        div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(14.0))
+            .w_full()
             .child(
                 div()
                     .w_full()
                     .flex()
                     .justify_between()
-                    .items_center()
+                    .items_start()
                     .gap(px(12.0))
                     .child(
                         div()
@@ -5623,8 +6026,8 @@ impl Perin {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
-                            .child(titulo_cartao(t("Teste ao vivo")))
+                            .gap(px(4.0))
+                            .child(texto_forte(t("Teste ao vivo"), 19.0, TEXTO))
                             .child(texto(
                                 t("Aperte os botões e mova analógicos e gatilhos. Só leitura, nada é gravado no controle."),
                                 12.5,
@@ -5638,7 +6041,7 @@ impl Perin {
                                 cx.new(|_| Dica(t("Fechar").into())).into()
                             })
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.ctrl_test_open = false;
+                                app.ctrl_tab = CtrlTab::Controle;
                                 app.ctrl_rumble_until = None;
                                 let _ = app
                                     .ctrl_cmd_tx
@@ -5652,15 +6055,15 @@ impl Perin {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(9.0))
+                    .gap(px(12.0))
                     .w_full()
-                    .child(item_linha(t("Direcional"), direcional))
+                    .child(Self::linha_plana(t("Direcional"), direcional))
                     .child(eixo(t("Analógico esquerdo, horizontal"), pad.lx))
                     .child(eixo(t("Analógico esquerdo, vertical"), pad.ly)),
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(9.0))
+                    .gap(px(12.0))
                     .w_full()
                     .child(gatilho("L2", pad.l2))
                     .child(gatilho("R2", pad.r2))
@@ -5700,21 +6103,56 @@ impl Perin {
             )
     }
 
+    /// Ajustes do controle na aba própria: dock, bandeja e
+    /// programa oficial, como na prévia aprovada.
+    fn ajustes_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .w(px(460.0))
+            .max_w_full()
+            .child(texto_forte(t("Ajustes"), 19.0, TEXTO))
+            .child(texto(t("Dock, bandeja e programa oficial."), 12.5, SUAVE))
+            .child(self.linha_opcao(
+                cx,
+                t("Uso o controle com dock"),
+                t("ligado, sem previsão; desligado, previsão aprendida"),
+                self.settings.controller_use_dock,
+                "op-dock-aba",
+                |app, v| {
+                    app.settings.controller_use_dock = v;
+                    let mut notice = None;
+                    app.settings.save_or_notice(&mut notice);
+                    if notice.is_some() {
+                        app.notice = notice;
+                    }
+                },
+            ))
+            .child(Self::linha_plana(t("Ícone na bandeja"), "8BitDo Pro 3"))
+            .child(Self::linha_plana(
+                t("Firmware e perfis"),
+                t("Ultimate Software V2 oficial"),
+            ))
+            .child(
+                div().flex().flex_wrap().gap(px(8.0)).pt(px(10.0)).child(
+                    botao(t("Abrir o Ultimate Software V2"), false)
+                        .id("ultimate-software-v2-ajustes")
+                        .on_click(|_, _, _| open_url(ULTIMATE_SOFTWARE_V2)),
+                ),
+            )
+    }
+
+    /// Tela final do Pro 3 idêntica à prévia aprovada no estilo
+    /// do Ultimate Software V2, com o nome 8BitDo no dock: abas
+    /// no topo, controles à esquerda, desenho grande à direita,
+    /// bateria embaixo do desenho e barra de baixo com o
+    /// aparelho à esquerda e ações à direita. Dados reais da
+    /// fase 1, estados conectado no dock, fora do dock e não
+    /// encontrado.
     fn tela_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
         let conectado = self.ctrl.connected;
-        let estado_texto = if conectado && self.ctrl.charging {
-            t("Carregando")
-        } else if conectado {
-            t("Conectado")
-        } else if self.ctrl.transport == CtrlTransport::ReceptorOcioso {
-            t("Dormindo ou no dock")
-        } else if self.ctrl.transport == CtrlTransport::Receptor {
-            t("Receptor ligado, controle dormindo")
-        } else if self.ctrl.transport == CtrlTransport::SoTelemetria {
-            t("Só telemetria enumerada")
-        } else {
-            t("Não encontrado")
-        };
+        let no_dock = self.ctrl.charging || self.ctrl.transport == CtrlTransport::ReceptorOcioso;
         let bateria_grande = match self.ctrl.battery {
             Some(b) => format!("{b}%"),
             None => "--".into(),
@@ -5745,95 +6183,220 @@ impl Perin {
         } else {
             t("sem leitura de bateria ainda").into()
         };
+        // Preenchimento do ícone de bateria embaixo do desenho:
+        // percentual real, ou nível grosseiro do XInput sem virar
+        // percentual na tela.
+        let bateria_fracao = match self.ctrl.battery {
+            Some(b) => b as f32 / 100.0,
+            None => match self.ctrl.coarse_battery {
+                Some(CoarseBattery::Vazia) => 0.05,
+                Some(CoarseBattery::Baixa) => 0.25,
+                Some(CoarseBattery::Media) => 0.5,
+                Some(CoarseBattery::Cheia) => 0.9,
+                Some(CoarseBattery::ComFio) => 1.0,
+                _ => 0.0,
+            },
+        };
+        let legenda = if no_dock && self.ctrl.charging {
+            t("No dock, carregando.")
+        } else if no_dock {
+            t("Dormindo ou no dock")
+        } else if conectado {
+            t("Fora do dock.")
+        } else {
+            t("Não encontrado")
+        };
+        let quem_estado = if no_dock {
+            t("no dock · fase 1, só leitura").into()
+        } else if conectado {
+            tf("{} · fase 1, só leitura", &[self.ctrl_transport_label()])
+        } else {
+            t("sem ligação").into()
+        };
+        let pelo_receptor = self.ctrl.transport == CtrlTransport::Receptor;
 
-        let bateria_fracao = self.ctrl.battery.unwrap_or(0) as f32 / 100.0;
-        let bateria_texto_hero = self.ctrl_battery_text();
+        let painel = div()
+            .w(px(205.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(texto_forte("8BitDo Pro 3", 19.0, TEXTO))
+            .child(texto(
+                t("Fase 1, só leitura. Firmware e perfis só pelo programa oficial."),
+                12.5,
+                SUAVE,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .pt(px(12.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(texto(t("Bateria"), 12.5, 0xc6cdd9))
+                            .child(texto_forte(bateria_grande, 13.0, TEXTO)),
+                    )
+                    .child(barra_rel(bateria_fracao, 6.0))
+                    .child(texto(self.ctrl_battery_text(), 12.5, SUAVE))
+                    .child(texto(ultima_leitura, 11.5, SUAVE)),
+            )
+            .child(Self::linha_plana(t("Conexão"), self.ctrl_transport_label()))
+            .child(Self::linha_plana(t("Modo"), modo_texto))
+            .child(Self::linha_plana(t("Aparelho enumerado"), produto))
+            .child(Self::linha_plana(t("Índice XInput"), indice_xinput))
+            .child(self.linha_opcao(
+                cx,
+                t("Uso com dock"),
+                t("ligado, sem previsão"),
+                self.settings.controller_use_dock,
+                "op-dock-painel",
+                |app, v| {
+                    app.settings.controller_use_dock = v;
+                    let mut notice = None;
+                    app.settings.save_or_notice(&mut notice);
+                    if notice.is_some() {
+                        app.notice = notice;
+                    }
+                },
+            ));
+
+        let palco = div()
+            .w_full()
+            .flex()
+            .items_start()
+            .gap(px(14.0))
+            .child(painel)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(self.desenho_pro3())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .w(px(34.0))
+                                    .h(px(16.0))
+                                    .rounded(px(4.0))
+                                    .border_1()
+                                    .border_color(rgb(ACENTO_CLARO))
+                                    .relative()
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left(px(2.0))
+                                            .top(px(2.0))
+                                            .w(px(28.0 * bateria_fracao.clamp(0.0, 1.0)))
+                                            .h(px(10.0))
+                                            .rounded(px(2.0))
+                                            .bg(rgb(ACENTO_CLARO)),
+                                    ),
+                            )
+                            .child(texto(self.ctrl_battery_text(), 13.0, TEXTO)),
+                    )
+                    .child(texto(legenda, 12.0, SUAVE)),
+            );
+
+        let conteudo = match self.ctrl_tab {
+            CtrlTab::Controle => palco,
+            CtrlTab::Teste => self.teste_controle(cx),
+            CtrlTab::Ajustes => self.ajustes_controle(cx),
+        };
+
         let mut tela = div()
             .flex()
             .flex_col()
             .gap(px(14.0))
             .w_full()
-            .child(
-                div().with_animation("controle", entrada(850), move |el, delta| {
-                    el.relative()
-                        .top(px((1.0 - delta) * 22.0))
-                        .opacity(delta)
-                        .child(
-                            cartao()
-                                .p(px(24.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(10.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_wrap()
-                                        .justify_between()
-                                        .items_center()
-                                        .gap(px(12.0))
-                                        .child(texto_forte("8BitDo Pro 3", 26.0, TEXTO))
-                                        .child(chip(estado_texto, conectado)),
-                                )
-                                .child(texto(
-                                    t("Leitura segura nesta fase: conexão, modo, bateria e teste ao vivo, sem gravar nada no controle."),
-                                    13.5,
-                                    SUAVE,
-                                ))
-                                .child(barra_rel(bateria_fracao * delta, 7.0))
-                                .child(texto(bateria_texto_hero.clone(), 12.5, SUAVE)),
-                        )
-                }),
-            )
-            .child(grade2(
-                cartao()
-                    .p(px(17.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(11.0))
-                    .child(titulo_cartao(t("Conexão e modo")))
-                    .child(item_linha(t("Conexão"), self.ctrl_transport_label()))
-                    .child(item_linha(t("Modo"), modo_texto))
-                    .child(item_linha(t("Aparelho enumerado"), produto))
-                    .child(item_linha(t("Índice XInput"), indice_xinput)),
-                cartao()
-                    .p(px(17.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(11.0))
-                    .child(titulo_cartao(t("Bateria")))
-                    .child(texto_forte(bateria_grande, 38.0, TEXTO))
-                    .child(barra_rel(
-                        self.ctrl.battery.unwrap_or(0) as f32 / 100.0,
-                        9.0,
-                    ))
-                    .child(texto(self.ctrl_battery_text(), 12.5, SUAVE))
-                    .child(texto(ultima_leitura, 12.0, SUAVE))
-                    .child(texto(
-                        t("Bateria oficial de 1000 mAh, cerca de 20 h de uso e 4 h de carga. Percentual real só no modo D; pelo receptor o nível é o grosseiro do XInput, sem percentual inventado."),
-                        12.0,
-                        SUAVE,
-                    )),
-            ));
-        if conectado && self.ctrl_test_open {
-            tela = tela.child(self.cartao_teste_controle(cx));
-        } else if conectado {
+            .bg(rgb(0x10141b))
+            .rounded(px(18.0))
+            .border_1()
+            .border_color(rgb(0x232a35))
+            .p(px(18.0))
+            .child(self.abas_controle(cx));
+        if !conectado && !no_dock {
             tela = tela.child(
-                div().flex().flex_wrap().gap(px(8.0)).child(
-                    botao(t("Abrir teste ao vivo"), false)
-                        .id("abrir-teste-controle")
+                div()
+                    .w_full()
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(rgb(0x5c4d1d))
+                    .bg(rgb(0x241d0d))
+                    .px(px(14.0))
+                    .py(px(12.0))
+                    .child(texto(
+                        t("Não achei o Pro 3. No Windows, use o receptor 2,4 GHz com a chave em X ou o cabo com a chave em D. A chave S é para Switch e Bluetooth no Windows não é caminho oficial do manual. Se ele estiver no dock, tire do dock ou aperte um botão para acordar."),
+                        12.5,
+                        0xffe1a8,
+                    )),
+            );
+        }
+        tela.child(conteudo).child(
+            // Barra de baixo, como a deles: aparelho à esquerda,
+            // ações à direita.
+            div()
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.0))
+                .pt(px(12.0))
+                .border_t_1()
+                .border_color(rgb(0x232a35))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(texto("🎮", 13.0, TEXTO))
+                        .child(texto_forte("8BitDo Pro 3", 12.5, TEXTO))
+                        .child(texto(format!("· {quem_estado}"), 12.5, 0x9aa3b2)),
+                )
+                .children(pelo_receptor.then(|| {
+                    botao(t("Testar vibração"), false)
+                        .id("testar-vibracao-barra")
                         .on_click(cx.listener(|app, _, _, cx| {
-                            app.ctrl_test_open = true;
+                            let _ = app.ctrl_cmd_tx.send(controller::Command::RumbleStart);
+                            app.ctrl_rumble_until =
+                                Some(Instant::now() + Duration::from_millis(800));
+                            app.notice = Some((
+                                Some(Device::Controller),
+                                true,
+                                t("Vibrando por menos de um segundo.").into(),
+                            ));
+                            cx.notify();
+                        }))
+                }))
+                .child(
+                    botao("Ultimate Software V2", false)
+                        .id("ultimate-software-v2-barra")
+                        .on_click(|_, _, _| open_url(ULTIMATE_SOFTWARE_V2)),
+                )
+                .child(
+                    botao(t("Teste ao vivo"), true)
+                        .id("ir-teste-controle")
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.ctrl_tab = CtrlTab::Teste;
                             cx.notify();
                         })),
                 ),
-            );
-        } else {
-            tela = tela.child(nota(t(
-                "Não achei o Pro 3. No Windows, use o receptor 2,4 GHz com a chave em X ou o cabo com a chave em D. A chave S é para Switch e Bluetooth no Windows não é caminho oficial do manual. Se ele estiver no dock, tire do dock ou aperte um botão para acordar.",
-            )));
-        }
-        tela.child(self.cartao_dock(cx))
-            .child(self.cartao_oficial_controle())
+        )
     }
 }
 

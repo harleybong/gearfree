@@ -6,422 +6,380 @@
 <title>Perin, prévia do 8BitDo Pro 3</title>
 <style>
   * { box-sizing: border-box; margin: 0; font-family: Inter, system-ui, sans-serif; }
-  body { background: #04080e; color: #eef1ff; min-height: 100vh; display: grid; place-items: center; padding: 18px; }
+  body { background: #05080d; color: #eef1ff; min-height: 100vh; display: grid; place-items: center; padding: 18px; }
   .app { width: min(1024px, 100%); height: min(680px, calc(100vh - 36px)); min-height: 560px; display: flex;
-         background: linear-gradient(160deg, #0a1220, #071018); border: 1px solid #22303f;
-         border-radius: 22px; overflow: hidden; box-shadow: 0 30px 80px #000a; position: relative; }
-  .glow { position: absolute; top: -170px; right: -110px; width: 470px; height: 340px; border-radius: 50%;
-          background: #0d4a42; opacity: .35; animation: pulse 4.2s ease-in-out infinite; pointer-events: none; }
-  @keyframes pulse { 0%,100% { opacity: .22; } 50% { opacity: .52; } }
-  aside { width: 232px; flex: none; background: linear-gradient(180deg, #0d1626, #08101c);
-          border-right: 1px solid #22303f; padding: 20px 16px; display: flex; flex-direction: column;
-          gap: 14px; overflow-y: auto; position: relative; z-index: 1; }
+         background: #0b111c; border: 1px solid #22303f; border-radius: 22px; overflow: hidden;
+         box-shadow: 0 30px 80px #000a; }
+  aside { width: 216px; flex: none; background: #0d1626; border-right: 1px solid #22303f;
+          padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
   .logo { display: flex; gap: 11px; align-items: center; padding: 0 4px; }
-  .gear { width: 38px; height: 38px; border-radius: 12px; background: linear-gradient(145deg, #123a3a, #101827);
-          border: 1px solid #00bfa6; display: grid; place-items: center; color: #35e0b0; font-size: 21px; }
+  .gear { width: 38px; height: 38px; border-radius: 12px; background: #123a3a; border: 1px solid #00bfa6;
+          display: grid; place-items: center; color: #35e0b0; font-size: 21px; }
   .logo b { font-size: 20px; } .logo small { display: block; color: #8b93b8; font-size: 11px; margin-top: 2px; }
   .devices { display: grid; gap: 8px; }
   .dev { padding: 11px 12px; border: 1px solid #22303f; border-radius: 14px; background: #101827;
          cursor: pointer; transition: .25s; text-align: left; color: inherit; width: 100%; }
-  .dev:hover { border-color: #2e5a52; transform: translateY(-1px); }
-  .dev.on { border-color: #00bfa6; background: linear-gradient(150deg, #12352e, #101827); }
+  .dev:hover { border-color: #2e5a52; }
+  .dev.on { border-color: #00bfa6; background: #12352e; }
   .dev b { font-size: 13px; } .dev span { display: block; color: #8b93b8; font-size: 11px; margin-top: 3px; line-height: 1.45; }
   .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #35e0b0; margin-right: 6px; }
   .dot.off { background: #5b6378; }
-  nav { display: grid; gap: 5px; }
-  nav button { all: unset; padding: 10px 12px; border-radius: 11px; color: #aab2d5; font-size: 13px;
-               cursor: pointer; transition: .25s; }
-  nav button:hover { background: #101827; color: #fff; }
-  nav button.on { background: linear-gradient(90deg, #0e4a42, #0c3a34); color: #fff; font-weight: 700; }
   .foot { margin-top: auto; color: #8b93b8; font-size: 11px; line-height: 1.5; padding: 0 4px; }
   .foot b { color: #35e0b0; }
-  main { flex: 1; min-width: 0; padding: 24px; overflow-y: auto; position: relative; z-index: 1; }
-  header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 14px; }
-  h1 { font-size: 25px; } header p { color: #8b93b8; font-size: 13px; margin-top: 5px; line-height: 1.45; max-width: 560px; }
-  .pill { flex: none; color: #5eead4; background: #12352e; border: 1px solid #1d5c4d; padding: 8px 13px;
+  main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #10141b; }
+  /* Abas no topo, como no Ultimate Software V2: ícone e nome, ativa sublinhada */
+  .tabs { display: flex; gap: 4px; padding: 14px 22px 0; border-bottom: 1px solid #232a35; flex-wrap: wrap; }
+  .tabs button { all: unset; padding: 9px 14px 11px; color: #9aa3b2; font-size: 13px; cursor: pointer;
+                 border-bottom: 3px solid transparent; transition: .2s; display: flex; gap: 7px; align-items: center; }
+  .tabs button:hover { color: #fff; }
+  .tabs button.on { color: #fff; font-weight: 700; border-bottom-color: #00bfa6; }
+  .tabs .spacer { flex: 1; }
+  .pill { align-self: center; color: #5eead4; background: #12352e; border: 1px solid #1d5c4d; padding: 6px 12px;
           border-radius: 999px; font-size: 12px; font-weight: 700; display: flex; gap: 8px; align-items: center; }
-  .pill i { width: 8px; height: 8px; border-radius: 50%; background: #35e0b0; animation: pulse 1.6s ease-in-out infinite; }
-  .pill.off i { background: #ffd166; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: #35e0b0; }
+  .pill.off { color: #ffd166; background: #2b2410; border-color: #5c4d1d; } .pill.off i { background: #ffd166; }
+  .body { flex: 1; overflow-y: auto; padding: 18px 22px; }
   .states { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-  .states small { color: #8b93b8; font-size: 11px; margin-right: 2px; }
-  .screen { display: none; }
-  .screen.on { display: block; animation: slidein .38s cubic-bezier(.2,.8,.2,1); }
-  @keyframes slidein { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
-  .card { background: linear-gradient(160deg, #16202e, #101827); border: 1px solid #22303f;
-          border-radius: 18px; padding: 18px; min-width: 0; transition: .25s; margin-bottom: 14px; }
-  .grid .card { margin-bottom: 0; }
-  .card:hover { border-color: #2e5a52; }
-  .card h3 { font-size: 14px; margin-bottom: 7px; }
-  .card p, .muted { color: #8b93b8; font-size: 12.5px; line-height: 1.55; }
-  .hero h2 { font-size: 26px; }
-  .hero-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
-  .big { font-size: 38px; font-weight: 750; margin: 8px 0 2px; }
-  .bar { height: 9px; background: #1e2a33; border-radius: 99px; overflow: hidden; margin: 12px 0; }
-  .bar i { display: block; height: 100%; width: 86%; background: linear-gradient(90deg, #00bfa6, #35e0b0);
-           border-radius: 99px; transition: width .8s cubic-bezier(.2,.8,.2,1); }
-  .bar.small { height: 7px; margin: 5px 0 0; }
-  .bar.small i { width: 50%; transition: width .18s linear; }
-  .list { display: grid; gap: 9px; margin-top: 11px; }
-  .item { display: flex; justify-content: space-between; gap: 12px; background: #0b1524; border: 1px solid #22303f;
-          border-radius: 12px; padding: 11px 12px; font-size: 12.5px; }
-  .item span { color: #8b93b8; text-align: right; }
-  .row { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
-  .chip, .btn { border: 1px solid #2a3a4d; background: #16202e; color: #dbe2ff; border-radius: 999px;
-                padding: 8px 13px; font-size: 12.5px; cursor: pointer; transition: .2s; text-decoration: none;
-                display: inline-block; }
-  .chip:hover, .btn:hover { border-color: #00bfa6; transform: translateY(-1px); }
-  .chip.on, .btn.primary { background: linear-gradient(90deg, #00bfa6, #009e8c); color: #fff; border-color: transparent; font-weight: 700; }
-  .padbtn { cursor: default; min-width: 44px; text-align: center; }
-  .padbtn.lit { background: linear-gradient(90deg, #00bfa6, #009e8c); color: #fff; border-color: transparent;
-                font-weight: 700; box-shadow: 0 0 14px #00bfa655; }
-  .note { border: 1px solid #2e5a52; color: #a7f3d0; background: #0c2b26; border-radius: 14px;
+  .states small { color: #8b93b8; font-size: 11px; }
+  .chip, .btn { border: 1px solid #2a3444; background: #1a212d; color: #dbe2ff; border-radius: 8px;
+                padding: 8px 13px; font-size: 12.5px; cursor: pointer; transition: .2s; text-decoration: none; display: inline-block; }
+  .chip { border-radius: 999px; }
+  .chip:hover, .btn:hover { border-color: #00bfa6; }
+  .chip.on, .btn.primary { background: #00bfa6; color: #04241f; border-color: transparent; font-weight: 700; }
+  .screen { display: none; } .screen.on { display: block; animation: slidein .35s cubic-bezier(.2,.8,.2,1); }
+  @keyframes slidein { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  /* Controles à esquerda, controle grande à direita, como no app deles */
+  .stage { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .panel h2 { font-size: 19px; margin-bottom: 4px; }
+  .panel .sub { color: #8b93b8; font-size: 12.5px; line-height: 1.5; margin-bottom: 16px; }
+  .ctl { margin-bottom: 18px; }
+  .ctl .lab { display: flex; justify-content: space-between; font-size: 12.5px; color: #c6cdd9; margin-bottom: 7px; }
+  .ctl .lab b { color: #fff; }
+  .track { height: 6px; background: #262e3a; border-radius: 99px; position: relative; }
+  .track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: #00bfa6; transition: width .5s; }
+  .track i::after { content: ""; position: absolute; right: -7px; top: 50%; transform: translateY(-50%);
+                    width: 15px; height: 15px; border-radius: 50%; background: #e8e9eb; border: 2px solid #00bfa6; }
+  .rowline { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #1d2531; font-size: 12.5px; }
+  .rowline span { color: #8b93b8; text-align: right; }
+  .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; }
+  .switch-row b { font-size: 13px; display: block; }
+  .switch-row span { color: #8b93b8; font-size: 11.5px; line-height: 1.45; display: block; margin-top: 2px; }
+  .switch { width: 44px; height: 25px; flex: none; border-radius: 999px; border: 0; cursor: pointer;
+            background: #2a3444; position: relative; transition: .25s; }
+  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; transition: .25s; }
+  .switch.on { background: #00bfa6; } .switch.on::after { left: 22px; }
+  .pad-wrap { text-align: center; }
+  .pad-wrap svg { width: 100%; max-width: 520px; height: auto; }
+  .pad-wrap figcaption { color: #8b93b8; font-size: 12px; margin-top: 4px; }
+  .batt { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 8px; font-size: 13px; }
+  .batt .shell { width: 34px; height: 16px; border: 2px solid #35e0b0; border-radius: 4px; position: relative; }
+  .batt .shell i { position: absolute; inset: 2px; right: auto; width: 78%; background: #35e0b0; border-radius: 2px; }
+  .batt .shell::after { content: ""; position: absolute; right: -6px; top: 3px; width: 3px; height: 6px; background: #35e0b0; border-radius: 2px; }
+  /* Barra de baixo, como a deles: perfil à esquerda, ações à direita */
+  .bottombar { display: flex; align-items: center; gap: 10px; padding: 13px 22px; border-top: 1px solid #232a35; flex-wrap: wrap; }
+  .bottombar .who { color: #9aa3b2; font-size: 12.5px; margin-right: auto; }
+  .bottombar .who b { color: #eef1ff; }
+  .note { border: 1px solid #5c4d1d; color: #ffe1a8; background: #241d0d; border-radius: 12px;
           padding: 13px 15px; font-size: 12.5px; line-height: 1.55; margin-bottom: 14px; }
-  .switch-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; margin-top: 12px; }
-  .switch-row b { font-size: 15px; display: block; }
-  .switch-row span { color: #8b93b8; font-size: 12.5px; line-height: 1.45; display: block; margin-top: 2px; }
-  .switch { width: 48px; height: 27px; flex: none; border-radius: 999px; border: 0; cursor: pointer;
-            background: linear-gradient(90deg, #2a3444, #232d3d); position: relative; transition: .25s; }
-  .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 21px; height: 21px;
-                   border-radius: 50%; background: #fff; transition: .25s; }
-  .switch.on { background: linear-gradient(90deg, #00bfa6, #009e8c); }
-  .switch.on::after { left: 24px; }
-  .x { flex: none; width: 36px; height: 36px; border-radius: 999px; border: 1px solid #2a3a4d;
-       background: #16202e; color: #dbe2ff; font-size: 17px; cursor: pointer; transition: .2s; }
-  .x:hover { border-color: #00bfa6; transform: translateY(-1px); }
-  .test-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .axis { margin-top: 10px; }
-  .axis .lab { display: flex; justify-content: space-between; font-size: 12.5px; color: #8b93b8; }
-  .axis .lab b { color: #eef1ff; }
   .hidden { display: none !important; }
-  @media (max-width: 760px) { aside { width: 178px; } .grid { grid-template-columns: 1fr; } main { padding: 19px; } h1 { font-size: 21px; } }
+  .svg-btn { transition: .18s; }
+  .svg-btn.lit { fill: #00bfa6 !important; stroke: #5eead4; filter: drop-shadow(0 0 7px #00bfa6aa); }
+  .callout { fill: #9aa3b2; font-size: 12px; font-weight: 700; }
+  .callout.lit { fill: #35e0b0; }
+  .leader { stroke: #3a4658; stroke-width: 1.2; }
+  .stick { transition: transform .18s linear; }
+  .dock-base { transition: .4s; } .off-dock .dock-base { opacity: 0; }
+  .absent-pad { opacity: .35; filter: grayscale(.8); }
+  .padbtn { min-width: 44px; text-align: center; cursor: default; }
+  .padbtn.lit { background: #00bfa6; color: #04241f; font-weight: 700; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .x { width: 34px; height: 34px; border-radius: 999px; border: 1px solid #2a3444; background: #1a212d;
+       color: #dbe2ff; font-size: 16px; cursor: pointer; }
+  .test-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  @media (max-width: 860px) { .stage { grid-template-columns: 1fr; } aside { width: 178px; } }
 </style>
 </head>
 <body>
 <div class="app">
-  <div class="glow"></div>
   <aside>
     <div class="logo"><div class="gear">⚙</div><div><b>Perin</b><small>periféricos no PC</small></div></div>
     <div class="devices">
-      <button class="dev" data-device="mouse"><b><i class="dot"></i>Darmoshark M3</b><span>Mouse · receptor 2,4 GHz</span></button>
-      <button class="dev" data-device="teclado"><b><i class="dot"></i>Attack Shark K86</b><span>Teclado · cabo USB</span></button>
-      <button class="dev on" data-device="controle"><b><i class="dot" id="dev-dot"></i>8BitDo Pro 3</b><span id="dev-sub">Controle · no dock · carregando · 86%</span></button>
+      <button class="dev"><b><i class="dot"></i>Darmoshark M3</b><span>Mouse · receptor 2,4 GHz</span></button>
+      <button class="dev"><b><i class="dot"></i>Attack Shark K86</b><span>Teclado · cabo USB</span></button>
+      <button class="dev on"><b><i class="dot" id="dev-dot"></i>8BitDo Pro 3</b><span id="dev-sub">Controle · no dock · carregando · 86%</span></button>
     </div>
-    <nav id="nav"></nav>
     <div class="foot">Sem conta, sem nuvem.<br>Tudo fica no aparelho.<br><b>Apoie no Ko-fi</b></div>
   </aside>
-  <main>
-    <header>
-      <div>
-        <h1 id="title">8BitDo Pro 3</h1>
-        <p id="subtitle">Prévia para aprovação, com dados de exemplo. Fase 1, só leitura: conexão, bateria e teste ao vivo. Firmware e perfis só pelo programa oficial.</p>
-      </div>
-      <div class="pill" id="pill"><i></i><span id="pill-text">Carregando</span></div>
-    </header>
 
-    <div class="states" id="states">
-      <small>Estado de exemplo:</small>
-      <button class="chip on" data-state="dock">Conectado, no dock</button>
-      <button class="chip" data-state="fora">Conectado, fora do dock</button>
-      <button class="chip" data-state="ausente">Não encontrado</button>
+  <main>
+    <div class="tabs" id="tabs">
+      <button data-tab="controle" class="on">🎮 Controle</button>
+      <button data-tab="teste">◎ Teste ao vivo</button>
+      <button data-tab="ajustes">⚙ Ajustes</button>
+      <div class="spacer"></div>
+      <div class="pill" id="pill"><i></i><span id="pill-text">Carregando</span></div>
     </div>
 
-    <section class="screen on" id="screen-controle">
-      <div class="card hero">
-        <div class="hero-top"><h2>8BitDo Pro 3</h2><span class="chip on" id="hero-state">Carregando</span></div>
-        <p style="margin-top:8px">Leitura segura nesta fase: conexão, modo, bateria e teste ao vivo, sem gravar nada no controle.</p>
-        <div class="bar"><i id="hero-bar"></i></div>
-        <p id="hero-battery">carregando · 86% · com dock, sem previsão</p>
+    <div class="body">
+      <div class="states">
+        <small>Estado de exemplo:</small>
+        <button class="chip on" data-state="dock">Conectado, no dock</button>
+        <button class="chip" data-state="fora">Conectado, fora do dock</button>
+        <button class="chip" data-state="ausente">Não encontrado</button>
       </div>
 
-      <div class="grid">
-        <div class="card">
-          <h3>Conexão e modo</h3>
-          <div class="list">
-            <div class="item">Conexão <span id="conn">cabo USB, modo D</span></div>
-            <div class="item">Modo <span id="mode">D, DInput pelo cabo</span></div>
-            <div class="item">Aparelho enumerado <span id="product">8BitDo Pro 3</span></div>
-            <div class="item">Índice XInput <span id="xindex">sem leitura</span></div>
+      <div class="note hidden" id="absent-note">Não achei o Pro 3. No Windows, use o receptor 2,4 GHz com a chave em X ou o cabo com a chave em D. Se ele estiver no dock, tire do dock ou aperte um botão para acordar.</div>
+
+      <section class="screen on" id="screen-controle">
+        <div class="stage">
+          <div class="panel">
+            <h2>8BitDo Pro 3</h2>
+            <p class="sub">Prévia para aprovação, dados de exemplo. Fase 1, só leitura. Firmware e perfis só pelo programa oficial.</p>
+            <div class="ctl">
+              <div class="lab"><span>Bateria</span><b id="battery-big">86%</b></div>
+              <div class="track"><i id="battery-bar" style="width:86%"></i></div>
+              <p class="sub" id="battery-text" style="margin:8px 0 0">carregando · com dock, sem previsão</p>
+            </div>
+            <div class="rowline">Conexão <span id="conn">cabo USB, modo D</span></div>
+            <div class="rowline">Modo <span id="mode">D, DInput pelo cabo</span></div>
+            <div class="rowline">Aparelho <span id="product">8BitDo Pro 3</span></div>
+            <div class="rowline">Índice XInput <span id="xindex">sem leitura</span></div>
+            <div class="switch-row">
+              <div><b>Uso com dock</b><span>ligado, sem previsão de bateria</span></div>
+              <button class="switch on" id="dock-switch" aria-label="Uso o controle com dock"></button>
+            </div>
           </div>
-        </div>
-        <div class="card">
-          <h3>Bateria</h3>
-          <div class="big" id="battery-big">86%</div>
-          <div class="bar"><i id="battery-bar"></i></div>
-          <p id="battery-text">carregando · 86% · com dock, sem previsão</p>
-          <p style="margin-top:6px">última leitura às 13:50</p>
-          <p style="margin-top:8px">Bateria oficial de 1000 mAh, cerca de 20 h de uso e 4 h de carga. Percentual real só no modo D; pelo receptor o nível é o grosseiro do XInput, sem percentual inventado.</p>
-        </div>
-      </div>
 
-      <div class="note hidden" id="absent-note">Não achei o Pro 3. No Windows, use o receptor 2,4 GHz com a chave em X ou o cabo com a chave em D. A chave S é para Switch e Bluetooth no Windows não é caminho oficial do manual. Se ele estiver no dock, tire do dock ou aperte um botão para acordar.</div>
+          <figure class="pad-wrap" id="pad-figure">
+<svg viewBox="0 0 560 330" role="img" aria-label="Desenho frontal do 8BitDo Pro 3 em tom neutro, a partir da foto do aparelho">
+<defs>
+<linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eceef0"/><stop offset=".6" stop-color="#d7dade"/><stop offset="1" stop-color="#bcc0c7"/></linearGradient>
+<linearGradient id="dockg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3444"/><stop offset="1" stop-color="#161e2a"/></linearGradient>
+<radialGradient id="cap" cx=".38" cy=".3" r=".95"><stop offset="0" stop-color="#4a5058"/><stop offset="1" stop-color="#262b31"/></radialGradient>
+<radialGradient id="btnGray" cx=".35" cy=".3" r=".95"><stop offset="0" stop-color="#f2f3f5"/><stop offset="1" stop-color="#c6c9cf"/></radialGradient>
+</defs>
 
-      <div class="card" id="test-card">
+<!-- Rótulos com linhas-guia, como na tela de mapeamento deles -->
+<text x="34" y="52" class="callout" id="call-L2">L2</text><line class="leader" x1="58" y1="48" x2="128" y2="44"/>
+<text x="34" y="88" class="callout" id="call-L1">L1</text><line class="leader" x1="58" y1="84" x2="112" y2="76"/>
+<text x="34" y="252" class="callout" id="call-PL">PL</text><line class="leader" x1="60" y1="248" x2="118" y2="240"/>
+<text x="498" y="52" class="callout" id="call-R2">R2</text><line class="leader" x1="494" y1="48" x2="432" y2="44"/>
+<text x="498" y="88" class="callout" id="call-R1">R1</text><line class="leader" x1="494" y1="84" x2="448" y2="76"/>
+<text x="498" y="252" class="callout" id="call-PR">PR</text><line class="leader" x1="494" y1="248" x2="442" y2="240"/>
+
+<!-- Gatilhos: só o filete que aparece atrás do topo, vista frontal como no app deles -->
+<rect id="svg-L2" class="svg-btn" x="128" y="34" width="86" height="26" rx="11" fill="#a9aeb7" stroke="#8d929c"/>
+<rect id="svg-R2" class="svg-btn" x="346" y="34" width="86" height="26" rx="11" fill="#a9aeb7" stroke="#8d929c"/>
+<!-- L4 e R4, filetes menores por dentro -->
+<rect id="svg-L4" class="svg-btn" x="222" y="40" width="40" height="16" rx="8" fill="#b7bbc2" stroke="#8d929c"/>
+<rect id="svg-R4" class="svg-btn" x="298" y="40" width="40" height="16" rx="8" fill="#b7bbc2" stroke="#8d929c"/>
+<text x="242" y="32" text-anchor="middle" class="callout" id="call-L4">L4</text>
+<text x="318" y="32" text-anchor="middle" class="callout" id="call-R4">R4</text>
+
+<!-- Dock em berço, atrás da parte de baixo -->
+<g class="dock-base">
+<path d="M168 238 Q280 222 392 238 L410 306 Q410 316 398 316 L162 316 Q150 316 150 306 Z" fill="url(#dockg)" stroke="#22303f" stroke-width="2"/>
+<text x="280" y="289" text-anchor="middle" fill="#d7dde8" font-size="18" font-weight="700" letter-spacing="1.5">8BitDo</text>
+<rect x="196" y="298" width="168" height="4" rx="2" fill="#00bfa6" opacity=".7"/>
+</g>
+
+<!-- Corpo frontal em tom neutro claro, sem a cor da variante, forma da foto -->
+<path d="M112 104 Q112 58 168 54 L392 54 Q448 58 448 104 L458 216 Q461 272 416 276 Q382 279 363 232 L352 206 Q280 222 208 206 L197 232 Q178 279 144 276 Q99 272 102 216 Z"
+      fill="url(#body)" stroke="#9aa0a9" stroke-width="2"/>
+<!-- Ombros sobre a borda superior, faixa fina -->
+<path id="svg-L1" class="svg-btn" d="M118 82 Q120 60 152 57 L216 57 Q226 57 224 68 Q222 78 208 78 L136 78 Q118 78 118 82 Z" fill="#c9ccd1" stroke="#9aa0a9"/>
+<path id="svg-R1" class="svg-btn" d="M442 82 Q440 60 408 57 L344 57 Q334 57 336 68 Q338 78 352 78 L424 78 Q442 78 442 82 Z" fill="#c9ccd1" stroke="#9aa0a9"/>
+
+<text x="252" y="82" text-anchor="middle" fill="#6b7280" font-size="11" font-weight="700">8BitDo</text>
+<text x="308" y="82" text-anchor="middle" fill="#6b7280" font-size="11">Pro 3</text>
+<line x1="232" y1="89" x2="328" y2="89" stroke="#a9aeb7"/>
+
+<!-- D-pad em cruz, topo esquerdo -->
+<path id="svg-up" class="svg-btn" d="M158 92 h24 v22 h22 v24 h-22 v22 h-24 v-22 h-22 v-24 h22 z" fill="url(#btnGray)" stroke="#9aa0a9"/>
+<circle cx="170" cy="126" r="5" fill="#c6c9cf"/>
+<!-- Select e Start em pílula -->
+<rect id="svg-Select" class="svg-btn" x="238" y="100" width="36" height="13" rx="6.5" fill="url(#btnGray)" stroke="#9aa0a9"/>
+<rect id="svg-Start" class="svg-btn" x="286" y="100" width="36" height="13" rx="6.5" fill="url(#btnGray)" stroke="#9aa0a9"/>
+<text x="256" y="127" text-anchor="middle" fill="#6b7280" font-size="9">- select</text>
+<text x="304" y="127" text-anchor="middle" fill="#6b7280" font-size="9">+ start</text>
+<!-- ABXY em losango: Y e X cinza, B vermelho, A verde água -->
+<circle id="svg-Y" class="svg-btn" cx="404" cy="88" r="17" fill="url(#btnGray)" stroke="#9aa0a9"/>
+<circle id="svg-X" class="svg-btn" cx="372" cy="116" r="17" fill="url(#btnGray)" stroke="#9aa0a9"/>
+<circle id="svg-B" class="svg-btn" cx="436" cy="116" r="17" fill="#e63946" stroke="#b91c2e"/>
+<circle id="svg-A" class="svg-btn" cx="404" cy="144" r="17" fill="#2ec4a6" stroke="#1d9c82"/>
+<text x="404" y="93" text-anchor="middle" fill="#8a8f98" font-size="14" font-weight="700">Y</text>
+<text x="372" y="121" text-anchor="middle" fill="#8a8f98" font-size="14" font-weight="700">X</text>
+<text x="436" y="121" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">B</text>
+<text x="404" y="149" text-anchor="middle" fill="#fff" font-size="14" font-weight="700">A</text>
+<!-- Botões pequenos laterais -->
+<circle cx="150" cy="182" r="10" fill="#d7dade" stroke="#9aa0a9"/>
+<circle cx="418" cy="182" r="10" fill="#d7dade" stroke="#9aa0a9"/>
+<!-- LEDs e Home -->
+<circle cx="268" cy="142" r="2.2" fill="#9aa0a9"/><circle cx="280" cy="142" r="2.2" fill="#9aa0a9"/><circle cx="292" cy="142" r="2.2" fill="#9aa0a9"/>
+<rect id="svg-Home" class="svg-btn" x="265" y="152" width="30" height="13" rx="6.5" fill="#d7dade" stroke="#9aa0a9"/>
+<!-- Analógicos simétricos originais, sem capa, com sobreposição translúcida como no app deles -->
+<g class="stick" id="stick-l">
+  <circle cx="216" cy="182" r="34" fill="#00bfa6" opacity=".16"/>
+  <circle cx="216" cy="182" r="34" fill="none" stroke="#00bfa6" stroke-opacity=".45"/>
+  <circle id="svg-L3" class="svg-btn" cx="216" cy="180" r="25" fill="url(#cap)" stroke="#3a3f46"/>
+  <ellipse cx="216" cy="177" rx="16" ry="13" fill="#1d2126"/>
+  <ellipse cx="216" cy="175" rx="16" ry="12" fill="none" stroke="#565d66" stroke-width="2"/>
+</g>
+<g class="stick" id="stick-r">
+  <circle cx="344" cy="182" r="34" fill="#00bfa6" opacity=".16"/>
+  <circle cx="344" cy="182" r="34" fill="none" stroke="#00bfa6" stroke-opacity=".45"/>
+  <circle id="svg-R3" class="svg-btn" cx="344" cy="180" r="25" fill="url(#cap)" stroke="#3a3f46"/>
+  <ellipse cx="344" cy="177" rx="16" ry="13" fill="#1d2126"/>
+  <ellipse cx="344" cy="175" rx="16" ry="12" fill="none" stroke="#565d66" stroke-width="2"/>
+</g>
+<!-- Traseiros indicados nas empunhaduras -->
+<rect id="svg-PL" class="svg-btn" x="112" y="234" width="30" height="12" rx="6" fill="#c9ccd1" stroke="#9aa0a9" transform="rotate(16 127 240)"/>
+<rect id="svg-PR" class="svg-btn" x="418" y="234" width="30" height="12" rx="6" fill="#c9ccd1" stroke="#9aa0a9" transform="rotate(-16 433 240)"/>
+</svg>
+            <div class="batt" id="batt-row"><span class="shell"><i id="batt-fill"></i></span><span id="batt-label">86% · carregando</span></div>
+            <figcaption id="pad-caption">No dock, carregando.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="screen" id="screen-teste">
         <div class="test-head">
           <div>
-            <h3>Teste ao vivo</h3>
-            <p>Aperte os botões e mova analógicos e gatilhos. Só leitura, nada é gravado no controle. Na prévia, o movimento é de exemplo.</p>
+            <h2 style="font-size:19px">Teste ao vivo</h2>
+            <p style="color:#8b93b8;font-size:12.5px;margin-top:4px;line-height:1.5">Aperte os botões e mova analógicos e gatilhos. Só leitura, nada é gravado. Na prévia, o movimento é de exemplo e acende na aba Controle.</p>
           </div>
           <button class="x" id="close-test" title="Fechar" aria-label="Fechar">×</button>
         </div>
         <div class="row" id="pad-buttons"></div>
-        <div class="grid" style="margin:14px 0 0">
-          <div>
-            <div class="item">Direcional <span id="hat">·</span></div>
-            <div class="axis"><div class="lab"><span>Analógico esquerdo, horizontal</span><b id="lx-v">0%</b></div><div class="bar small"><i id="lx"></i></div></div>
-            <div class="axis"><div class="lab"><span>Analógico esquerdo, vertical</span><b id="ly-v">0%</b></div><div class="bar small"><i id="ly"></i></div></div>
+        <div class="stage" style="margin-top:18px">
+          <div class="panel">
+            <div class="ctl"><div class="lab"><span>Analógico esquerdo</span><b id="lx-v">0%</b></div><div class="track"><i id="lx" style="width:50%"></i></div></div>
+            <div class="ctl"><div class="lab"><span>Analógico direito</span><b id="rx-v">0%</b></div><div class="track"><i id="rx" style="width:50%"></i></div></div>
           </div>
-          <div>
-            <div class="axis" style="margin-top:0"><div class="lab"><span>L2</span><b id="l2-v">0</b></div><div class="bar small"><i id="l2"></i></div></div>
-            <div class="axis"><div class="lab"><span>R2</span><b id="r2-v">0</b></div><div class="bar small"><i id="r2"></i></div></div>
-            <div class="axis"><div class="lab"><span>Analógico direito, horizontal</span><b id="rx-v">0%</b></div><div class="bar small"><i id="rx"></i></div></div>
-            <div class="axis"><div class="lab"><span>Analógico direito, vertical</span><b id="ry-v">0%</b></div><div class="bar small"><i id="ry"></i></div></div>
+          <div class="panel">
+            <div class="ctl"><div class="lab"><span>Gatilho L2</span><b id="l2-v">0</b></div><div class="track"><i id="l2" style="width:0%"></i></div></div>
+            <div class="ctl"><div class="lab"><span>Gatilho R2</span><b id="r2-v">0</b></div><div class="track"><i id="r2" style="width:0%"></i></div></div>
           </div>
         </div>
-        <div class="row">
-          <button class="btn primary hidden" id="rumble">Testar vibração</button>
-          <span class="muted" id="rumble-note">Vibração de teste pelo receptor 2,4 GHz. No modo D ela entra depois da prova no aparelho real.</span>
-        </div>
-      </div>
-      <div class="row hidden" id="open-test-row" style="margin:0 0 14px">
-        <button class="btn" id="open-test">Abrir teste ao vivo</button>
-      </div>
+      </section>
 
-      <div class="card">
-        <h3>Dock de carregamento</h3>
-        <p>Com dock, a previsão de bateria não faz sentido: só percentual e carregando. Sem dock, previsão aprendida normal, de descarga e de carga até 100%.</p>
-        <div class="switch-row">
-          <div><b>Uso o controle com dock</b><span>ligado, sem previsão; desligado, previsão aprendida</span></div>
-          <button class="switch on" id="dock-switch" aria-label="Uso o controle com dock"></button>
+      <section class="screen" id="screen-ajustes">
+        <div class="panel" style="max-width:460px">
+          <h2>Ajustes</h2>
+          <p class="sub">Dock, bandeja e programa oficial.</p>
+          <div class="switch-row">
+            <div><b>Uso o controle com dock</b><span>ligado, sem previsão; desligado, previsão aprendida</span></div>
+            <button class="switch on" id="dock-switch-2" aria-label="Uso o controle com dock"></button>
+          </div>
+          <div class="rowline">Ícone na bandeja <span>8BitDo Pro 3</span></div>
+          <div class="rowline">Firmware e perfis <span>Ultimate Software V2 oficial</span></div>
         </div>
-      </div>
+      </section>
+    </div>
 
-      <div class="card">
-        <h3>Programa oficial</h3>
-        <p>Firmware, perfis, remapeamento e macros do Pro 3 ficam no Ultimate Software V2 oficial. O Perin não grava firmware nem configuração no controle nesta fase.</p>
-        <div class="row"><a class="btn" href="https://app.8bitdo.com/Ultimate-Software-V2" target="_blank" rel="noreferrer">Abrir o Ultimate Software V2</a></div>
-      </div>
-    </section>
-
-    <section class="screen" id="screen-ajustes">
-      <div class="card">
-        <h3>Dock de carregamento</h3>
-        <p>Com dock, a previsão de bateria não faz sentido: só percentual e carregando. Sem dock, previsão aprendida normal, de descarga e de carga até 100%.</p>
-        <div class="switch-row">
-          <div><b>Uso o controle com dock</b><span>ligado, sem previsão; desligado, previsão aprendida</span></div>
-          <button class="switch on" id="dock-switch-2" aria-label="Uso o controle com dock"></button>
-        </div>
-        <p style="margin-top:12px" id="ajustes-forecast">Agora: com dock, sem previsão. O cartão de bateria mostra só percentual e carregando.</p>
-      </div>
-      <div class="card">
-        <h3>Bandeja</h3>
-        <p>Um ícone de bateria por aparelho escolhido, só com o aparelho conectado. No controle, percentual só quando é leitura real; sem leitura, traços.</p>
-        <div class="list">
-          <div class="item">Mouse <span>Darmoshark M3</span></div>
-          <div class="item">Teclado <span>Attack Shark K86</span></div>
-          <div class="item">Controle <span>8BitDo Pro 3</span></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="screen" id="screen-outro">
-      <div class="card">
-        <h3 id="outro-title">Mouse</h3>
-        <p>Na prévia do Pro 3 esta tela é só o menu inteligente trocando de aparelho. A tela de verdade do mouse e do teclado segue como já está no Perin.</p>
-      </div>
-    </section>
+    <div class="bottombar">
+      <span class="who">🎮 <b>8BitDo Pro 3</b> · <span id="who-state">fase 1, só leitura</span></span>
+      <button class="btn hidden" id="rumble">Testar vibração</button>
+      <a class="btn" href="https://app.8bitdo.com/Ultimate-Software-V2" target="_blank" rel="noreferrer">Ultimate Software V2</a>
+      <button class="btn primary" id="goto-test">Teste ao vivo</button>
+    </div>
   </main>
 </div>
 
 <script>
   const $ = (id) => document.getElementById(id);
-  let device = "controle";
-  let page = "controle";
-  let scenario = "dock";
-  let useDock = true;
-
-  const tabs = {
-    mouse: [["Início", "outro"], ["DPI e taxa", "outro"], ["Botões", "outro"], ["Perfis", "outro"], ["Ajustes", "ajustes"]],
-    teclado: [["Visão geral", "outro"], ["Iluminação", "outro"], ["Cor por tecla", "outro"], ["Remapeamento", "outro"], ["Macros", "outro"], ["Tela TFT", "outro"], ["Ajustes", "ajustes"]],
-    controle: [["Controle", "controle"], ["Ajustes", "ajustes"]]
-  };
-
+  let scenario = "dock", useDock = true, tab = "controle";
   function forecast() {
     if (useDock) return "com dock, sem previsão";
-    if (scenario === "dock") return "carregando, 100% em cerca de 34 min, aprendendo";
-    return "cerca de 17 h, aprendendo seu uso";
+    return scenario === "dock" ? "100% em cerca de 34 min, aprendendo" : "cerca de 17 h, aprendendo seu uso";
   }
-
-  function renderNav() {
-    const nav = $("nav");
-    nav.innerHTML = "";
-    for (const [label, target] of tabs[device]) {
-      const b = document.createElement("button");
-      b.textContent = label;
-      if (target === page || (device !== "controle" && page === "outro" && label === tabs[device][0][0])) b.className = "on";
-      b.onclick = () => { page = target; render(); };
-      nav.appendChild(b);
-    }
-  }
-
   function render() {
-    document.querySelectorAll(".dev").forEach((el) => el.classList.toggle("on", el.dataset.device === device));
-    document.querySelectorAll(".screen").forEach((el) => el.classList.remove("on"));
-    const screen = page === "controle" ? "screen-controle" : page === "ajustes" ? "screen-ajustes" : "screen-outro";
-    $(screen).classList.add("on");
-    $("states").style.display = device === "controle" && page === "controle" ? "flex" : "none";
-    if (page === "ajustes") {
-      $("title").textContent = "Ajustes";
-      $("subtitle").textContent = "Prévia para aprovação, com dados de exemplo.";
-    } else if (device === "controle") {
-      $("title").textContent = "8BitDo Pro 3";
-      $("subtitle").textContent = "Prévia para aprovação, com dados de exemplo. Fase 1, só leitura: conexão, bateria e teste ao vivo. Firmware e perfis só pelo programa oficial.";
-    } else {
-      $("title").textContent = device === "mouse" ? "Darmoshark M3" : "Attack Shark K86";
-      $("subtitle").textContent = "Menu inteligente: só as abas do aparelho escolhido.";
-      $("outro-title").textContent = device === "mouse" ? "Mouse Darmoshark M3" : "Teclado Attack Shark K86";
-    }
-    renderNav();
-    renderScenario();
-  }
-
-  function renderScenario() {
-    const f = forecast();
-    const dockText = scenario === "dock"
-      ? "carregando · 86% · " + f
-      : scenario === "fora"
-        ? "86% · " + f
-        : "sem leitura";
-    $("hero-battery").textContent = dockText;
-    $("battery-text").textContent = dockText;
-    $("ajustes-forecast").textContent = useDock
-      ? "Agora: com dock, sem previsão. O cartão de bateria mostra só percentual e carregando."
-      : "Agora: sem dock, previsão aprendida. O cartão de bateria mostra " + f + ".";
+    document.querySelectorAll("#tabs button[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+    document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
+    $("screen-" + tab).classList.add("on");
     $("dock-switch").classList.toggle("on", useDock);
     $("dock-switch-2").classList.toggle("on", useDock);
-
+    const f = forecast();
     if (scenario === "dock") {
-      $("pill-text").textContent = "Carregando";
-      $("pill").classList.remove("off");
-      $("hero-state").textContent = "Carregando";
-      $("hero-state").className = "chip on";
-      $("dev-sub").textContent = "Controle · cabo USB, modo D · carregando · 86%";
-      $("dev-dot").className = "dot";
-      $("conn").textContent = "cabo USB, modo D";
-      $("mode").textContent = "D, DInput pelo cabo";
-      $("product").textContent = "8BitDo Pro 3";
-      $("xindex").textContent = "sem leitura";
-      $("battery-big").textContent = "86%";
-      $("hero-bar").style.width = "86%";
-      $("battery-bar").style.width = "86%";
-      $("absent-note").classList.add("hidden");
-      $("test-card").classList.remove("hidden");
-      $("rumble").classList.add("hidden");
-      $("rumble-note").textContent = "Vibração de teste pelo receptor 2,4 GHz. No modo D ela entra depois da prova no aparelho real.";
+      $("pill-text").textContent = "Carregando"; $("pill").className = "pill";
+      $("dev-sub").textContent = "Controle · no dock · carregando · 86%"; $("dev-dot").className = "dot";
+      $("conn").textContent = "cabo USB, modo D"; $("mode").textContent = "D, DInput pelo cabo";
+      $("product").textContent = "8BitDo Pro 3"; $("xindex").textContent = "sem leitura";
+      $("battery-big").textContent = "86%"; $("battery-bar").style.width = "86%";
+      $("battery-text").textContent = "carregando · " + f;
+      $("batt-label").textContent = "86% · carregando"; $("batt-fill").style.width = "78%";
+      $("pad-figure").className = "pad-wrap"; $("pad-caption").textContent = "No dock, carregando.";
+      $("absent-note").classList.add("hidden"); $("rumble").classList.add("hidden");
+      $("who-state").textContent = "no dock · fase 1, só leitura";
     } else if (scenario === "fora") {
-      $("pill-text").textContent = "receptor 2,4 GHz, XInput";
-      $("pill").classList.remove("off");
-      $("hero-state").textContent = "Conectado";
-      $("hero-state").className = "chip on";
-      $("dev-sub").textContent = "Controle · receptor 2,4 GHz, XInput · 86%";
-      $("dev-dot").className = "dot";
-      $("conn").textContent = "receptor 2,4 GHz, XInput";
-      $("mode").textContent = "X, XInput pelo receptor";
-      $("product").textContent = "8BitDo Pro 3 Receiver";
-      $("xindex").textContent = "1";
-      $("battery-big").textContent = "86%";
-      $("hero-bar").style.width = "86%";
-      $("battery-bar").style.width = "86%";
-      $("absent-note").classList.add("hidden");
-      $("test-card").classList.remove("hidden");
-      $("rumble").classList.remove("hidden");
-      $("rumble-note").textContent = "Menos de um segundo, e para sozinha ao sair da tela.";
+      $("pill-text").textContent = "receptor 2,4 GHz, XInput"; $("pill").className = "pill";
+      $("dev-sub").textContent = "Controle · receptor 2,4 GHz · 86%"; $("dev-dot").className = "dot";
+      $("conn").textContent = "receptor 2,4 GHz, XInput"; $("mode").textContent = "X, XInput pelo receptor";
+      $("product").textContent = "8BitDo Pro 3 Receiver"; $("xindex").textContent = "1";
+      $("battery-big").textContent = "86%"; $("battery-bar").style.width = "86%";
+      $("battery-text").textContent = f;
+      $("batt-label").textContent = "86%"; $("batt-fill").style.width = "78%";
+      $("pad-figure").className = "pad-wrap off-dock"; $("pad-caption").textContent = "Fora do dock, pelo receptor.";
+      $("absent-note").classList.add("hidden"); $("rumble").classList.remove("hidden");
+      $("who-state").textContent = "receptor 2,4 GHz · fase 1, só leitura";
     } else {
-      $("pill-text").textContent = "Controle não encontrado";
-      $("pill").classList.add("off");
-      $("hero-state").textContent = "Não encontrado";
-      $("hero-state").className = "chip";
-      $("dev-sub").textContent = "Controle · sem ligação";
-      $("dev-dot").className = "dot off";
-      $("conn").textContent = "sem ligação";
-      $("mode").textContent = "sem leitura";
-      $("product").textContent = "sem leitura";
-      $("xindex").textContent = "sem leitura";
-      $("battery-big").textContent = "--";
-      $("hero-bar").style.width = "0%";
-      $("battery-bar").style.width = "0%";
-      $("absent-note").classList.remove("hidden");
-      $("test-card").classList.add("hidden");
-      $("open-test-row").classList.add("hidden");
-    }
-    if (scenario !== "ausente" && testOpen) $("test-card").classList.remove("hidden");
-    if (scenario !== "ausente" && !testOpen) {
-      $("test-card").classList.add("hidden");
-      $("open-test-row").classList.remove("hidden");
+      $("pill-text").textContent = "Não encontrado"; $("pill").className = "pill off";
+      $("dev-sub").textContent = "Controle · sem ligação"; $("dev-dot").className = "dot off";
+      $("conn").textContent = "sem ligação"; $("mode").textContent = "sem leitura";
+      $("product").textContent = "sem leitura"; $("xindex").textContent = "sem leitura";
+      $("battery-big").textContent = "--"; $("battery-bar").style.width = "0%";
+      $("battery-text").textContent = "sem leitura";
+      $("batt-label").textContent = "sem leitura"; $("batt-fill").style.width = "0%";
+      $("pad-figure").className = "pad-wrap off-dock absent-pad"; $("pad-caption").textContent = "Não encontrado.";
+      $("absent-note").classList.remove("hidden"); $("rumble").classList.add("hidden");
+      $("who-state").textContent = "sem ligação";
     }
   }
-
-  document.querySelectorAll(".dev").forEach((el) => {
-    el.onclick = () => {
-      device = el.dataset.device;
-      page = device === "controle" ? "controle" : "outro";
-      render();
-    };
+  document.querySelectorAll("#tabs button[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+  document.querySelectorAll("[data-state]").forEach(el => el.onclick = () => {
+    scenario = el.dataset.state;
+    document.querySelectorAll("[data-state]").forEach(x => x.classList.toggle("on", x === el));
+    if (scenario === "dock") useDock = true;
+    if (scenario === "fora") useDock = false;
+    render();
   });
-  document.querySelectorAll("[data-state]").forEach((el) => {
-    el.onclick = () => {
-      scenario = el.dataset.state;
-      document.querySelectorAll("[data-state]").forEach((x) => x.classList.toggle("on", x === el));
-      if (scenario === "dock") useDock = true;
-      if (scenario === "fora") useDock = false;
-      renderScenario();
-    };
-  });
-  const toggleDock = () => { useDock = !useDock; renderScenario(); };
-  $("dock-switch").onclick = toggleDock;
-  $("dock-switch-2").onclick = toggleDock;
+  const toggleDock = () => { useDock = !useDock; render(); };
+  $("dock-switch").onclick = toggleDock; $("dock-switch-2").onclick = toggleDock;
+  $("close-test").onclick = () => { tab = "controle"; render(); };
+  $("goto-test").onclick = () => { tab = "teste"; render(); };
+  $("rumble").onclick = () => { $("who-state").textContent = "vibrando por menos de um segundo"; setTimeout(render, 900); };
 
-  let testOpen = true;
-  $("close-test").onclick = () => { testOpen = false; renderScenario(); };
-  $("open-test").onclick = () => { testOpen = true; renderScenario(); };
-  $("rumble").onclick = () => {
-    $("rumble-note").textContent = "Vibrando por menos de um segundo.";
-    setTimeout(() => { $("rumble-note").textContent = "Menos de um segundo, e para sozinha ao sair da tela."; }, 900);
-  };
-
-  // Teste ao vivo de exemplo: botões acendem em sequência e os
-  // analógicos e gatilhos se movem, como na tela de verdade.
   const names = ["A","B","X","Y","L1","R1","L2","R2","L4","R4","PL","PR","Select","Start","Home","L3","R3"];
   const holder = $("pad-buttons");
   for (const name of names) {
     const s = document.createElement("span");
-    s.className = "chip padbtn";
-    s.textContent = name;
-    holder.appendChild(s);
+    s.className = "chip padbtn"; s.textContent = name; holder.appendChild(s);
   }
-  const hats = ["↑","↗","→","↘","↓","↙","←","↖","·"];
   let tick = 0;
   setInterval(() => {
-    if (scenario === "ausente" || !testOpen || page !== "controle") return;
+    if (scenario === "ausente") return;
     tick += 1;
-    const lit = tick % names.length;
-    [...holder.children].forEach((el, i) => el.classList.toggle("lit", i === lit || i === (lit + 5) % names.length));
-    $("hat").textContent = hats[tick % hats.length];
-    const wave = (phase) => Math.round(Math.sin(tick / 3 + phase) * 82);
-    const setAxis = (id, value) => {
-      $(id).style.width = ((value + 100) / 2) + "%";
-      $(id + "-v").textContent = value + "%";
-    };
-    setAxis("lx", wave(0));
-    setAxis("ly", wave(1.4));
-    setAxis("rx", wave(2.8));
-    setAxis("ry", wave(4.2));
+    const lit = tick % names.length, lit2 = (lit + 5) % names.length;
+    [...holder.children].forEach((el, i) => el.classList.toggle("lit", i === lit || i === lit2));
+    names.forEach((n, i) => {
+      const e = document.getElementById("svg-" + n);
+      if (e) e.classList.toggle("lit", i === lit || i === lit2);
+      const c = document.getElementById("call-" + n);
+      if (c) c.classList.toggle("lit", i === lit || i === lit2);
+    });
+    document.getElementById("svg-up").classList.toggle("lit", tick % 2 === 0);
+    const wave = (p) => Math.round(Math.sin(tick / 3 + p) * 82);
+    const setAxis = (id, v) => { $(id).style.width = ((v + 100) / 2) + "%"; $(id + "-v").textContent = v + "%"; };
+    setAxis("lx", wave(0)); setAxis("rx", wave(2.8));
     const l2 = Math.round((Math.sin(tick / 2.4) + 1) / 2 * 255);
     const r2 = Math.round((Math.cos(tick / 2.9) + 1) / 2 * 255);
     $("l2").style.width = (l2 / 255 * 100) + "%"; $("l2-v").textContent = l2;
     $("r2").style.width = (r2 / 255 * 100) + "%"; $("r2-v").textContent = r2;
+    document.getElementById("stick-l").style.transform = `translate(${wave(0)/10}px, ${wave(1.4)/10}px)`;
+    document.getElementById("stick-r").style.transform = `translate(${wave(2.8)/10}px, ${wave(4.2)/10}px)`;
+    document.getElementById("svg-L2").style.opacity = .55 + l2 / 255 * .45;
+    document.getElementById("svg-R2").style.opacity = .55 + r2 / 255 * .45;
   }, 260);
-
   render();
 </script>
 </body>

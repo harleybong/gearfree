@@ -80,9 +80,14 @@ Fase 1, só leitura segura, sem gravar nada no controle:
   reserva oficial de cerca de 20 h rotulada aprendendo enquanto
   não há uso observado. Bateria oficial de 1000 mAh e carga de
   cerca de 4 h
-- Teste ao vivo de botões, direcional, analógicos e gatilhos,
-  com X para fechar o painel, e vibração de teste pelo receptor,
-  parando sozinha e ao sair da tela
+- Tela no estilo do Ultimate Software V2, aprovada em prévia:
+  abas Controle, Teste ao vivo e Ajustes, painel à esquerda,
+  desenho frontal fiel ao Pro 3 à direita com rótulos e
+  linhas-guia, dock em berço com o nome 8BitDo, bateria embaixo
+  do desenho e barra de baixo com ações. Teste ao vivo de
+  botões, direcional, analógicos e gatilhos acendendo no
+  desenho, com X para fechar, e vibração de teste pelo
+  receptor, parando sozinha e ao sair da tela
 - Ícone de bateria na bandeja quando o controle está conectado e
   escolhido nos Ajustes, percentual só quando é leitura real
 - Botão para o Ultimate Software V2 oficial. Firmware, perfis,
@@ -143,6 +148,19 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.3.0
+
+Tela final do 8BitDo Pro 3 idêntica à prévia aprovada no estilo
+do Ultimate Software V2, com o nome 8BitDo no dock: abas no topo
+com a ativa sublinhada, controles à esquerda, desenho frontal
+fiel ao modelo conectado à direita, corpo claro neutro sem a cor
+da variante, analógicos originais sem capa, gatilhos e ombros
+pelo filete atrás da borda com rótulos e linhas-guia, bateria
+embaixo do desenho e barra de baixo com o aparelho e as ações.
+Dados reais da fase 1, teste ao vivo acendendo no desenho,
+estados conectado no dock, fora do dock e não encontrado, três
+idiomas.
 
 ## Versão 2.2.0
 

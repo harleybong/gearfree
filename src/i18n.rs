@@ -1263,6 +1263,38 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Perin · 8BitDo Pro 3 · {} · {}",
         "Perin · 8BitDo Pro 3 · {} · {}",
     ),
+    // Tela final do Pro 3 idêntica à prévia aprovada, 2.3.0.
+    ("Uso com dock", "Use with dock", "Uso con dock"),
+    ("ligado, sem previsão", "on, no forecast", "activado, sin previsión"),
+    (
+        "Fase 1, só leitura. Firmware e perfis só pelo programa oficial.",
+        "Phase 1, read only. Firmware and profiles only through the official program.",
+        "Fase 1, solo lectura. Firmware y perfiles solo por el programa oficial.",
+    ),
+    ("No dock, carregando.", "On the dock, charging.", "En el dock, cargando."),
+    ("Fora do dock.", "Off the dock.", "Fuera del dock."),
+    (
+        "Dock, bandeja e programa oficial.",
+        "Dock, tray and official program.",
+        "Dock, bandeja y programa oficial.",
+    ),
+    ("Ícone na bandeja", "Tray icon", "Icono en la bandeja"),
+    ("Firmware e perfis", "Firmware and profiles", "Firmware y perfiles"),
+    (
+        "Ultimate Software V2 oficial",
+        "official Ultimate Software V2",
+        "Ultimate Software V2 oficial",
+    ),
+    (
+        "no dock · fase 1, só leitura",
+        "on the dock · phase 1, read only",
+        "en el dock · fase 1, solo lectura",
+    ),
+    (
+        "{} · fase 1, só leitura",
+        "{} · phase 1, read only",
+        "{} · fase 1, solo lectura",
+    ),
     (
         "Perin · 8BitDo Pro 3 · {} · sem leitura de bateria",
         "Perin · 8BitDo Pro 3 · {} · no battery reading",
