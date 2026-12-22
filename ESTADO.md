@@ -694,3 +694,40 @@ continua funcionando. Falta o teste real dele: minimizar,
 fechar para a bandeja, sair e voltar pelo Nightjar, segunda
 abertura pelo atalho, troca de conexão nos dois sentidos no
 mouse e no teclado, estatísticas e imagem na tela TFT.
+
+## 2.0.5 crash do seletor e reconhecimento rápido (2026-12-21)
+
+Relato dele na 2.0.4: crash ao abrir enviar imagem e GIF, e
+demora para reconhecer o teclado. Causa do crash provada na
+fonte: o set_parent do rfd chama display_handle() da janela
+pai, e o display_handle do GPUI vendorizado no Windows era
+unimplemented!(). Com panic abort, o clique matava o programa
+na hora. Correção dupla: pai do seletor pelo HWND guardado com
+handles construídos direto, sem passar pela janela do GPUI, e
+display_handle do vendorizado implementado com o handle vazio
+do Windows. Seletor que fecha sem arquivo em menos de meio
+segundo avisa que não abriu ou foi cancelado e deixa rastro no
+abertura.log.
+
+Demora do teclado, causa medida no código: a tela só sabia do
+teclado depois da foto completa, cerca de 30 consultas, 22
+delas páginas de matriz e cores, cada consulta com pausas de
+10 ms no cabo e cerca de 90 ms de pausas pelo receptor, mais
+sonda de presença a cada 1,5 segundo com duas observações,
+1,5 a 3 segundos antes de começar a leitura na troca de
+conexão. Correção: reconhecimento em duas fases, relatório
+parcial com conectado, transporte, família, firmware, perfil
+e iluminação assim que a sessão abre, foto completa logo
+atrás na mesma sessão; sonda a cada 400 ms com duas
+observações estáveis, 0,4 a 0,8 segundo, reaproveitando a
+HidApi com refresh_devices em vez de reenumerar do zero.
+
+Verde local da 2.0.5 na máquina do assistente: fmt, clippy
+rigoroso no alvo Windows sem aviso do código do Perin, 45
+testes de k86, device, protocol e paridade dos três idiomas
+em harness, build release Windows, importações só de
+bibliotecas do próprio Windows, instalador NSIS e zip
+Perin-2.0.5.zip SHA-256
+cbe20a556ad43dca3f28dff04d017d27cab24fdb30ed0edaec364b096998351d.
+Falta o teste real dele: abrir enviar imagem e GIF, tempo de
+reconhecimento ao abrir e ao trocar de conexão.

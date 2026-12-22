@@ -624,6 +624,30 @@ impl Perin {
             }
         }
         while let Ok(report) = self.kb_rep_rx.try_recv() {
+            if report.parcial {
+                // Reconhecimento rápido: conectado e transporte
+                // entram na hora, sem apagar matriz, cores e
+                // bateria que já estavam na tela. A foto completa
+                // chega logo atrás no mesmo comando.
+                self.kb.connected = report.state.connected;
+                self.kb.transport = report.state.transport;
+                self.kb.family = report.state.family;
+                self.kb.firmware_id = report.state.firmware_id;
+                self.kb.firmware_version = report.state.firmware_version;
+                if report.state.profile.is_some() {
+                    self.kb.profile = report.state.profile;
+                }
+                if !self.kb_light_dirty {
+                    if let Some(lighting) = report.state.lighting {
+                        self.kb_light = lighting;
+                        self.kb.lighting = Some(lighting);
+                    }
+                }
+                if !report.state.diagnostic.is_empty() {
+                    self.kb.diagnostic = report.state.diagnostic;
+                }
+                continue;
+            }
             if report.manter_estado {
                 // Comando de tela: aviso entra, estado do teclado
                 // fica o que já estava, sem relêer a foto
@@ -4114,7 +4138,23 @@ impl Perin {
                 true,
                 t("Preparando a imagem…").into(),
             ));
-            let dialogo = rfd::AsyncFileDialog::new().set_parent(window);
+            // Pai do seletor pelo HWND guardado, nunca pela
+            // janela do GPUI: o display_handle dela no Windows é
+            // unimplemented!() no vendorizado, o set_parent do
+            // rfd chama isso e, com panic abort, o clique em
+            // enviar imagem matava o programa na hora. Era o
+            // crash da 2.0.4, provado na fonte dos dois lados.
+            let hwnd = HWND_ATUAL.load(std::sync::atomic::Ordering::SeqCst);
+            let dialogo = rfd::AsyncFileDialog::new();
+            let dialogo = if hwnd != 0 && unsafe { win::IsWindow(hwnd) } != 0 {
+                dialogo.set_parent(&PaiSeletor(hwnd))
+            } else {
+                registrar_abertura("seletor de imagem sem janela pai válida, abrindo solto");
+                dialogo
+            };
+            let _ = window;
+            registrar_abertura("abrindo seletor de imagem da tela TFT");
+            let abertura = Instant::now();
             let dialogo = if gif {
                 dialogo.add_filter("GIF", &["gif"])
             } else {
@@ -4123,12 +4163,27 @@ impl Perin {
             cx.spawn(async move |this, cx| {
                 let escolhido = dialogo.pick_file().await;
                 let Some(arquivo) = escolhido else {
+                    // O rfd devolve o mesmo nada para cancelar e
+                    // para o seletor falhar. Fechar em menos de
+                    // meio segundo não é cancelamento humano:
+                    // avisa os dois casos e deixa rastro no log.
+                    let rapido = abertura.elapsed() < Duration::from_millis(500);
+                    if rapido {
+                        registrar_abertura(
+                            "seletor de imagem fechou sem arquivo em menos de meio segundo",
+                        );
+                    }
                     let _ = this.update(cx, |app, cx| {
                         app.kb_imagem = None;
                         app.notice = Some((
                             Some(Device::Keyboard),
-                            true,
-                            t("Envio cancelado. Nenhuma imagem foi enviada.").into(),
+                            !rapido,
+                            if rapido {
+                                t("O seletor de arquivos não abriu ou foi cancelado. Nenhuma imagem foi enviada.")
+                                    .into()
+                            } else {
+                                t("Envio cancelado. Nenhuma imagem foi enviada.").into()
+                            },
                         ));
                         cx.notify();
                     });
@@ -5263,6 +5318,7 @@ mod win {
         pub fn GetClassNameW(hwnd: Hwnd, buf: *mut u16, max: i32) -> i32;
         pub fn GetWindowLongPtrW(hwnd: Hwnd, index: i32) -> isize;
         pub fn SetWindowLongPtrW(hwnd: Hwnd, index: i32, value: isize) -> isize;
+        pub fn IsWindow(hwnd: Hwnd) -> i32;
         pub fn IsWindowVisible(hwnd: Hwnd) -> i32;
         pub fn IsIconic(hwnd: Hwnd) -> i32;
         pub fn GetWindowRect(hwnd: Hwnd, rect: *mut [i32; 4]) -> i32;
@@ -6109,6 +6165,39 @@ fn mostrar_janela(mostrar: bool) {
 #[cfg(not(windows))]
 fn mostrar_janela(mostrar: bool) {
     VISIBILIDADE_DESEJADA.store(mostrar, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Pai do seletor de arquivos pelo HWND guardado. Existe porque
+/// passar a janela do GPUI para o rfd crashava: o
+/// display_handle dela no Windows é unimplemented!() no
+/// vendorizado e o set_parent chama isso. Aqui os dois handles
+/// são construídos direto, sem pânico possível.
+#[cfg(windows)]
+struct PaiSeletor(isize);
+
+#[cfg(windows)]
+impl raw_window_handle::HasWindowHandle for PaiSeletor {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        let hwnd = std::num::NonZeroIsize::new(self.0)
+            .ok_or(raw_window_handle::HandleError::Unavailable)?;
+        let raw = raw_window_handle::Win32WindowHandle::new(hwnd).into();
+        // SAFETY: o HWND é o da janela principal, conferido com
+        // IsWindow antes de construir, e vive mais que o diálogo.
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(raw) })
+    }
+}
+
+#[cfg(windows)]
+impl raw_window_handle::HasDisplayHandle for PaiSeletor {
+    fn display_handle(
+        &self,
+    ) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> {
+        let raw = raw_window_handle::WindowsDisplayHandle::new().into();
+        // SAFETY: handle de tela do Windows é vazio por desenho.
+        Ok(unsafe { raw_window_handle::DisplayHandle::borrow_raw(raw) })
+    }
 }
 
 #[cfg(windows)]

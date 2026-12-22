@@ -1048,6 +1048,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Envío cancelado. No se envió ninguna imagen.",
     ),
     (
+        "O seletor de arquivos não abriu ou foi cancelado. Nenhuma imagem foi enviada.",
+        "The file picker did not open or was cancelled. No image was sent.",
+        "El selector de archivos no se abrió o fue cancelado. No se envió ninguna imagen.",
+    ),
+    (
         "Não consegui converter essa imagem: {}. Envie PNG, GIF ou BMP; JPG ainda não entra.",
         "Could not convert that image: {}. Send PNG, GIF or BMP; JPG is not supported yet.",
         "No pude convertir esa imagen: {}. Envía PNG, GIF o BMP; JPG todavía no entra.",

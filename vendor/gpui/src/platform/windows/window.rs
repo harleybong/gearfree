@@ -491,10 +491,14 @@ impl rwh::HasWindowHandle for WindowsWindow {
     }
 }
 
-// todo(windows)
 impl rwh::HasDisplayHandle for WindowsWindow {
     fn display_handle(&self) -> std::result::Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
-        unimplemented!()
+        // Handle de tela do Windows é vazio por desenho. O
+        // unimplemented!() que ficava aqui derrubava o Perin ao
+        // abrir o seletor de arquivos com a janela como pai,
+        // porque o rfd chama display_handle() no set_parent.
+        let raw = rwh::WindowsDisplayHandle::new().into();
+        Ok(unsafe { rwh::DisplayHandle::borrow_raw(raw) })
     }
 }
 

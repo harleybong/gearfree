@@ -460,6 +460,12 @@ pub struct Report {
     /// thread do teclado e enfileirava o envio de imagem atrás
     /// de leituras pesadas.
     pub manter_estado: bool,
+    /// Verdadeiro no reconhecimento rápido: conectado,
+    /// transporte, família, firmware, perfil e iluminação já
+    /// lidos, foto completa ainda a caminho no mesmo comando.
+    /// A interface funde só esses campos, sem apagar matriz,
+    /// cores e bateria que já estavam na tela.
+    pub parcial: bool,
 }
 
 /// Vigia de troca de transporte ao vivo, lógica pura: observa a
@@ -2163,10 +2169,30 @@ pub fn spawn_battery() -> Receiver<BatteryReading> {
 
 /// Foto completa do teclado. Cada leitura que falha vira linha de
 /// diagnóstico e o campo fica vazio, sem derrubar as outras.
-fn refresh() -> K86State {
+/// Reconhecimento em duas fases: assim que a sessão abre e
+/// perfil e iluminação voltam, um relatório parcial sai na hora
+/// e a tela já mostra teclado conectado e transporte certo,
+/// enquanto matriz, cores e o resto terminam atrás. Antes a
+/// tela só sabia do teclado depois das cerca de 30 consultas da
+/// foto completa, 22 delas páginas de matriz e cores, cada uma
+/// com pausas de 10 ms e, pelo receptor, cerca de 90 ms de
+/// pausas por consulta: segundos de espera ao abrir e ao trocar
+/// de conexão, a demora relatada.
+fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
     let session = match open_session() {
         Ok(session) => session,
         Err(diagnostic) => {
+            if let Some(tx) = reconhecimento {
+                let _ = tx.send(Report {
+                    state: K86State {
+                        diagnostic: diagnostic.clone(),
+                        ..K86State::default()
+                    },
+                    notice: None,
+                    manter_estado: false,
+                    parcial: true,
+                });
+            }
             let bateria = query_receiver_battery();
             return K86State {
                 battery: bateria.level,
@@ -2209,6 +2235,16 @@ fn refresh() -> K86State {
     match read_lighting(&session, false) {
         Ok(lighting) => state.lighting = Some(lighting),
         Err(e) => diagnostic.push(format!("iluminação não lida: {e}")),
+    }
+    if let Some(tx) = reconhecimento {
+        let mut parcial = state.clone();
+        parcial.diagnostic = diagnostic.join("\n");
+        let _ = tx.send(Report {
+            state: parcial,
+            notice: None,
+            manter_estado: false,
+            parcial: true,
+        });
     }
     match read_lighting(&session, true) {
         Ok(lighting) => state.side_lighting = Some(lighting),
@@ -2990,7 +3026,7 @@ fn screen_erase() -> OpOutcome {
     }
 }
 
-fn handle(command: Command) -> Report {
+fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
     // Comandos de tela não relêem a foto completa depois: a
     // estatística de 5 em 5 segundos relendo matriz e cores
     // saturava esta thread e o envio de imagem ficava na fila
@@ -3005,9 +3041,10 @@ fn handle(command: Command) -> Report {
     let outcome = match command {
         Command::Refresh => {
             return Report {
-                state: refresh(),
+                state: refresh(Some(reconhecimento)),
                 notice: None,
                 manter_estado: false,
+                parcial: false,
             };
         }
         Command::SetLighting(lighting) => set_lighting(false, lighting),
@@ -3046,9 +3083,10 @@ fn handle(command: Command) -> Report {
             },
             notice: Some(outcome.notice),
             manter_estado: true,
+            parcial: false,
         };
     }
-    let mut state = refresh();
+    let mut state = refresh(None);
     if !outcome.diagnostic.is_empty() {
         state.diagnostic = format!("{}\n{}", outcome.diagnostic, state.diagnostic);
     }
@@ -3057,6 +3095,7 @@ fn handle(command: Command) -> Report {
         state,
         notice: Some(outcome.notice),
         manter_estado: false,
+        parcial: false,
     }
 }
 
@@ -3067,8 +3106,15 @@ fn handle(command: Command) -> Report {
 /// Sonda leve de presença do teclado: só enumera o USB, sem
 /// abrir aparelho nem mandar comando. Cabo é pid de família,
 /// receptor é o 3151:4011. Sem hidapi, sem sonda nesta rodada.
-fn sonda_presenca() -> Option<(bool, bool)> {
-    let api = HidApi::new().ok()?;
+fn sonda_presenca(api: &mut Option<HidApi>) -> Option<(bool, bool)> {
+    // HidApi reaproveitada com refresh_devices: criar uma nova a
+    // cada sonda reenumerava o HID inteiro do zero e pesava no
+    // intervalo. Sem hidapi, sem sonda nesta rodada.
+    if api.is_none() {
+        *api = HidApi::new().ok();
+    }
+    let api = api.as_mut()?;
+    api.refresh_devices().ok()?;
     let mut cabo = false;
     let mut receptor = false;
     for d in api.device_list().filter(|d| d.vendor_id() == VID) {
@@ -3086,7 +3132,8 @@ fn sonda_presenca() -> Option<(bool, bool)> {
 /// comando por vez, pânico contido virando relatório com aviso e
 /// leituras repetidas pendentes juntadas numa só, para a tela não
 /// enfileirar atualização atrás de atualização. Sem comando, a
-/// thread sonda a presença a cada segundo e meio: troca de
+/// thread sonda a presença a cada 400 ms, com duas observações
+/// estáveis antes de disparar, 0,4 a 0,8 segundo no total: troca de
 /// método de conexão ao vivo, cabo para receptor e receptor
 /// para cabo, dispara leitura nova sozinha, sem reabrir o
 /// programa, e pílula, menu lateral e bandeja seguem o estado
@@ -3097,15 +3144,18 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
     std::thread::spawn(move || {
         let mut pending: Option<Command> = None;
         let mut vigia = VigiaTransporte::default();
+        let mut sonda_api: Option<HidApi> = None;
         loop {
             let command = match pending.take() {
                 Some(command) => command,
-                None => match cmd_rx.recv_timeout(Duration::from_millis(1500)) {
+                None => match cmd_rx.recv_timeout(Duration::from_millis(400)) {
                     Ok(command) => command,
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match sonda_presenca() {
-                        Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
-                        _ => continue,
-                    },
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        match sonda_presenca(&mut sonda_api) {
+                            Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
+                            _ => continue,
+                        }
+                    }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 },
             };
@@ -3124,19 +3174,21 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
             // Assinatura de antes da leitura: troca de conexão
             // durante uma leitura longa continua diferente dela
             // e a sonda dispara a leitura nova depois.
-            let assinatura_antes = sonda_presenca();
-            let report = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(command)))
-                .unwrap_or_else(|_| Report {
-                    state: K86State {
-                        diagnostic: "leitura do teclado falhou e foi contida".into(),
-                        ..K86State::default()
-                    },
-                    notice: Some((
-                        false,
-                        "A leitura do teclado falhou e foi contida. Tente de novo.".into(),
-                    )),
-                    manter_estado: true,
-                });
+            let assinatura_antes = sonda_presenca(&mut sonda_api);
+            let report =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(command, &rep_tx)))
+                    .unwrap_or_else(|_| Report {
+                        state: K86State {
+                            diagnostic: "leitura do teclado falhou e foi contida".into(),
+                            ..K86State::default()
+                        },
+                        notice: Some((
+                            false,
+                            "A leitura do teclado falhou e foi contida. Tente de novo.".into(),
+                        )),
+                        manter_estado: true,
+                        parcial: false,
+                    });
             if rep_tx.send(report).is_err() {
                 break;
             }

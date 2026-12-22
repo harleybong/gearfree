@@ -112,6 +112,15 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.0.5
+
+Enviar imagem e GIF não crasha mais ao abrir o seletor de
+arquivos: o pai do seletor não passa mais pela janela do GPUI,
+cujo handle de tela no Windows derrubava o programa. Teclado
+reconhecido rápido ao abrir e ao trocar de conexão, com
+relatório parcial na hora e foto completa logo atrás, e sonda
+de presença a cada 400 ms.
+
 ## Versão 2.0.4
 
 Correção urgente da moldura transparente que voltava ao
