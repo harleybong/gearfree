@@ -957,15 +957,15 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Perin · Attack Shark K86 · cable USB · sin lectura de batería todavía",
     ),
     (
-        "Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso e temperatura da CPU, memória, disco e rede, atualizando a cada 5 segundos.",
-        "Send a PNG, animated GIF or BMP to the little screen, sync the clock or show CPU use and temperature, memory, disk and network, updating every 5 seconds.",
-        "Enviar PNG, GIF animado o BMP a la pantallita, sincronizar el reloj o mostrar uso y temperatura de la CPU, memoria, disco y red, actualizando cada 5 segundos.",
+        "Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso e temperatura da CPU, memória, disco e rede, atualizando a cada 1 segundo.",
+        "Send a PNG, animated GIF or BMP to the little screen, sync the clock or show CPU use and temperature, memory, disk and network, updating every 1 second.",
+        "Enviar PNG, GIF animado o BMP a la pantallita, sincronizar el reloj o mostrar uso y temperatura de la CPU, memoria, disco y red, actualizando cada 1 segundo.",
     ),
     ("Parar estatísticas", "Stop stats", "Parar estadísticas"),
     (
-        "Estatísticas ligadas na tela, atualizando a cada 5 segundos.",
-        "Stats on the screen, updating every 5 seconds.",
-        "Estadísticas en la pantalla, actualizando cada 5 segundos.",
+        "Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.",
+        "Stats on, sending every 1 second through the USB cable. Only the sending is confirmed, with no reading back. Leave the keyboard screen on the information page with the rotary knob.",
+        "Estadísticas activadas, enviando cada 1 segundo por el cable USB. Solo se confirma el envío, sin lectura de vuelta. Deja la pantalla del teclado en la página de información con el botón giratorio.",
     ),
     ("Estatísticas paradas.", "Stats stopped.", "Estadísticas paradas."),
     (
@@ -1056,6 +1056,43 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Não consegui converter essa imagem: {}. Envie PNG, GIF ou BMP; JPG ainda não entra.",
         "Could not convert that image: {}. Send PNG, GIF or BMP; JPG is not supported yet.",
         "No pude convertir esa imagen: {}. Envía PNG, GIF o BMP; JPG todavía no entra.",
+    ),
+    // Estatísticas a cada 1 segundo com aviso honesto da
+    // YC3121 e carregando do K86 inferido pelo cabo, 2.0.6.
+    (
+        "Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Neste modelo YC3121 o programa original não oferece estatísticas, então pode não aparecer na tela. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.",
+        "Stats on, sending every 1 second through the USB cable. On this YC3121 model the original program does not offer stats, so they may not show on the screen. Only the sending is confirmed, with no reading back. Leave the keyboard screen on the information page with the rotary knob.",
+        "Estadísticas activadas, enviando cada 1 segundo por el cable USB. En este modelo YC3121 el programa original no ofrece estadísticas, así que puede no aparecer en la pantalla. Solo se confirma el envío, sin lectura de vuelta. Deja la pantalla del teclado en la página de información con el botón giratorio.",
+    ),
+    (
+        "Neste modelo YC3121 o programa original não oferece estatísticas do PC, então o envio pode não aparecer na tela. Se for testar, deixe a tela do teclado na página de informações pelo botão giratório.",
+        "On this YC3121 model the original program does not offer PC stats, so the sending may not show on the screen. If you test it, leave the keyboard screen on the information page with the rotary knob.",
+        "En este modelo YC3121 el programa original no ofrece estadísticas de la PC, así que el envío puede no aparecer en la pantalla. Si lo pruebas, deja la pantalla del teclado en la página de información con el botón giratorio.",
+    ),
+    ("Carregando pelo cabo USB", "Charging via USB cable", "Cargando por cable USB"),
+    ("No cabo USB, carga completa", "On the USB cable, fully charged", "En el cable USB, carga completa"),
+    ("No cabo USB", "On the USB cable", "En el cable USB"),
+    ("Teclado · carregando · {}%", "Keyboard · charging · {}%", "Teclado · cargando · {}%"),
+    ("Teclado · cabo USB · {}%", "Keyboard · USB cable · {}%", "Teclado · cable USB · {}%"),
+    ("Teclado · no cabo USB", "Keyboard · on the USB cable", "Teclado · en el cable USB"),
+    ("Cabo USB, carregando", "USB cable, charging", "Cable USB, cargando"),
+    ("cabo USB, carregando", "USB cable, charging", "cable USB, cargando"),
+    ("cabo USB, carga completa", "USB cable, fully charged", "cable USB, carga completa"),
+    ("Cabo USB, carga completa", "USB cable, fully charged", "Cable USB, carga completa"),
+    (
+        "Carregando inferido pela presença do cabo USB. O percentual é o da última leitura pelo receptor 2,4 GHz.",
+        "Charging inferred from the USB cable being present. The percentage is from the last reading through the 2.4 GHz receiver.",
+        "Cargando inferido por la presencia del cable USB. El porcentaje es el de la última lectura por el receptor de 2,4 GHz.",
+    ),
+    (
+        "No cabo USB, sem leitura de bateria ainda. O percentual vem pelo receptor 2,4 GHz.",
+        "On the USB cable, no battery reading yet. The percentage comes through the 2.4 GHz receiver.",
+        "En el cable USB, sin lectura de batería todavía. El porcentaje viene por el receptor de 2,4 GHz.",
+    ),
+    (
+        "Perin · Attack Shark K86 · no cabo USB · sem leitura de bateria ainda",
+        "Perin · Attack Shark K86 · on the USB cable · no battery reading yet",
+        "Perin · Attack Shark K86 · en el cable USB · sin lectura de batería todavía",
     ),
 ];
 

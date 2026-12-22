@@ -6,19 +6,19 @@
 
 Unicode True
 Name "Perin"
-OutFile "..\dist\Perin-2.0.5-instalador.exe"
+OutFile "..\dist\Perin-2.0.6-instalador.exe"
 InstallDir "$LOCALAPPDATA\Perin"
 RequestExecutionLevel user
 Icon "..\assets\icon.ico"
 UninstallIcon "..\assets\icon.ico"
-VIProductVersion "2.0.5.0"
+VIProductVersion "2.0.6.0"
 VIAddVersionKey "ProductName" "Perin"
 VIAddVersionKey "FileDescription" "Instalador do Perin, configurador de periféricos no PC"
 VIAddVersionKey "CompanyName" "Harley Nascimento"
-VIAddVersionKey "FileVersion" "2.0.5.0"
-VIAddVersionKey "ProductVersion" "2.0.5.0"
+VIAddVersionKey "FileVersion" "2.0.6.0"
+VIAddVersionKey "ProductVersion" "2.0.6.0"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Harley Nascimento"
-VIAddVersionKey "OriginalFilename" "Perin-2.0.5-instalador.exe"
+VIAddVersionKey "OriginalFilename" "Perin-2.0.6-instalador.exe"
 
 ; Identidade do app nas notificações e na barra de tarefas.
 ; O programa precisa enviar o toast com este mesmo AUMID.
@@ -113,7 +113,7 @@ Section "Instalar"
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${AUMID}" "IconUri" "$INSTDIR\Perin.ico"
   WriteUninstaller "$INSTDIR\desinstalar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayName" "Perin"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayVersion" "2.0.5"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayVersion" "2.0.6"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "Publisher" "Harley Nascimento"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayIcon" "$INSTDIR\Perin.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "InstallLocation" "$INSTDIR"

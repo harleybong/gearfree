@@ -327,8 +327,17 @@ struct Perin {
     kb_battery_known: Option<(u8, u64)>,
     kb_battery_online: bool,
     kb_battery_receiver: bool,
+    /// Presença fresca do cabo do K86 vinda da thread leve de
+    /// bateria, para inferir carregando mesmo com a sessão
+    /// pelo receptor.
+    kb_cable_present: bool,
     kb_stats_stream: bool,
-    kb_stats_last: Instant,
+    /// Próximo envio de estatísticas, um por segundo com a
+    /// fase mantida entre os tiques da interface.
+    kb_stats_next: Instant,
+    /// Um envio de estatísticas por vez: sem isso, imagem ou
+    /// leitura longa enfileirava pacotes velhos atrás dela.
+    kb_stats_inflight: bool,
     mouse: MouseState,
     kb: K86State,
     levels: [u16; DPI_LEVELS],
@@ -457,8 +466,10 @@ impl Perin {
             kb_battery_known: None,
             kb_battery_online: false,
             kb_battery_receiver: false,
+            kb_cable_present: false,
             kb_stats_stream: false,
-            kb_stats_last: Instant::now(),
+            kb_stats_next: Instant::now(),
+            kb_stats_inflight: false,
             mouse: MouseState::default(),
             kb: K86State::default(),
             levels: [400, 800, 1600, 3200, 4800],
@@ -613,6 +624,7 @@ impl Perin {
         while let Ok(leitura) = self.kb_battery_rx.try_recv() {
             self.kb_battery_online = leitura.online;
             self.kb_battery_receiver = leitura.receiver;
+            self.kb_cable_present = leitura.cable_present;
             if let Some(b) = leitura.level {
                 let hora = if leitura.last_read_secs > 0 {
                     leitura.last_read_secs
@@ -631,6 +643,7 @@ impl Perin {
                 // chega logo atrás no mesmo comando.
                 self.kb.connected = report.state.connected;
                 self.kb.transport = report.state.transport;
+                self.kb.cable_present = report.state.cable_present;
                 self.kb.family = report.state.family;
                 self.kb.firmware_id = report.state.firmware_id;
                 self.kb.firmware_version = report.state.firmware_version;
@@ -652,11 +665,20 @@ impl Perin {
                 // Comando de tela: aviso entra, estado do teclado
                 // fica o que já estava, sem relêer a foto
                 // completa a cada estatística.
-                if let Some((ok, texto)) = report.notice {
-                    self.notice = Some((Some(Device::Keyboard), ok, texto));
+                if report.estatisticas {
+                    self.kb_stats_inflight = false;
                 }
-                // Envio de imagem terminou: progresso sai da tela.
-                if self.kb_imagem.is_some() {
+                if let Some((ok, texto)) = report.notice {
+                    // Estatística de rotina, uma por segundo, não
+                    // apaga o aviso de ligação nem outro aviso na
+                    // tela. Erro de estatísticas aparece.
+                    if !(report.estatisticas && ok) {
+                        self.notice = Some((Some(Device::Keyboard), ok, texto));
+                    }
+                }
+                // Envio de imagem terminou: progresso sai da
+                // tela. Estatística no meio não encerra imagem.
+                if !report.estatisticas && self.kb_imagem.is_some() {
                     self.kb_imagem = None;
                 }
                 continue;
@@ -710,6 +732,7 @@ impl Perin {
             // sempre depois da troca ao vivo.
             self.kb_battery_online = self.kb.battery_online;
             self.kb_battery_receiver = self.kb.battery_receiver;
+            self.kb_cable_present = self.kb.cable_present;
             if let Some((ok, texto)) = report.notice {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
@@ -770,15 +793,19 @@ impl Perin {
             self.kb_last_refresh = Instant::now();
             let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
         }
-        // Estatísticas na tela TFT: pacote nativo de RAM, sem
-        // gravar na memória da tela, então repetir a cada 5 s é
-        // seguro. A fonte aberta manda a cada 1 s.
+        // Estatísticas na tela TFT: a fonte aberta envia uma
+        // vez por segundo e o fabricante no máximo a cada
+        // 600 ms. A cada 5 segundos o painel pode expirar, era
+        // lento demais. Coleta fora da interface, com cache do
+        // que é lento, e um envio por vez para não enfileirar
+        // pacote velho atrás de imagem ou leitura longa.
         if self.kb_stats_stream
             && self.kb.connected
             && self.kb.transport == Some(k86::Transport::Receiver)
         {
             // Trocou para o receptor com as estatísticas ligadas:
-            // para com aviso uma vez, em vez de erro a cada 5 s.
+            // para com aviso uma vez, em vez de erro a cada
+            // segundo.
             self.kb_stats_stream = false;
             self.notice = Some((
                 Some(Device::Keyboard),
@@ -790,9 +817,18 @@ impl Perin {
         if self.kb_stats_stream
             && self.kb.connected
             && self.kb.transport == Some(k86::Transport::Cable)
-            && self.kb_stats_last.elapsed() > Duration::from_secs(5)
+            && !self.kb_stats_inflight
+            && Instant::now() >= self.kb_stats_next
         {
-            self.kb_stats_last = Instant::now();
+            self.kb_stats_inflight = true;
+            // Fase de um segundo mantida entre os tiques de
+            // 400 ms da interface: média de um envio por
+            // segundo, nunca mais rápido que o teto de 600 ms
+            // do fabricante.
+            self.kb_stats_next += Duration::from_secs(1);
+            if self.kb_stats_next <= Instant::now() {
+                self.kb_stats_next = Instant::now() + Duration::from_secs(1);
+            }
             let tx = self.kb_cmd_tx.clone();
             std::thread::spawn(move || {
                 let stats = estatisticas_pc();
@@ -828,14 +864,31 @@ impl Perin {
             .or_else(|| self.kb_battery_known.map(|(b, _)| b))
     }
 
+    /// Cabo do K86 presente: transporte cabo ou presença fresca
+    /// do cabo enumerado, mesmo com a sessão pelo receptor.
+    fn kb_no_cabo(&self) -> bool {
+        self.kb.transport == Some(k86::Transport::Cable)
+            || self.kb.cable_present
+            || self.kb_cable_present
+    }
+
+    /// Carregando do K86 por inferência honesta: sem campo
+    /// confiável no aparelho, vale cabo presente com bateria
+    /// conhecida abaixo de 100. Com 100 é carga completa no
+    /// cabo e sem leitura não há percentual inventado.
+    fn kb_charging(&self) -> bool {
+        kb_carregando(self.kb_no_cabo(), self.kb_battery_display())
+    }
+
     fn kb_forecast(&self, battery: u8) -> String {
         if !self.settings.battery_forecast_enabled {
             return t("previsão desligada nos Ajustes").into();
         }
-        // Sem campo de carregando no receptor: previsão de uso,
-        // nunca de carga inventada. Reserva de 0,5 h por ponto
-        // rotulada aprendendo, bateria de 4000 mAh.
-        battery_forecast(&self.kb_battery_history, false, battery, 0.50)
+        // No cabo, previsão de carga aprendida até 100, e carga
+        // completa com 100. Fora do cabo, previsão de uso.
+        // Reserva de 0,5 h por ponto rotulada aprendendo,
+        // bateria de 4000 mAh.
+        battery_forecast(&self.kb_battery_history, self.kb_no_cabo(), battery, 0.50)
     }
 
     fn profile_index(&self) -> usize {
@@ -1314,7 +1367,11 @@ impl Render for Perin {
                 )
             }
             Device::Keyboard => {
-                if self.kb.connected {
+                if self.kb_charging() {
+                    (t("Carregando pelo cabo USB"), true)
+                } else if self.kb_no_cabo() && self.kb_battery_display() == Some(100) {
+                    (t("No cabo USB, carga completa"), true)
+                } else if self.kb.connected {
                     (
                         match self.kb.transport {
                             Some(k86::Transport::Receiver) => t("Receptor 2,4 GHz ligado"),
@@ -1322,6 +1379,8 @@ impl Render for Perin {
                         },
                         true,
                     )
+                } else if self.kb_no_cabo() {
+                    (t("No cabo USB"), true)
                 } else {
                     (t("Teclado não encontrado"), false)
                 }
@@ -1548,7 +1607,17 @@ impl Perin {
                 Connection::None => t("Mouse · sem ligação").into(),
             },
         };
-        let kb_sub = if self.kb.connected {
+        let kb_sub = if self.kb_charging() {
+            match self.kb_battery_display() {
+                Some(b) => tf("Teclado · carregando · {}%", &[&b.to_string()]),
+                None => t("Teclado · no cabo USB").into(),
+            }
+        } else if self.kb_no_cabo() {
+            match self.kb_battery_display() {
+                Some(b) => tf("Teclado · cabo USB · {}%", &[&b.to_string()]),
+                None => t("Teclado · no cabo USB").into(),
+            }
+        } else if self.kb.connected {
             let transporte = match self.kb.transport {
                 Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
                 _ => t("cabo USB"),
@@ -1729,7 +1798,7 @@ impl Perin {
                     .child(aparelho(
                         "Attack Shark K86",
                         kb_sub,
-                        self.kb.connected || self.kb_battery_online,
+                        self.kb.connected || self.kb_battery_online || self.kb_no_cabo(),
                         Device::Keyboard,
                         cx,
                     ))
@@ -2778,6 +2847,9 @@ impl Perin {
                     .child(texto(
                         match self.kb_battery_display() {
                             Some(b) => self.kb_forecast(b),
+                            None if self.kb_no_cabo() => {
+                                t("No cabo USB, sem leitura de bateria ainda. O percentual vem pelo receptor 2,4 GHz.").into()
+                            }
                             None if self.kb_battery_receiver && !self.kb_battery_online => {
                                 t("Teclado dormindo ou desligado no receptor. Acorde ele para ler a bateria.").into()
                             }
@@ -2786,6 +2858,17 @@ impl Perin {
                         12.0,
                         SUAVE,
                     ))
+                    .children(
+                        (self.kb_charging()
+                            || (self.kb_no_cabo() && self.kb_battery_display() == Some(100)))
+                        .then(|| {
+                            texto(
+                                t("Carregando inferido pela presença do cabo USB. O percentual é o da última leitura pelo receptor 2,4 GHz."),
+                                11.5,
+                                0x6b7288,
+                            )
+                        }),
+                    )
                     .child(texto(
                         match self.kb_battery_known {
                             Some((_, hora)) => tf(
@@ -2805,13 +2888,23 @@ impl Perin {
                     .child(titulo_cartao(t("Conexão e modo")))
                     .child(item_linha(
                         t("Conexão"),
-                        if self.kb.connected {
+                        if self.kb_charging()
+                            && self.kb.transport == Some(k86::Transport::Receiver)
+                        {
+                            t("receptor 2,4 GHz, carregando pelo cabo")
+                        } else if self.kb_charging() {
+                            t("Cabo USB, carregando")
+                        } else if self.kb_no_cabo() && self.kb_battery_display() == Some(100) {
+                            t("Cabo USB, carga completa")
+                        } else if self.kb.connected {
                             match self.kb.transport {
                                 Some(k86::Transport::Receiver) => {
                                     t("Receptor 2,4 GHz")
                                 }
                                 _ => t("Cabo USB"),
                             }
+                        } else if self.kb_no_cabo() {
+                            t("Cabo USB")
                         } else if self.kb_battery_online {
                             t("Receptor 2,4 GHz")
                         } else {
@@ -3953,7 +4046,7 @@ impl Perin {
                     .gap(px(12.0))
                     .child(titulo_cartao(t("Imagem e GIF")))
                     .child(texto(
-                        t("Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso e temperatura da CPU, memória, disco e rede, atualizando a cada 5 segundos."),
+                        t("Enviar PNG, GIF animado ou BMP para a telinha, sincronizar o relógio ou mostrar uso e temperatura da CPU, memória, disco e rede, atualizando a cada 1 segundo."),
                         12.0,
                         SUAVE,
                     ))
@@ -4004,11 +4097,22 @@ impl Perin {
                                     app.kb_stats_stream = !app.kb_stats_stream;
                                     if app.kb_stats_stream {
                                         app.kb_screen_label = "estatísticas do PC";
-                                        app.kb_stats_last =
-                                            Instant::now() - Duration::from_secs(10);
-                                        app.notice = Some((Some(Device::Keyboard), true,
-                                            t("Estatísticas ligadas na tela, atualizando a cada 5 segundos.").into(),
-                                        ));
+                                        app.kb_stats_next = Instant::now();
+                                        // Aviso honesto ao ligar: na
+                                        // YC3121 o programa original
+                                        // não oferece estatísticas e
+                                        // pode não aparecer. Só o
+                                        // envio é confirmado.
+                                        let aviso = match app.kb.family {
+                                            Some(familia)
+                                                if !familia.can_sync_system_info() =>
+                                            {
+                                                t("Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Neste modelo YC3121 o programa original não oferece estatísticas, então pode não aparecer na tela. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.")
+                                            }
+                                            _ => t("Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório."),
+                                        };
+                                        app.notice =
+                                            Some((Some(Device::Keyboard), true, aviso.into()));
                                     } else {
                                         app.notice = Some((Some(Device::Keyboard), true,
                                             t("Estatísticas paradas.").into(),
@@ -4097,6 +4201,17 @@ impl Perin {
                         },
                     )),
             ))
+            .children(
+                match self.kb.family {
+                    Some(familia) if !familia.can_sync_system_info() => Some(nota(t(
+                        "Neste modelo YC3121 o programa original não oferece estatísticas do PC, então o envio pode não aparecer na tela. Se for testar, deixe a tela do teclado na página de informações pelo botão giratório.",
+                    ))),
+                    _ if self.kb_stats_stream => Some(nota(t(
+                        "Estatísticas ligadas, enviando a cada 1 segundo pelo cabo USB. Só o envio é confirmado, sem leitura de volta. Deixe a tela do teclado na página de informações pelo botão giratório.",
+                    ))),
+                    _ => None,
+                },
+            )
             .child(nota(t(
                 "A imagem é cortada no centro e reduzida para 240 por 135, o tamanho da tela. JPG ainda não entra: converta para PNG ou GIF antes de enviar.",
             )))
@@ -6266,14 +6381,15 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         tooltip: mouse_tooltip,
     };
     // Teclado com bateria pelo receptor 2,4 GHz. Sem campo de
-    // carregando confiável, o raio não aparece para ele.
+    // carregando confiável no aparelho, o raio vem da
+    // inferência pelo cabo presente com bateria abaixo de 100.
     let kb_bateria = app.kb_battery_display();
     let teclado = TrayInfo {
         app: false,
         device: Device::Keyboard,
         battery: kb_bateria,
-        charging: false,
-        connected: app.kb.connected || app.kb_battery_online,
+        charging: app.kb_charging(),
+        connected: app.kb.connected || app.kb_battery_online || app.kb_no_cabo(),
         tooltip: match kb_bateria {
             Some(b) => {
                 let previsao = app.kb_forecast(b);
@@ -6281,16 +6397,28 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
                     Some((_, hora)) => tf(" · última leitura às {}", &[&hora_local(hora)]),
                     None => String::new(),
                 };
-                let transporte = match app.kb.transport {
-                    Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
-                    Some(k86::Transport::Cable) => t("cabo USB"),
-                    None if app.kb_battery_online => t("receptor 2,4 GHz"),
-                    None => t("sem ligação"),
-                };
+                let transporte =
+                    if app.kb_charging() && app.kb.transport == Some(k86::Transport::Receiver) {
+                        t("receptor 2,4 GHz, carregando pelo cabo")
+                    } else if app.kb_charging() {
+                        t("cabo USB, carregando")
+                    } else if app.kb_no_cabo() && b == 100 {
+                        t("cabo USB, carga completa")
+                    } else {
+                        match app.kb.transport {
+                            Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
+                            Some(k86::Transport::Cable) => t("cabo USB"),
+                            None if app.kb_battery_online => t("receptor 2,4 GHz"),
+                            None => t("sem ligação"),
+                        }
+                    };
                 tf(
                     "Perin · Attack Shark K86 · {} · {}% · {}{}",
                     &[transporte, &b.to_string(), &previsao, &hora],
                 )
+            }
+            None if app.kb_no_cabo() => {
+                t("Perin · Attack Shark K86 · no cabo USB · sem leitura de bateria ainda").into()
             }
             None if app.kb_battery_receiver && !app.kb_battery_online => {
                 t("Perin · Attack Shark K86 · dormindo ou desligado").into()
@@ -7152,6 +7280,45 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// Carregando do K86, lógica pura: cabo presente e bateria
+/// conhecida abaixo de 100. Com 100 é carga completa no cabo,
+/// sem leitura não há carregando nem percentual inventado, e
+/// sem cabo nunca carrega.
+fn kb_carregando(cabo_presente: bool, bateria: Option<u8>) -> bool {
+    cabo_presente && matches!(bateria, Some(b) if b < 100)
+}
+
+/// Bytes para GiB arredondado, como o llround da fonte aberta
+/// das estatísticas 0x22, nunca truncado, com teto do u16 do
+/// pacote.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn gib_arredondado(bytes: u64) -> u16 {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    ((bytes.saturating_add(GIB / 2)) / GIB).min(u16::MAX as u64) as u16
+}
+
+/// Percentual de CPU entre duas leituras de tempos do sistema,
+/// sem bloquear esperando: quem chama guarda a leitura anterior
+/// e mede no intervalo natural do envio, um segundo.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn cpu_percentual_delta(
+    idle1: u64,
+    kernel1: u64,
+    user1: u64,
+    idle2: u64,
+    kernel2: u64,
+    user2: u64,
+) -> u8 {
+    let total = kernel2
+        .saturating_sub(kernel1)
+        .saturating_add(user2.saturating_sub(user1));
+    let idle = idle2.saturating_sub(idle1).min(total);
+    ((total - idle) * 100)
+        .checked_div(total)
+        .unwrap_or(0)
+        .min(100) as u8
+}
+
 /// Registra a bateria para aprender o desgaste real deste mouse:
 /// amostras com hora, percentual e se estava no cabo (carregando).
 /// Só leitura nova entra; valor mantido de leitura antiga nunca
@@ -7182,16 +7349,19 @@ fn record_battery(st: &mut Perin) {
 }
 
 /// Amostra da bateria do teclado no histórico próprio, mesmo
-/// ritmo do mouse. Cabo aqui é sempre falso: o receptor não
-/// marca carregando, e inventar carga estragaria a previsão.
+/// ritmo do mouse. A marca é o cabo presente de verdade nesta
+/// leitura, transporte cabo ou presença fresca do cabo, para a
+/// previsão aprendida separar carga de descarga. A repetição
+/// só é descartada com percentual e marca iguais.
 fn record_kb_battery(st: &mut Perin, b: u8) {
+    let cable = st.kb_no_cabo();
     let now = now_secs();
-    if let Some((t, last, _)) = st.kb_battery_history.last() {
-        if *last == b && now.saturating_sub(*t) < 1800 {
+    if let Some((t, last, last_cable)) = st.kb_battery_history.last() {
+        if *last == b && *last_cable == cable && now.saturating_sub(*t) < 1800 {
             return;
         }
     }
-    st.kb_battery_history.push((now, b, false));
+    st.kb_battery_history.push((now, b, cable));
     let cutoff = now.saturating_sub(60 * 24 * 3600);
     st.kb_battery_history.retain(|(t, _, _)| *t >= cutoff);
     if st.kb_battery_history.len() > 4000 {
@@ -7440,13 +7610,36 @@ fn cpu_temp_c() -> u8 {
     }
 }
 
-/// Estatísticas do PC para a tela TFT: memória, disco do sistema,
-/// CPU medida em 400 ms, temperatura da zona térmica quando a
-/// placa expõe, e rede pelo netstat.
+/// Cache da coleta de estatísticas, um envio por segundo sem
+/// saturar: disco, rede pelo netstat e temperatura são lentos
+/// ou mudam devagar e renovam a cada 5 segundos; memória é
+/// chamada barata e entra fresca; CPU é a diferença desde a
+/// leitura anterior, sem bloquear esperando.
+#[cfg(windows)]
+#[derive(Default)]
+struct CacheEstatisticas {
+    disco_livre_gb: u16,
+    disco_total_gb: u16,
+    rede_enviada_gb: u16,
+    rede_recebida_gb: u16,
+    cpu_temp_c: u8,
+    lento_em: Option<Instant>,
+    cpu_tempos: Option<(u64, u64, u64, Instant)>,
+    cpu_percent: u8,
+}
+
+/// Estatísticas do PC para a tela TFT, em GiB arredondado como
+/// a fonte aberta: memória fresca, disco do sistema, rede e
+/// temperatura com cache de 5 segundos e CPU medida no
+/// intervalo do envio, sem pausa bloqueante.
 #[allow(clippy::needless_return)]
 fn estatisticas_pc() -> k86::ScreenStats {
     #[cfg(windows)]
     {
+        use std::sync::{Mutex, OnceLock};
+        static CACHE: OnceLock<Mutex<CacheEstatisticas>> = OnceLock::new();
+        let cache = CACHE.get_or_init(|| Mutex::new(CacheEstatisticas::default()));
+        let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
         // Memória: MEMORYSTATUSEX, total no offset 8 e disponível
         // no 16, em bytes.
         let mut memoria = [0u8; 64];
@@ -7455,77 +7648,83 @@ fn estatisticas_pc() -> k86::ScreenStats {
             if unsafe { win::GlobalMemoryStatusEx(memoria.as_mut_ptr()) } != 0 {
                 let total = u64::from_le_bytes(memoria[8..16].try_into().unwrap_or([0; 8]));
                 let livre = u64::from_le_bytes(memoria[16..24].try_into().unwrap_or([0; 8]));
-                let gb = 1024 * 1024 * 1024;
                 (
-                    (total / gb) as u16,
-                    (total.saturating_sub(livre) / gb) as u16,
+                    gib_arredondado(total),
+                    gib_arredondado(total.saturating_sub(livre)),
                 )
             } else {
                 (0, 0)
             };
-        // Disco do sistema.
-        let raiz = wide("C:\\");
-        let mut livre = 0u64;
-        let mut total = 0u64;
-        let mut total_livre = 0u64;
-        let (disco_livre_gb, disco_total_gb) = if unsafe {
-            win::GetDiskFreeSpaceExW(raiz.as_ptr(), &mut livre, &mut total, &mut total_livre)
-        } != 0
-        {
-            let gb = 1024 * 1024 * 1024;
-            ((livre / gb) as u16, (total / gb) as u16)
-        } else {
-            (0, 0)
-        };
-        // CPU: tempos do sistema em duas leituras.
-        let cpu_percent = {
-            let (mut idle1, mut kernel1, mut user1) = (0u64, 0u64, 0u64);
-            let (mut idle2, mut kernel2, mut user2) = (0u64, 0u64, 0u64);
-            unsafe { win::GetSystemTimes(&mut idle1, &mut kernel1, &mut user1) };
-            std::thread::sleep(Duration::from_millis(400));
-            unsafe { win::GetSystemTimes(&mut idle2, &mut kernel2, &mut user2) };
-            let total_delta = (kernel2 - kernel1) + (user2 - user1);
-            let idle_delta = idle2 - idle1;
-            ((total_delta - idle_delta) * 100)
-                .checked_div(total_delta)
-                .unwrap_or(0)
-                .min(100) as u8
-        };
-        // Rede: netstat -e traz bytes recebidos e enviados desde
-        // o início do Windows, na primeira linha com dois números
-        // grandes, em qualquer idioma.
-        let (rede_enviada_gb, rede_recebida_gb) = {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let saida = std::process::Command::new("netstat")
-                .arg("-e")
-                .creation_flags(CREATE_NO_WINDOW)
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-                .unwrap_or_default();
-            let mut par = (0u16, 0u16);
-            for linha in saida.lines() {
-                let numeros: Vec<u64> = linha
-                    .split_whitespace()
-                    .filter_map(|parte| parte.parse::<u64>().ok())
-                    .collect();
-                if numeros.len() >= 2 && numeros[0] > 1_000_000 {
-                    let gb = 1024 * 1024 * 1024;
-                    par = ((numeros[1] / gb) as u16, (numeros[0] / gb) as u16);
-                    break;
+        // CPU: diferença desde a leitura anterior, cerca de um
+        // segundo atrás no ritmo do envio. A primeira leitura
+        // só guarda os tempos e manda o percentual guardado.
+        let (mut idle, mut kernel, mut user) = (0u64, 0u64, 0u64);
+        unsafe { win::GetSystemTimes(&mut idle, &mut kernel, &mut user) };
+        // Pausa longa com as estatísticas desligadas não vira
+        // média da pausa inteira: passado de 5 segundos, a
+        // leitura só guarda os tempos de novo.
+        if let Some((idle1, kernel1, user1, em)) = cache.cpu_tempos {
+            if em.elapsed() <= Duration::from_secs(5) {
+                cache.cpu_percent = cpu_percentual_delta(idle1, kernel1, user1, idle, kernel, user);
+            }
+        }
+        cache.cpu_tempos = Some((idle, kernel, user, Instant::now()));
+        let cpu_percent = cache.cpu_percent;
+        // Lento: disco, rede e temperatura a cada 5 segundos.
+        let renovar_lento = cache
+            .lento_em
+            .map(|em| em.elapsed() >= Duration::from_secs(5))
+            .unwrap_or(true);
+        if renovar_lento {
+            cache.lento_em = Some(Instant::now());
+            let raiz = wide("C:\\");
+            let mut livre = 0u64;
+            let mut total = 0u64;
+            let mut total_livre = 0u64;
+            if unsafe {
+                win::GetDiskFreeSpaceExW(raiz.as_ptr(), &mut livre, &mut total, &mut total_livre)
+            } != 0
+            {
+                cache.disco_livre_gb = gib_arredondado(livre);
+                cache.disco_total_gb = gib_arredondado(total);
+            }
+            // Rede: netstat -e traz bytes recebidos e enviados
+            // desde o início do Windows, na primeira linha com
+            // dois números grandes, em qualquer idioma. Processo
+            // externo a cada segundo saturava à toa: o total em
+            // GiB muda devagar.
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let saida = std::process::Command::new("netstat")
+                    .arg("-e")
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                    .unwrap_or_default();
+                for linha in saida.lines() {
+                    let numeros: Vec<u64> = linha
+                        .split_whitespace()
+                        .filter_map(|parte| parte.parse::<u64>().ok())
+                        .collect();
+                    if numeros.len() >= 2 && numeros[0] > 1_000_000 {
+                        cache.rede_enviada_gb = gib_arredondado(numeros[1]);
+                        cache.rede_recebida_gb = gib_arredondado(numeros[0]);
+                        break;
+                    }
                 }
             }
-            par
-        };
+            cache.cpu_temp_c = cpu_temp_c();
+        }
         return k86::ScreenStats {
-            disk_free_gb: disco_livre_gb,
-            disk_total_gb: disco_total_gb,
+            disk_free_gb: cache.disco_livre_gb,
+            disk_total_gb: cache.disco_total_gb,
             memory_used_gb: mem_usada_gb,
             memory_total_gb: mem_total_gb,
             cpu_percent,
-            cpu_temp_c: cpu_temp_c(),
-            network_sent_gb: rede_enviada_gb,
-            network_received_gb: rede_recebida_gb,
+            cpu_temp_c: cache.cpu_temp_c,
+            network_sent_gb: cache.rede_enviada_gb,
+            network_received_gb: cache.rede_recebida_gb,
         };
     }
     #[cfg(not(windows))]
@@ -8406,6 +8605,47 @@ mod tests {
         let (frames, _) = quadros_para_tela(&png).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].rgb565_be_col_major.len(), 240 * 135 * 2);
+    }
+
+    #[test]
+    fn kb_carregando_so_cabo_com_bateria_abaixo_de_100() {
+        // Cabo presente e bateria conhecida abaixo de 100.
+        assert!(kb_carregando(true, Some(0)));
+        assert!(kb_carregando(true, Some(80)));
+        assert!(kb_carregando(true, Some(99)));
+        // Com 100 é carga completa no cabo, não carregando.
+        assert!(!kb_carregando(true, Some(100)));
+        // Sem leitura, sem percentual nem carregando inventado.
+        assert!(!kb_carregando(true, None));
+        // Sem cabo nunca carrega, com qualquer leitura.
+        assert!(!kb_carregando(false, Some(80)));
+        assert!(!kb_carregando(false, Some(100)));
+        assert!(!kb_carregando(false, None));
+    }
+
+    #[test]
+    fn gib_arredondado_como_a_fonte() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        assert_eq!(gib_arredondado(0), 0);
+        assert_eq!(gib_arredondado(GIB / 2 - 1), 0);
+        // Meio GiB arredonda para cima, llround da fonte.
+        assert_eq!(gib_arredondado(GIB / 2), 1);
+        assert_eq!(gib_arredondado(GIB + GIB / 2 - 1), 1);
+        assert_eq!(gib_arredondado(GIB + GIB / 2), 2);
+        assert_eq!(gib_arredondado(500 * GIB), 500);
+        // Teto do u16 do pacote, sem estourar.
+        assert_eq!(gib_arredondado(u64::MAX), u16::MAX);
+    }
+
+    #[test]
+    fn cpu_percentual_por_delta_sem_bloquear() {
+        // Metade do tempo ocioso: 50%.
+        assert_eq!(cpu_percentual_delta(0, 0, 0, 50, 60, 40), 50);
+        // Tudo ocioso e tudo ocupado.
+        assert_eq!(cpu_percentual_delta(0, 0, 0, 100, 60, 40), 0);
+        assert_eq!(cpu_percentual_delta(0, 0, 0, 0, 60, 40), 100);
+        // Sem intervalo, sem divisão por zero.
+        assert_eq!(cpu_percentual_delta(10, 10, 10, 10, 10, 10), 0);
     }
 
     #[test]

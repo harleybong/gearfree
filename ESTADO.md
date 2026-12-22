@@ -731,3 +731,66 @@ Perin-2.0.5.zip SHA-256
 cbe20a556ad43dca3f28dff04d017d27cab24fdb30ed0edaec364b096998351d.
 Falta o teste real dele: abrir enviar imagem e GIF, tempo de
 reconhecimento ao abrir e ao trocar de conexão.
+
+## 2.0.6 estatísticas a 1 segundo e carregando do K86 (2026-12-21)
+
+Evidência da fonte aberta ashk86 e K86-Software-Linux: o pacote
+0x22 já estava byte a byte igual ao dourado da fonte, opcode,
+zeros nos bytes 1 a 6, checksum Bit7 0xDD no byte 7, disco
+livre e total, memória usada e total e rede enviada e recebida
+em GiB u16 little-endian nos bytes 8 a 21, CPU no byte 16 e
+temperatura no 17. A causa provável de não aparecer era o
+ritmo: a interface da fonte envia uma vez por segundo, com
+temporizador de 1000 ms, e o fabricante no máximo a cada
+600 ms; o Perin mandava a cada 5 segundos, lento demais, e o
+painel pode expirar. GiB na fonte é arredondado com llround,
+não truncado. Sem comando de anúncio, modo ou página para
+estatísticas; página de informações é pelo botão giratório no
+teclado. canSyncSystemInfo é falso na YC3121, pid 3151:4015 e
+id 1168, o teclado dele, e verdadeiro só na YC3123: codificação
+igual, exibição na YC3121 não provada, programa original não
+oferece nesse modelo.
+
+Correção: envio a cada 1 segundo com fase mantida entre os
+tiques da interface, um envio por vez sem enfileirar pacote
+velho atrás de imagem ou leitura longa, coleta fora da
+interface com cache de 5 segundos para disco, rede pelo netstat
+e temperatura, memória fresca e CPU por diferença desde a
+leitura anterior, sem bloquear. GiB arredondado em todos os
+campos. Ao ligar na YC3121, aviso nos três idiomas de que o
+programa original não oferece estatísticas nesse modelo e pode
+não aparecer, com nota fixa na aba Tela TFT; só o envio é
+confirmado, nunca a exibição, e a página de informações é pelo
+botão giratório. Aviso de rotina das estatísticas não apaga o
+aviso de ligação nem encerra envio de imagem. Nenhum comando de
+modo ou página inventado.
+
+Carregando do K86: sem campo confiável em fonte aberta, então
+inferência honesta. kb_charging é cabo presente, transporte
+cabo ou presença fresca do cabo enumerado vinda da leitura
+completa, do reconhecimento parcial e da thread leve de
+bateria, com bateria conhecida abaixo de 100. Com 100, no cabo
+e carga completa; sem leitura, no cabo sem percentual
+inventado. Visão geral com previsão de carga aprendida no cabo
+em vez de descarga e rótulo de inferência com percentual e hora
+da última leitura pelo receptor, pílula Carregando pelo cabo
+USB, menu lateral e bandeja com charging, raio e tooltip.
+Histórico grava a marca de cabo real da leitura e a repetição
+só é descartada com percentual e marca iguais, para a previsão
+aprendida separar carga de descarga.
+
+Verde local da 2.0.6 na máquina do assistente, sem compilar no
+PC dele: fmt, clippy rigoroso no alvo Windows com -D warnings
+sem aviso do código do Perin, 48 testes executados em harness
+de k86, device, protocol, paridade dos três idiomas e funções
+puras novas, incluindo pacote dourado 0x22 byte a byte,
+canSyncSystemInfo por família, kb_charging, GiB arredondado e
+delta de CPU, build release Windows Perin.exe 15.988.736
+bytes, importações só de bibliotecas do próprio Windows,
+instalador NSIS e zip Perin-2.0.6.zip SHA-256
+25f5a00bb468a21b6b81dce7f60abfda682a3aa953216d2cbafd201b8274d3ae.
+Versão 2.0.6 em Cargo, lock, instalador, manifest.rc, README,
+ESTADO e workflow local. Falta o teste real dele: estatísticas
+na página de informações pelo botão giratório, sabendo que na
+YC3121 pode não aparecer, e carregando no cabo abaixo de 100,
+com 100 e sem leitura, na visão geral, pílula, menu e bandeja.

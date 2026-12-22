@@ -38,13 +38,33 @@
 //! pelo receptor só pelo id do 8F, nunca pelo pid do receptor, e
 //! escrita pelo receptor só na YC3121 de id 1168.
 //!
+//! Estatísticas 0x22, fonte aberta ashk86 e K86-Software-Linux:
+//! pacote igual byte a byte ao da fonte, opcode, zeros nos bytes
+//! 1 a 6, checksum Bit7 0xDD no byte 7, disco livre e total,
+//! memória usada e total e rede enviada e recebida em GiB
+//! arredondado u16 little-endian, CPU no byte 16 e temperatura
+//! no 17. A interface da fonte envia uma vez por segundo, com
+//! temporizador de 1000 ms, e o programa do fabricante no máximo
+//! a cada 600 ms: enviar a cada 5 segundos era lento demais e o
+//! painel pode expirar. Não há comando de anúncio, modo ou
+//! página para as estatísticas; se a tela precisa estar na
+//! página de informações, é navegação pelo botão giratório no
+//! teclado. Na fonte, canSyncSystemInfo é falso na YC3121, a de
+//! pid 3151:4015 e id 1168, e verdadeiro só na YC3123: a
+//! codificação é a mesma, mas a exibição na YC3121 não é provada
+//! e o programa original não oferece estatísticas nesse modelo.
+//! Só o envio é confirmado, nunca a exibição.
+//!
 //! Bateria: pelo cabo não há leitura, mas o receptor 2,4 GHz
 //! 3151:4011 responde ao status 0xF7 na coleção FFFF:0002 com o
 //! nível do teclado no byte 2 e offline no byte 4 da resposta
 //! com report ID, fato documentado no BatteryTray aberto, MIT,
-//! vindo do driver web oficial. Sem campo de carregando confiável:
-//! nada de inventar carga. Com cabo carregando em modo 2,4 GHz o
-//! nível pode vir inflado em alguns modelos da plataforma.
+//! vindo do driver web oficial. Sem campo de carregando confiável
+//! no K86 em fonte aberta: carregando é inferência da interface
+//! pela presença do cabo com bateria conhecida abaixo de 100, e
+//! o percentual continua sendo o lido, com a hora da leitura.
+//! Com cabo carregando em modo 2,4 GHz o nível pode vir inflado
+//! em alguns modelos da plataforma.
 
 use hidapi::{HidApi, HidDevice};
 use std::sync::mpsc::{Receiver, Sender};
@@ -123,6 +143,14 @@ impl Family {
             Family::Yc3121 => "YC3121",
             Family::Yc3123 => "YC3123",
         }
+    }
+
+    /// Estatísticas do sistema na tela, canSyncSystemInfo da
+    /// fonte aberta: verdadeiro só na YC3123. Na YC3121 o pacote
+    /// 0x22 tem a mesma codificação, mas a exibição não é
+    /// provada e o programa original não oferece a função.
+    pub fn can_sync_system_info(self) -> bool {
+        matches!(self, Family::Yc3123)
     }
 
     /// Pausa depois de uma escrita, antes de esperar o fim da
@@ -398,6 +426,10 @@ pub struct K86State {
     pub battery_receiver: bool,
     /// Hora unix da leitura de bateria, zero sem leitura.
     pub battery_last_read_secs: u64,
+    /// Cabo do teclado enumerado no USB nesta leitura, mesmo
+    /// quando a sessão falou pelo receptor: é o sinal fresco de
+    /// presença do cabo para inferir carregando na interface.
+    pub cable_present: bool,
     /// Diagnóstico da última leitura, para copiar nos Ajustes.
     pub diagnostic: String,
 }
@@ -456,10 +488,16 @@ pub struct Report {
     /// Verdadeiro nos comandos de tela: eles não relêem a foto
     /// completa do teclado depois, então a interface mantém o
     /// estado que já tinha em vez de trocar pelo vazio daqui.
-    /// Relêer tudo a cada estatística de 5 segundos saturava a
-    /// thread do teclado e enfileirava o envio de imagem atrás
-    /// de leituras pesadas.
+    /// Relêer tudo a cada estatística, uma por segundo,
+    /// saturava a thread do teclado e enfileirava o envio de
+    /// imagem atrás de leituras pesadas.
     pub manter_estado: bool,
+    /// Verdadeiro no relatório de um envio de estatísticas: a
+    /// interface não deixa o aviso de rotina, uma vez por
+    /// segundo, apagar o aviso de ligação nem encerrar o envio
+    /// de imagem em andamento. Erro de estatísticas continua
+    /// aparecendo.
+    pub estatisticas: bool,
     /// Verdadeiro no reconhecimento rápido: conectado,
     /// transporte, família, firmware, perfil e iluminação já
     /// lidos, foto completa ainda a caminho no mesmo comando.
@@ -2043,7 +2081,22 @@ pub struct BatteryReading {
     pub online: bool,
     pub receiver: bool,
     pub last_read_secs: u64,
+    /// Cabo do teclado enumerado no USB nesta leitura, para a
+    /// inferência de carregando seguir fresca mesmo com a
+    /// sessão pelo receptor.
+    pub cable_present: bool,
     pub diagnostic: String,
+}
+
+/// Cabo do teclado enumerado no USB agora: pid de família do
+/// K86 na lista HID, sem abrir aparelho nem mandar comando.
+fn cable_present_usb() -> bool {
+    HidApi::new()
+        .map(|api| {
+            api.device_list()
+                .any(|d| d.vendor_id() == VID && Family::from_pid(d.product_id()).is_some())
+        })
+        .unwrap_or(false)
 }
 
 fn now_secs() -> u64 {
@@ -2086,6 +2139,9 @@ pub fn query_receiver_battery() -> BatteryReading {
             return reading;
         }
     };
+    reading.cable_present = api
+        .device_list()
+        .any(|d| d.vendor_id() == VID && Family::from_pid(d.product_id()).is_some());
     let mut infos: Vec<_> = api
         .device_list()
         .filter(|d| d.vendor_id() == VID && d.product_id() == PID_RECEIVER)
@@ -2179,6 +2235,7 @@ pub fn spawn_battery() -> Receiver<BatteryReading> {
 /// pausas por consulta: segundos de espera ao abrir e ao trocar
 /// de conexão, a demora relatada.
 fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
+    let cabo_presente = cable_present_usb();
     let session = match open_session() {
         Ok(session) => session,
         Err(diagnostic) => {
@@ -2191,6 +2248,7 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
                     notice: None,
                     manter_estado: false,
                     parcial: true,
+                    estatisticas: false,
                 });
             }
             let bateria = query_receiver_battery();
@@ -2199,6 +2257,7 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
                 battery_online: bateria.online,
                 battery_receiver: bateria.receiver,
                 battery_last_read_secs: bateria.last_read_secs,
+                cable_present: cabo_presente || bateria.cable_present,
                 diagnostic: format!("{diagnostic}\n{}", bateria.diagnostic),
                 ..K86State::default()
             };
@@ -2210,6 +2269,7 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
         transport: Some(session.transport),
         family: Some(session.family),
         firmware_id: Some(session.firmware_id),
+        cable_present: cabo_presente || session.transport == Transport::Cable,
         ..K86State::default()
     };
     if session.check_write_allowed().is_err() {
@@ -2244,6 +2304,7 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
             notice: None,
             manter_estado: false,
             parcial: true,
+            estatisticas: false,
         });
     }
     match read_lighting(&session, true) {
@@ -2808,9 +2869,11 @@ fn screen_stats(stats: ScreenStats) -> OpOutcome {
         return OpOutcome::fail(e);
     }
     // Estatísticas 0x22 não respondem: a fonte aberta só envia,
-    // a cada 600 ms no máximo no programa original. A resposta
-    // 00 8F 90 04 vista no aparelho real era o eco velho da
-    // identificação 0x8F ainda no buffer, não recusa da tela.
+    // uma vez por segundo na interface dela e no máximo a cada
+    // 600 ms no programa do fabricante. A resposta 00 8F 90 04
+    // vista no aparelho real era o eco velho da identificação
+    // 0x8F ainda no buffer, não recusa da tela. Sem comando de
+    // modo ou página: nada inventado aqui.
     match session.send_only(&screen_stats_packet(&stats)) {
         Ok(()) => OpOutcome::new(
             true,
@@ -3028,7 +3091,7 @@ fn screen_erase() -> OpOutcome {
 
 fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
     // Comandos de tela não relêem a foto completa depois: a
-    // estatística de 5 em 5 segundos relendo matriz e cores
+    // estatística de segundo em segundo relendo matriz e cores
     // saturava esta thread e o envio de imagem ficava na fila
     // atrás dela, com o programa parecendo travado.
     let de_tela = matches!(
@@ -3045,6 +3108,7 @@ fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
                 notice: None,
                 manter_estado: false,
                 parcial: false,
+                estatisticas: false,
             };
         }
         Command::SetLighting(lighting) => set_lighting(false, lighting),
@@ -3084,6 +3148,7 @@ fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
             notice: Some(outcome.notice),
             manter_estado: true,
             parcial: false,
+            estatisticas: false,
         };
     }
     let mut state = refresh(None);
@@ -3096,6 +3161,7 @@ fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
         notice: Some(outcome.notice),
         manter_estado: false,
         parcial: false,
+        estatisticas: false,
     }
 }
 
@@ -3175,7 +3241,8 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
             // durante uma leitura longa continua diferente dela
             // e a sonda dispara a leitura nova depois.
             let assinatura_antes = sonda_presenca(&mut sonda_api);
-            let report =
+            let era_estatisticas = matches!(command, Command::ScreenStats(_));
+            let mut report =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(command, &rep_tx)))
                     .unwrap_or_else(|_| Report {
                         state: K86State {
@@ -3188,7 +3255,9 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
                         )),
                         manter_estado: true,
                         parcial: false,
+                        estatisticas: false,
                     });
+            report.estatisticas = era_estatisticas;
             if rep_tx.send(report).is_err() {
                 break;
             }
@@ -3516,6 +3585,24 @@ mod tests {
         assert_eq!(packet[17], 61);
         assert_eq!(get_u16_le(&packet, 18), 3);
         assert_eq!(get_u16_le(&packet, 20), 9);
+        // Pacote dourado da fonte aberta, byte a byte: opcode,
+        // zeros nos bytes 1 a 6, checksum Bit7 0xDD no byte 7,
+        // disco livre e total, memória usada e total, CPU,
+        // temperatura e rede enviada e recebida, tudo u16
+        // little-endian em GiB, e o resto zero.
+        let dourado: [u8; 22] = [
+            0x22, 0, 0, 0, 0, 0, 0, 0xDD, // opcode, zeros, checksum
+            100, 0, 0xF4, 0x01, // disco livre 100, total 500
+            8, 0, 16, 0, // memória usada 8, total 16
+            42, 61, // CPU e temperatura
+            3, 0, 9, 0, // rede enviada 3, recebida 9
+        ];
+        assert_eq!(&packet[..22], &dourado);
+        assert!(packet[22..].iter().all(|b| *b == 0));
+        // canSyncSystemInfo da fonte: só a YC3123 oferece
+        // estatísticas no programa original.
+        assert!(!Family::Yc3121.can_sync_system_info());
+        assert!(Family::Yc3123.can_sync_system_info());
 
         let frame = ScreenFrame {
             width: 240,

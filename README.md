@@ -47,7 +47,9 @@ também não configura, e o Perin segue o mesmo limite do aparelho.
   estatísticas do PC. JPG ainda não entra: converta para PNG, GIF
   ou BMP antes de enviar
 - Bateria lida pelo receptor 2,4 GHz, com percentual, previsão
-  aprendida do seu uso igual à do mouse e hora da última leitura
+  aprendida do seu uso igual à do mouse e hora da última leitura.
+  No cabo com bateria abaixo de 100, carregando inferido pela
+  presença do cabo, com previsão de carga aprendida até 100%
 
 O K86 conecta pelo cabo USB e pelo receptor 2,4 GHz. Pelo
 receptor entram leitura, iluminação principal, sono e relógio da
@@ -111,6 +113,20 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.0.6
+
+Estatísticas do PC na tela TFT enviadas a cada 1 segundo, o ritmo
+da fonte aberta, com valores em GiB arredondado, coleta com cache
+do que é lento e CPU medida sem bloquear. Neste modelo YC3121 o
+programa original não oferece estatísticas, então o Perin avisa ao
+ligar que pode não aparecer na tela e que só o envio é confirmado,
+sem leitura de volta; a página de informações é pelo botão
+giratório no teclado. Teclado no cabo com bateria conhecida abaixo
+de 100 mostra carregando inferido pela presença do cabo na visão
+geral, na pílula, no menu lateral e na bandeja, com previsão de
+carga aprendida; com 100, carga completa no cabo, e sem leitura,
+no cabo sem percentual inventado.
 
 ## Versão 2.0.5
 
