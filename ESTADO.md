@@ -900,3 +900,74 @@ NSIS e zip Perin-2.1.2.zip SHA-256
 4026ec7a4fcf2319436c8258a86465f2d244afcc35e6a697cfa9c0fe92d7b031.
 Falta o teste real dele: sem cabo não mostrar carregando, e
 plugar e tirar seguirem reconhecidos na hora.
+
+## 2.2.0 8BitDo Pro 3, fase 1 só leitura (2026-12-22)
+
+Antecipado por ele no mesmo dia. Prévia navegável da tela
+completa em previa/previa-pro3.html, padrão 1024 por 680, menu
+inteligente, animação de aba, estados conectado no dock, fora
+do dock e não encontrado, teste ao vivo de exemplo, interruptor
+de dock mudando a previsão e botão do programa oficial. Na app,
+layout atual da tela do controle mantido, só ligando dados reais
+nos cartões existentes, até a prévia ser aprovada.
+
+src/controller.rs novo, só leitura segura. Enumeração HID do VID
+2dc8 com product strings e classificador puro testado: 6009 modo
+D cabo ou Bluetooth candidato, 310b acordado e 3109 ocioso só
+com product string Pro 3 Receiver, porque 310b genérico é de
+outro modelo, 600a telemetria reconhecida e nunca ativada.
+Thread de presença sondando a cada 500 ms, troca de transporte
+ao vivo confirmada por duas observações seguidas, pânico contido
+e canal para a interface. Modo D passivo: abre só o 6009
+confirmado e lê reports de entrada 0x04, 0x01 e 0x03, sem
+feature 0x06 e sem output; parse puro testado byte a byte,
+chapéu, analógicos centro 0x7f, R2 e L2, face, L1, R1, PL, PR,
+select, start, home, L3, R3, L4, R4 e bateria real no byte 14
+com carregando. Pacote de vibração do modo D, report 0x05,
+montado e testado mas não enviado, até o tamanho do report de
+saída ser provado no aparelho real. Receptor pelo XInput
+carregado na mão, xinput1_4 e xinput1_3, sem dependência nova:
+presença, botões, analógicos, gatilhos, bateria grosseira
+rotulada sem virar percentual e vibração de teste explícita com
+parada automática, ao sair da tela e ao desconectar. XInput sem
+o receptor Pro 3 enumerado nunca vira Pro 3.
+
+Interface com dados reais: subtítulo do menu, pílula, tela do
+controle com conexão, modo, aparelho enumerado, índice XInput,
+bateria, dock e teste ao vivo simples só quando conectado, com
+X visível para fechar o painel e botão para abrir de novo,
+animação de aba existente e botão do Ultimate Software V2
+oficial, firmware só lá. Com dock, sem previsão; sem dock,
+previsão aprendida com histórico próprio
+battery-history-pro3.json só de percentual real e reserva
+oficial de cerca de 20 h rotulada aprendendo. Bandeja do
+controle ativada quando escolhido e conectado, percentual só
+real, sem leitura traços. Diagnóstico com enumeração e estado
+do controle, incluindo o report cru do modo D, e aviso de cópia
+geral, sem dono errado, aparecendo com qualquer aparelho
+escolhido. Chaves novas nos três idiomas, versão 2.2.0 em
+Cargo, lock, manifest.rc com FILEVERSION corrigido, instalador
+e workflow local. Workflow não sobe pela integração, como
+sempre, a release pelo navegador fica com o pai.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+fmt, clippy rigoroso no alvo Windows com -D warnings sem aviso
+do código do Perin, testes compilando no alvo Windows, lógica
+pura do controle e paridade de idiomas executadas em harness,
+build release Windows Perin.exe 16.123.392 bytes com a versão
+2.2.0 dentro, importações só de bibliotecas do próprio Windows,
+instalador NSIS e zip Perin-2.2.0.zip SHA-256
+7276eb00774ed50f6707593304bbef96595b81635b79760166edfc342492ece9.
+
+Limites honestos: sem teste no hardware dele ainda. PID de
+Bluetooth e da chave S não provados, Bluetooth no Windows não é
+caminho oficial do manual e entra só como candidato se o 6009
+enumerar. Ordem dos bits dentro dos bytes do modo D segue o
+mapa do SDL e pede conferência botão a botão no aparelho real,
+com o report cru no diagnóstico para corrigir se algum nome
+trocar. Bateria e carregando do modo D pedem validação contra o
+dock e o cabo. Cabo com chave em X não é reconhecido nesta
+fase, o caminho X é o receptor. Falta o teste real dele:
+receptor acordado e ocioso, cabo em D, bateria e carregando,
+teste ao vivo, vibração pelo receptor, bandeja e troca de
+transporte ao vivo nos dois sentidos.

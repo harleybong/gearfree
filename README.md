@@ -4,14 +4,14 @@ Configurador leve e aberto para periféricos no PC, em português,
 inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no
 aparelho e no seu computador.
 
-Na versão 2.0 o Perin, que antes se chamava GearFree, configura
-dois aparelhos:
+O Perin, que antes se chamava GearFree, cuida de três aparelhos:
 
 - o mouse **Darmoshark M3**, pelo receptor 2,4 GHz e pelo cabo
   USB-C;
-- o teclado **Attack Shark K86**, pelo cabo USB.
-
-O controle 8BitDo Pro 3 é o próximo módulo.
+- o teclado **Attack Shark K86**, pelo cabo USB e pelo receptor
+  2,4 GHz;
+- o controle **8BitDo Pro 3**, em fase 1 só leitura, pelo
+  receptor 2,4 GHz e pelo cabo.
 
 ## Mouse Darmoshark M3
 
@@ -62,6 +62,33 @@ firmware.
 Salvar grava no teclado e lê de volta para confirmar. Sem
 confirmação, o Perin avisa em vez de fingir que salvou.
 
+## Controle 8BitDo Pro 3
+
+Fase 1, só leitura segura, sem gravar nada no controle:
+
+- Conexão e modo reconhecidos ao vivo, sem reabrir: receptor
+  2,4 GHz em XInput com a chave em X, cabo em modo D (DInput)
+  com a chave em D, receptor ocioso com o controle dormindo ou
+  no dock. A chave S é para Switch e Bluetooth no Windows não é
+  caminho oficial do manual; se o modo D aparecer por Bluetooth,
+  ele é lido como candidato e a tela diz isso
+- Bateria real, percentual e carregando, no modo D. Pelo receptor
+  o nível é o grosseiro do XInput, vazia, baixa, média ou cheia,
+  rotulado e sem percentual inventado
+- Com dock, sem previsão de bateria, só percentual e carregando.
+  Sem dock, previsão aprendida do seu uso com histórico próprio,
+  reserva oficial de cerca de 20 h rotulada aprendendo enquanto
+  não há uso observado. Bateria oficial de 1000 mAh e carga de
+  cerca de 4 h
+- Teste ao vivo de botões, direcional, analógicos e gatilhos,
+  com X para fechar o painel, e vibração de teste pelo receptor,
+  parando sozinha e ao sair da tela
+- Ícone de bateria na bandeja quando o controle está conectado e
+  escolhido nos Ajustes, percentual só quando é leitura real
+- Botão para o Ultimate Software V2 oficial. Firmware, perfis,
+  remapeamento e macros ficam lá; o Perin não grava firmware nem
+  configuração no controle nesta fase
+
 ## No Windows
 
 - Fecha para a bandeja de verdade e volta com um clique. Ícone
@@ -95,8 +122,11 @@ segue a documentação aberta da família do aparelho. O Perin
 implementa esses fatos de forma independente, só com comandos
 documentados, leitura primeiro e confirmação por leitura de volta.
 
-Projeto independente, sem ligação com a Darmoshark nem com a
-Attack Shark. Licença MIT.
+O modo D do Pro 3 segue o mapa de report documentado pelo SDL,
+lido de forma passiva, sem o feature report de modo aprimorado e
+sem ativar a telemetria do receptor. Projeto independente, sem
+ligação com a Darmoshark, com a Attack Shark nem com a 8BitDo.
+Licença MIT.
 
 ## Compilar
 
@@ -113,6 +143,19 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.2.0
+
+8BitDo Pro 3, fase 1 só leitura: reconhecimento ao vivo pelo
+receptor 2,4 GHz em XInput e pelo cabo em modo D, bateria real
+no modo D e nível grosseiro do XInput pelo receptor sem
+percentual inventado, dock sem previsão ou previsão aprendida
+sem dock com histórico próprio, teste ao vivo com X para fechar,
+vibração de teste pelo receptor, bandeja do controle e botão
+para o Ultimate Software V2 oficial. Diagnóstico com a
+enumeração do controle e aviso de cópia aparecendo com qualquer
+aparelho escolhido. Prévia navegável da tela completa em
+previa/previa-pro3.html, para aprovação antes do redesenho.
 
 ## Versão 2.1.2
 

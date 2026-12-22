@@ -1,8 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 //! Perin: configurador leve e aberto para periféricos no PC,
-//! mouse Darmoshark M3, teclado Attack Shark K86 e, em breve, o
-//! controle 8BitDo Pro 3. Sem conta, sem nuvem, tudo fica no
+//! mouse Darmoshark M3, teclado Attack Shark K86 e controle
+//! 8BitDo Pro 3 em fase 1, só leitura segura. Sem conta, sem
+//! nuvem, tudo fica no
 //! aparelho. Interface GPUI idêntica à prévia aprovada do K86
 //! (previa/previa-k86.html): menu lateral inteligente por
 //! aparelho, cartões em grade, janela fixa sem maximizar nem
@@ -15,12 +16,14 @@
 //! do Perin ainda não existe, e a atualização tentando primeiro
 //! o repositório novo e depois o antigo.
 
+mod controller;
 mod device;
 mod i18n;
 use i18n::{apply_preference, t, tf};
 mod k86;
 mod protocol;
 
+use controller::{CoarseBattery, ControllerState, Transport as CtrlTransport};
 use device::{Command, Connection, MouseState};
 use gpui::{
     div, ease_out_quint, linear_color_stop, linear_gradient, prelude::*, px, relative, rgb, size,
@@ -44,6 +47,9 @@ const APP_ID: &str = "HarleyNascimento.Perin";
 /// Página oficial de downloads da Darmoshark para o M3, para
 /// firmware só pelo programa oficial, sem gravar com chute.
 const DARMOSHARK_DOWNLOADS: &str = "https://www.darmoshark.cn/qudongxiazai/45.html";
+/// Ultimate Software V2 oficial da 8BitDo: firmware, perfis e
+/// remapeamento do Pro 3 só por lá nesta fase, sem gravar com chute.
+const ULTIMATE_SOFTWARE_V2: &str = "https://app.8bitdo.com/Ultimate-Software-V2";
 
 // Paleta verde-água e grafite da prévia aprovada.
 const FUNDO: u32 = 0x071018;
@@ -411,6 +417,16 @@ struct Perin {
     kb_imagem: Option<EnvioImagem>,
     kb_debounce_dirty: bool,
     kb_debounce_ms: u8,
+    /// Controle 8BitDo Pro 3, fase 1 só leitura: estado vindo da
+    /// thread de presença, histórico próprio de bateria real e
+    /// teste ao vivo que fecha pelo X.
+    ctrl_cmd_tx: Sender<controller::Command>,
+    ctrl_rx: Receiver<ControllerState>,
+    ctrl: ControllerState,
+    ctrl_battery_history: Vec<(u64, u8, bool)>,
+    ctrl_low_battery_warned: bool,
+    ctrl_test_open: bool,
+    ctrl_rumble_until: Option<Instant>,
     autostart_status: String,
     #[cfg(windows)]
     tray_slots: Vec<TraySlot>,
@@ -422,6 +438,7 @@ impl Perin {
         let _ = cmd_tx.send(Command::Refresh);
         let (kb_cmd_tx, kb_rep_rx) = k86::spawn();
         let kb_battery_rx = k86::spawn_battery();
+        let (ctrl_cmd_tx, ctrl_rx) = controller::spawn();
         let _ = kb_cmd_tx.send(k86::Command::Refresh);
         // Captura de macro pelo teclado do PC, só enquanto a
         // gravação está ligada na tela de macros do K86.
@@ -533,6 +550,13 @@ impl Perin {
             kb_imagem: None,
             kb_debounce_dirty: false,
             kb_debounce_ms: 0,
+            ctrl_cmd_tx,
+            ctrl_rx,
+            ctrl: ControllerState::default(),
+            ctrl_battery_history: load_battery_history("battery-history-pro3.json"),
+            ctrl_low_battery_warned: false,
+            ctrl_test_open: true,
+            ctrl_rumble_until: None,
             autostart_status,
             #[cfg(windows)]
             tray_slots: Vec::new(),
@@ -540,6 +564,12 @@ impl Perin {
     }
 
     fn go(&mut self, page: Page) {
+        // Sair da tela do controle para a vibração de teste na
+        // hora, sem depender do prazo automático da thread.
+        if page != Page::Controle && self.ctrl_rumble_until.is_some() {
+            self.ctrl_rumble_until = None;
+            let _ = self.ctrl_cmd_tx.send(controller::Command::RumbleStop);
+        }
         if page != Page::Ajustes {
             self.device = page.device();
         }
@@ -547,6 +577,9 @@ impl Perin {
             self.page = page;
             self.page_seq += 1;
             self.scroll.set_offset(Point::new(px(0.0), px(0.0)));
+        }
+        if page == Page::Controle {
+            let _ = self.ctrl_cmd_tx.send(controller::Command::Refresh);
         }
         if self.device == Device::Keyboard
             && self.kb_last_refresh.elapsed() > Duration::from_secs(5)
@@ -777,6 +810,37 @@ impl Perin {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
         }
+        while let Ok(estado) = self.ctrl_rx.try_recv() {
+            self.ctrl = estado;
+            // Histórico só com percentual real do modo D, nunca
+            // com o nível grosseiro do XInput virando número.
+            if let Some(b) = self.ctrl.battery {
+                record_ctrl_battery(self, b);
+                if self.settings.low_battery_alert && !self.ctrl.charging {
+                    let limite = self.settings.low_battery_threshold.max(5);
+                    if b < limite && !self.ctrl_low_battery_warned {
+                        self.ctrl_low_battery_warned = true;
+                        notify_low_battery(&tf(
+                            "Bateria do 8BitDo Pro 3 em {}%. Hora de carregar.",
+                            &[&b.to_string()],
+                        ));
+                    } else if b >= limite + 5 {
+                        self.ctrl_low_battery_warned = false;
+                    }
+                }
+            }
+            if !self.ctrl.connected {
+                self.ctrl_rumble_until = None;
+            }
+        }
+        if self
+            .ctrl_rumble_until
+            .map(|ate| Instant::now() >= ate)
+            .unwrap_or(false)
+        {
+            self.ctrl_rumble_until = None;
+            let _ = self.ctrl_cmd_tx.send(controller::Command::RumbleStop);
+        }
         // Progresso do envio de imagem: drena o canal e mostra
         // o percentual mais novo, sem travar a interface.
         if let Some(envio) = &mut self.kb_imagem {
@@ -970,6 +1034,91 @@ impl Perin {
             battery,
             0.50,
         )
+    }
+
+    /// Transporte do controle em texto curto, para menu, pílula,
+    /// tela e bandeja dizerem a mesma coisa.
+    fn ctrl_transport_label(&self) -> &'static str {
+        match self.ctrl.transport {
+            CtrlTransport::CaboD => t("cabo USB, modo D"),
+            CtrlTransport::BluetoothD => t("Bluetooth, modo D"),
+            CtrlTransport::ModoD => t("modo D"),
+            CtrlTransport::Receptor => t("receptor 2,4 GHz, XInput"),
+            CtrlTransport::ReceptorOcioso => t("receptor ocioso"),
+            CtrlTransport::SoTelemetria => t("só telemetria enumerada"),
+            CtrlTransport::None => t("sem ligação"),
+        }
+    }
+
+    fn ctrl_coarse_label(&self) -> Option<&'static str> {
+        match self.ctrl.coarse_battery {
+            Some(CoarseBattery::Vazia) => Some(t("bateria vazia, pelo XInput")),
+            Some(CoarseBattery::Baixa) => Some(t("bateria baixa, pelo XInput")),
+            Some(CoarseBattery::Media) => Some(t("bateria média, pelo XInput")),
+            Some(CoarseBattery::Cheia) => Some(t("bateria cheia, pelo XInput")),
+            Some(CoarseBattery::ComFio) => Some(t("com fio, pelo XInput")),
+            Some(CoarseBattery::Desconhecida) => Some(t("bateria sem nível, pelo XInput")),
+            None => None,
+        }
+    }
+
+    /// Previsão do controle: com dock não há previsão, só
+    /// percentual e carregando; sem dock, previsão aprendida do
+    /// histórico próprio, com reserva oficial de cerca de 20 h
+    /// rotulada aprendendo enquanto não há uso observado.
+    fn ctrl_forecast(&self, battery: u8) -> String {
+        if self.settings.controller_use_dock {
+            return t("com dock, sem previsão").into();
+        }
+        if !self.settings.battery_forecast_enabled {
+            return t("previsão desligada nos Ajustes").into();
+        }
+        battery_forecast(
+            &self.ctrl_battery_history,
+            self.ctrl.charging,
+            battery,
+            0.20,
+        )
+    }
+
+    fn ctrl_battery_text(&self) -> String {
+        match self.ctrl.battery {
+            Some(b) if self.ctrl.charging && b >= 100 => t("carga completa").into(),
+            Some(b) if self.ctrl.charging => tf(
+                "carregando · {}% · {}",
+                &[&b.to_string(), &self.ctrl_forecast(b)],
+            ),
+            Some(b) => tf("{}% · {}", &[&b.to_string(), &self.ctrl_forecast(b)]),
+            None => match self.ctrl_coarse_label() {
+                Some(nivel) => nivel.into(),
+                None if self.ctrl.connected => t("sem leitura de bateria agora").into(),
+                None => t("sem leitura").into(),
+            },
+        }
+    }
+
+    fn ctrl_menu_sub(&self) -> String {
+        if self.ctrl.connected {
+            match self.ctrl.battery {
+                Some(b) if self.ctrl.charging => tf(
+                    "Controle · {} · carregando · {}%",
+                    &[self.ctrl_transport_label(), &b.to_string()],
+                ),
+                Some(b) => tf(
+                    "Controle · {} · {}%",
+                    &[self.ctrl_transport_label(), &b.to_string()],
+                ),
+                None => tf("Controle · {}", &[self.ctrl_transport_label()]),
+            }
+        } else if self.ctrl.transport == CtrlTransport::ReceptorOcioso {
+            t("Controle · receptor ocioso, dormindo ou no dock").into()
+        } else if self.ctrl.transport == CtrlTransport::Receptor {
+            t("Controle · receptor ligado, controle dormindo").into()
+        } else if self.ctrl.transport == CtrlTransport::SoTelemetria {
+            t("Controle · só telemetria enumerada").into()
+        } else {
+            t("Controle · sem ligação").into()
+        }
     }
 
     fn profile_index(&self) -> usize {
@@ -1509,7 +1658,19 @@ impl Render for Perin {
                     (t("Teclado não encontrado"), false)
                 }
             }
-            Device::Controller => (t("Controle · em breve"), false),
+            Device::Controller => {
+                if self.ctrl.connected && self.ctrl.charging {
+                    (t("Carregando"), true)
+                } else if self.ctrl.connected {
+                    (self.ctrl_transport_label(), true)
+                } else if self.ctrl.transport == CtrlTransport::ReceptorOcioso {
+                    (t("Receptor ocioso"), false)
+                } else if self.ctrl.transport == CtrlTransport::Receptor {
+                    (t("Receptor ligado, controle dormindo"), false)
+                } else {
+                    (t("Controle não encontrado"), false)
+                }
+            }
         };
         let (titulo, subtitulo): (String, String) = match page {
             Page::Inicio => (
@@ -1529,7 +1690,11 @@ impl Render for Perin {
             Page::KbMacros => (t("Macros").into(), String::new()),
             Page::KbTela => (t("Tela TFT").into(), String::new()),
             Page::Ajustes => (t("Ajustes").into(), String::new()),
-            Page::Controle => ("8BitDo Pro 3".into(), String::new()),
+            Page::Controle => (
+                "8BitDo Pro 3".into(),
+                t("Fase 1, só leitura: conexão, bateria e teste ao vivo. Firmware e perfis só pelo programa oficial.")
+                    .into(),
+            ),
         };
 
         let conteudo = match page {
@@ -1928,8 +2093,8 @@ impl Perin {
                     ))
                     .child(aparelho(
                         "8BitDo Pro 3",
-                        t("Controle · em breve").into(),
-                        false,
+                        self.ctrl_menu_sub(),
+                        self.ctrl.connected,
                         Device::Controller,
                         cx,
                     )),
@@ -4910,7 +5075,7 @@ impl Perin {
         for (indice, (valor, rotulo, sub)) in [
             ("mouse", "Mouse", "Darmoshark M3"),
             ("keyboard", "Teclado", "Attack Shark K86"),
-            ("controller", "Controle", "8BitDo Pro 3 · em breve"),
+            ("controller", "Controle", "8BitDo Pro 3"),
         ]
         .into_iter()
         .enumerate()
@@ -5279,17 +5444,25 @@ impl Perin {
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ = clip.set_text(format!(
-                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}",
+                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}\n\n{}",
                                                 app.mouse.connection,
                                                 app.mouse.cable_present,
                                                 app.mouse.receiver_present,
                                                 app.mouse.diagnostic,
                                                 app.kb.transport,
                                                 app.kb.diagnostic,
+                                                app.ctrl.diagnostic,
                                                 diagnostico_janelas()
                                             ));
+                                            // Aviso geral, sem dono: o
+                                            // diagnóstico fica nos
+                                            // Ajustes compartilhados e
+                                            // precisa aparecer com
+                                            // qualquer aparelho
+                                            // escolhido, não só com o
+                                            // teclado.
                                             app.notice =
-                                                Some((Some(Device::Keyboard), true, t("Diagnóstico copiado.").into()));
+                                                Some((None, true, t("Diagnóstico copiado.").into()));
                                         }
                                         cx.notify();
                                     }),
@@ -5351,14 +5524,237 @@ impl Perin {
             ))
     }
 
+    /// Cartão do programa oficial: firmware, perfis e
+    /// remapeamento do Pro 3 só pelo Ultimate Software V2 nesta
+    /// fase, com botão que abre a página oficial.
+    fn cartao_oficial_controle(&self) -> gpui::Div {
+        cartao()
+            .p(px(18.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(titulo_cartao(t("Programa oficial")))
+            .child(texto(
+                t("Firmware, perfis, remapeamento e macros do Pro 3 ficam no Ultimate Software V2 oficial. O Perin não grava firmware nem configuração no controle nesta fase."),
+                12.5,
+                SUAVE,
+            ))
+            .child(
+                div().flex().flex_wrap().gap(px(8.0)).child(
+                    botao(t("Abrir o Ultimate Software V2"), false)
+                        .id("ultimate-software-v2")
+                        .on_click(|_, _, _| open_url(ULTIMATE_SOFTWARE_V2)),
+                ),
+            )
+    }
+
+    /// Teste ao vivo simples na tela atual: botões acendem,
+    /// analógicos e gatilhos com valor e barra. Painel com X
+    /// visível para fechar, regra de todo painel sobreposto, e
+    /// botão para abrir de novo. Vibração de teste só pelo
+    /// receptor XInput, a pedido, com parada automática; no modo
+    /// D ela entra depois da prova no aparelho real.
+    fn cartao_teste_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let pad = self.ctrl.pad.unwrap_or_default();
+        let mut botoes = linha_chips();
+        for (indice, (bit, nome)) in controller::BUTTONS.iter().enumerate() {
+            botoes = botoes.child(chip(*nome, pad.pressed(*bit)).id(("teste-botao", indice)));
+        }
+        let direcional = match pad.hat {
+            0 => "↑",
+            1 => "↗",
+            2 => "→",
+            3 => "↘",
+            4 => "↓",
+            5 => "↙",
+            6 => "←",
+            7 => "↖",
+            _ => "·",
+        };
+        let eixo = |rotulo: &'static str, valor: i16| {
+            let percentual = (valor as f32 / 327.67).round() as i32;
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .w_full()
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(texto(rotulo, 12.5, SUAVE))
+                        .child(texto_forte(format!("{percentual}%"), 12.5, TEXTO)),
+                )
+                .child(barra_rel((valor as f32 + 32768.0) / 65535.0, 7.0))
+        };
+        let gatilho = |rotulo: &'static str, valor: u8| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .w_full()
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(texto(rotulo, 12.5, SUAVE))
+                        .child(texto_forte(format!("{valor}"), 12.5, TEXTO)),
+                )
+                .child(barra_rel(valor as f32 / 255.0, 7.0))
+        };
+        let pelo_receptor = self.ctrl.transport == CtrlTransport::Receptor;
+        cartao()
+            .p(px(18.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(titulo_cartao(t("Teste ao vivo")))
+                            .child(texto(
+                                t("Aperte os botões e mova analógicos e gatilhos. Só leitura, nada é gravado no controle."),
+                                12.5,
+                                SUAVE,
+                            )),
+                    )
+                    .child(
+                        botao("×", false)
+                            .id("fechar-teste-controle")
+                            .tooltip(|_window, cx| {
+                                cx.new(|_| Dica(t("Fechar").into())).into()
+                            })
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.ctrl_test_open = false;
+                                app.ctrl_rumble_until = None;
+                                let _ = app
+                                    .ctrl_cmd_tx
+                                    .send(controller::Command::RumbleStop);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(botoes)
+            .child(grade2(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.0))
+                    .w_full()
+                    .child(item_linha(t("Direcional"), direcional))
+                    .child(eixo(t("Analógico esquerdo, horizontal"), pad.lx))
+                    .child(eixo(t("Analógico esquerdo, vertical"), pad.ly)),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(9.0))
+                    .w_full()
+                    .child(gatilho("L2", pad.l2))
+                    .child(gatilho("R2", pad.r2))
+                    .child(eixo(t("Analógico direito, horizontal"), pad.rx))
+                    .child(eixo(t("Analógico direito, vertical"), pad.ry)),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .children(pelo_receptor.then(|| {
+                        botao(t("Testar vibração"), true)
+                            .id("testar-vibracao")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let _ = app
+                                    .ctrl_cmd_tx
+                                    .send(controller::Command::RumbleStart);
+                                app.ctrl_rumble_until =
+                                    Some(Instant::now() + Duration::from_millis(800));
+                                app.notice = Some((
+                                    Some(Device::Controller),
+                                    true,
+                                    t("Vibrando por menos de um segundo.").into(),
+                                ));
+                                cx.notify();
+                            }))
+                    }))
+                    .children((!pelo_receptor).then(|| {
+                        texto(
+                            t("Vibração de teste pelo receptor 2,4 GHz. No modo D ela entra depois da prova no aparelho real."),
+                            12.5,
+                            SUAVE,
+                        )
+                    })),
+            )
+    }
+
     fn tela_controle(&self, cx: &mut Context<Self>) -> gpui::Div {
-        div()
+        let conectado = self.ctrl.connected;
+        let estado_texto = if conectado && self.ctrl.charging {
+            t("Carregando")
+        } else if conectado {
+            t("Conectado")
+        } else if self.ctrl.transport == CtrlTransport::ReceptorOcioso {
+            t("Dormindo ou no dock")
+        } else if self.ctrl.transport == CtrlTransport::Receptor {
+            t("Receptor ligado, controle dormindo")
+        } else if self.ctrl.transport == CtrlTransport::SoTelemetria {
+            t("Só telemetria enumerada")
+        } else {
+            t("Não encontrado")
+        };
+        let bateria_grande = match self.ctrl.battery {
+            Some(b) => format!("{b}%"),
+            None => "--".into(),
+        };
+        let modo_texto = match self.ctrl.transport {
+            CtrlTransport::CaboD => t("D, DInput pelo cabo"),
+            CtrlTransport::BluetoothD => t("D, DInput por Bluetooth"),
+            CtrlTransport::ModoD => t("D, DInput"),
+            CtrlTransport::Receptor => t("X, XInput pelo receptor"),
+            CtrlTransport::ReceptorOcioso => t("receptor ocioso"),
+            CtrlTransport::SoTelemetria => t("telemetria, sem ativar"),
+            CtrlTransport::None => t("sem leitura"),
+        };
+        let produto = if self.ctrl.product.is_empty() {
+            t("sem leitura").into()
+        } else {
+            self.ctrl.product.clone()
+        };
+        let indice_xinput = match self.ctrl.xinput_index {
+            Some(indice) => format!("{}", indice + 1),
+            None => t("sem leitura").into(),
+        };
+        let ultima_leitura = if self.ctrl.last_read_secs > 0 {
+            tf(
+                "última leitura às {}",
+                &[&hora_local(self.ctrl.last_read_secs)],
+            )
+        } else {
+            t("sem leitura de bateria ainda").into()
+        };
+
+        let bateria_fracao = self.ctrl.battery.unwrap_or(0) as f32 / 100.0;
+        let bateria_texto_hero = self.ctrl_battery_text();
+        let mut tela = div()
             .flex()
             .flex_col()
             .gap(px(14.0))
             .w_full()
             .child(
-                div().with_animation("controle", entrada(850), |el, delta| {
+                div().with_animation("controle", entrada(850), move |el, delta| {
                     el.relative()
                         .top(px((1.0 - delta) * 22.0))
                         .opacity(delta)
@@ -5368,22 +5764,76 @@ impl Perin {
                                 .flex()
                                 .flex_col()
                                 .gap(px(10.0))
-                                .child(texto_forte("8BitDo Pro 3", 26.0, TEXTO))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .justify_between()
+                                        .items_center()
+                                        .gap(px(12.0))
+                                        .child(texto_forte("8BitDo Pro 3", 26.0, TEXTO))
+                                        .child(chip(estado_texto, conectado)),
+                                )
                                 .child(texto(
-                                    t("Próximo módulo do Perin. Primeiro mapeamos o protocolo com evidência e teste no seu controle, depois a tela entra com prévia aprovada. Nada de comando chutado."),
+                                    t("Leitura segura nesta fase: conexão, modo, bateria e teste ao vivo, sem gravar nada no controle."),
                                     13.5,
                                     SUAVE,
                                 ))
-                                .child(barra_rel(0.12 * delta, 7.0))
-                                .child(texto(
-                                    t("mapeamento do protocolo: em breve"),
-                                    12.0,
-                                    SUAVE,
-                                )),
+                                .child(barra_rel(bateria_fracao * delta, 7.0))
+                                .child(texto(bateria_texto_hero.clone(), 12.5, SUAVE)),
                         )
                 }),
             )
-            .child(self.cartao_dock(cx))
+            .child(grade2(
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(t("Conexão e modo")))
+                    .child(item_linha(t("Conexão"), self.ctrl_transport_label()))
+                    .child(item_linha(t("Modo"), modo_texto))
+                    .child(item_linha(t("Aparelho enumerado"), produto))
+                    .child(item_linha(t("Índice XInput"), indice_xinput)),
+                cartao()
+                    .p(px(17.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(11.0))
+                    .child(titulo_cartao(t("Bateria")))
+                    .child(texto_forte(bateria_grande, 38.0, TEXTO))
+                    .child(barra_rel(
+                        self.ctrl.battery.unwrap_or(0) as f32 / 100.0,
+                        9.0,
+                    ))
+                    .child(texto(self.ctrl_battery_text(), 12.5, SUAVE))
+                    .child(texto(ultima_leitura, 12.0, SUAVE))
+                    .child(texto(
+                        t("Bateria oficial de 1000 mAh, cerca de 20 h de uso e 4 h de carga. Percentual real só no modo D; pelo receptor o nível é o grosseiro do XInput, sem percentual inventado."),
+                        12.0,
+                        SUAVE,
+                    )),
+            ));
+        if conectado && self.ctrl_test_open {
+            tela = tela.child(self.cartao_teste_controle(cx));
+        } else if conectado {
+            tela = tela.child(
+                div().flex().flex_wrap().gap(px(8.0)).child(
+                    botao(t("Abrir teste ao vivo"), false)
+                        .id("abrir-teste-controle")
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.ctrl_test_open = true;
+                            cx.notify();
+                        })),
+                ),
+            );
+        } else {
+            tela = tela.child(nota(t(
+                "Não achei o Pro 3. No Windows, use o receptor 2,4 GHz com a chave em X ou o cabo com a chave em D. A chave S é para Switch e Bluetooth no Windows não é caminho oficial do manual. Se ele estiver no dock, tire do dock ou aperte um botão para acordar.",
+            )));
+        }
+        tela.child(self.cartao_dock(cx))
+            .child(self.cartao_oficial_controle())
     }
 }
 
@@ -6570,16 +7020,36 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
             None => t("Perin · Attack Shark K86 · sem ligação").into(),
         },
     };
+    // Controle com dados reais: percentual só o real do modo D,
+    // sem leitura o ícone mostra traços, com dock sem previsão e
+    // sem dock previsão aprendida do histórico próprio. Pelo
+    // receptor o tooltip leva o nível grosseiro do XInput, sem
+    // percentual inventado.
     let controle = TrayInfo {
         app: false,
         device: Device::Controller,
-        battery: None,
-        charging: false,
-        connected: false,
-        tooltip: if app.settings.controller_use_dock {
-            t("Perin · 8BitDo Pro 3 · em breve · com dock, sem previsão").into()
-        } else {
-            t("Perin · 8BitDo Pro 3 · em breve").into()
+        battery: app.ctrl.battery,
+        charging: app.ctrl.charging,
+        connected: app.ctrl.connected,
+        tooltip: match app.ctrl.battery {
+            Some(b) => tf(
+                "Perin · 8BitDo Pro 3 · {} · {}% · {}",
+                &[
+                    app.ctrl_transport_label(),
+                    &b.to_string(),
+                    &app.ctrl_forecast(b),
+                ],
+            ),
+            None => match app.ctrl_coarse_label() {
+                Some(nivel) => tf(
+                    "Perin · 8BitDo Pro 3 · {} · {}",
+                    &[app.ctrl_transport_label(), nivel],
+                ),
+                None => tf(
+                    "Perin · 8BitDo Pro 3 · {} · sem leitura de bateria",
+                    &[app.ctrl_transport_label()],
+                ),
+            },
         },
     };
     let escolhidos = app.settings.tray_devices();
@@ -6601,10 +7071,11 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     {
         infos.push(teclado);
     }
-    // Controle entra quando o módulo dele existir e ele estiver
-    // conectado; o interruptor dele já fica salvo. O ícone do
-    // app acima já garante saída mesmo sem nenhuma bateria.
-    let _ = controle;
+    // Controle entra quando escolhido nos Ajustes e conectado,
+    // igual aos outros aparelhos.
+    if escolhidos.iter().any(|d| d == "controller") && controle.connected {
+        infos.push(controle);
+    }
     infos
 }
 
@@ -7553,6 +8024,48 @@ fn record_kb_battery(st: &mut Perin, b: u8) {
     }
     if let Ok(text) = serde_json::to_string(&st.kb_battery_history) {
         let path = battery_history_path("battery-history-k86.json");
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Amostra nova de bateria vale registrar: percentual ou marca
+/// de carga diferentes da última, ou meia hora desde ela. Função
+/// pura, mesma regra dos outros aparelhos.
+fn amostra_bateria_vale(
+    historico: &[(u64, u8, bool)],
+    agora: u64,
+    nivel: u8,
+    carregando: bool,
+) -> bool {
+    match historico.last() {
+        Some((t, ultimo, ultima_marca)) => {
+            *ultimo != nivel || *ultima_marca != carregando || agora.saturating_sub(*t) >= 1800
+        }
+        None => true,
+    }
+}
+
+/// Amostra da bateria real do controle no histórico próprio
+/// battery-history-pro3.json, para a previsão aprendida sem dock.
+/// Só percentual real do modo D entra, chamado só com leitura.
+fn record_ctrl_battery(st: &mut Perin, b: u8) {
+    let carregando = st.ctrl.charging;
+    let now = now_secs();
+    if !amostra_bateria_vale(&st.ctrl_battery_history, now, b, carregando) {
+        return;
+    }
+    st.ctrl_battery_history.push((now, b, carregando));
+    let cutoff = now.saturating_sub(60 * 24 * 3600);
+    st.ctrl_battery_history.retain(|(t, _, _)| *t >= cutoff);
+    if st.ctrl_battery_history.len() > 4000 {
+        let excess = st.ctrl_battery_history.len() - 4000;
+        st.ctrl_battery_history.drain(..excess);
+    }
+    if let Ok(text) = serde_json::to_string(&st.ctrl_battery_history) {
+        let path = battery_history_path("battery-history-pro3.json");
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -8832,6 +9345,16 @@ mod tests {
         assert!(!kb_carregando(false, Some(80)));
         assert!(!kb_carregando(false, Some(100)));
         assert!(!kb_carregando(false, None));
+    }
+
+    #[test]
+    fn amostra_de_bateria_do_controle_sem_repetir() {
+        let historico = vec![(1000, 72, false)];
+        assert!(!amostra_bateria_vale(&historico, 1100, 72, false));
+        assert!(amostra_bateria_vale(&historico, 1100, 71, false));
+        assert!(amostra_bateria_vale(&historico, 1100, 72, true));
+        assert!(amostra_bateria_vale(&historico, 2800, 72, false));
+        assert!(amostra_bateria_vale(&[], 0, 50, false));
     }
 
     #[test]
