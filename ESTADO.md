@@ -1063,3 +1063,64 @@ Sem renderizador do app aqui, a conferência visual foi
 geométrica contra a prévia, medida por medida. Falta o teste
 real dele: controle no dock mostrando carregando, tirando do
 dock voltando ao receptor, cores na tela e menu sem quebra.
+
+## 2.4.0 Logitech HID++ catalogado, não testado (2026-12-22)
+
+Depois do push da 2.3.1, commit 6adbe223, suporte Logitech em
+src/logitech.rs autocontido no modelo do Pro 3: classify pura
+testada, thread de sonda com troca de transporte confirmada por
+duas observações, pânico contido e diagnóstico sem serial e sem
+caminho HID. VID 046D, coleção HID++ FF00 usos 1 e 2 e candidato
+FF43 uso 0202 no Bluetooth de modelos recentes, reports 0x10 de
+7 bytes e 0x11 de 20 bytes, índice FF direto e 1 a 6 atrás de
+receptor. Receptores Unifying C52B e C532, Bolt C548,
+Lightspeed C539, C547, C54D e C541, Nano C52F e C534, e fallback
+não catalogado pelo nome do produto no mesmo caminho. Coleção
+comum de mouse, teclado e mídia nunca é aberta.
+
+Descoberta por capacidades: ping do root 0x0000 com marca,
+feature set 0x0001 até 64 features, nome e tipo pela 0x0005,
+firmware pela 0x0003 até 4 entidades sem ler serial, bateria
+0x1004 com percentual só quando declarado e nível grosseiro
+rotulado, bateria clássica 0x1000, DPI 0x2201 com lista, passo e
+atual e 0x2202 só leitura conservadora, taxa 0x8060 em
+milissegundos e 0x8061 por máscara só leitura, botões 0x1B04
+listados até 32 sem remapear, iluminação só como feature
+declarada sem gravar efeito. Escrita só experimental reversível
+em DPI e taxa clássicos, só valor da lista declarada, com
+leitura de volta e aviso traduzido uma vez por sequência.
+Leitura leve de bateria, DPI e taxa a cada 15 segundos e sonda
+completa quando não conectado, porque aparelho pode acordar sem
+mudar a enumeração.
+
+Interface: Device::Logitech e Page::Logitech, cartão no menu com
+nome real do modelo e subtítulo por tipo, transporte e bateria,
+tela com desenho fiel por família, mouse com botões divididos,
+roda e laterais, teclado largo com fileiras e espaço, receptor
+dongle com plugue e LED, outro tipo rotulado pelo tipo
+declarado, painel com modelo, tipo, conexão, protocolo,
+firmware, USB e bateria, cartões de DPI, taxa, botões e
+capacidades, chips graváveis só quando clássico com lista,
+bandeja com glifo por família e interruptor próprio nos
+Ajustes, histórico battery-history-logitech.json e previsão
+aprendida só com percentual real, diagnóstico copiável sem
+serial, três idiomas com paridade e prévia
+previa/previa-logitech.html com os três estados. Config antiga
+com modo todas ganha o Logitech na migração; lista explícita
+antiga mantém a escolha e o interruptor novo aparece nos
+Ajustes. Honestidade em tela, README e aqui: catalogado, não
+testado, ele não tem Logitech. Teste real que falta: conectar
+mouse ou teclado Logitech por receptor, cabo e Bluetooth,
+conferir nome, tipo, bateria, DPI, taxa, botões e a escrita
+experimental clássica com leitura de volta.
+
+Verde local da 2.4.0 na máquina do assistente, sem compilar no
+PC dele: fmt --check, clippy rigoroso no alvo Windows com
+-D warnings sem aviso do código do Perin, testes compilando no
+alvo Windows, lógica pura executada em harness com 5 testes do
+Logitech, 6 do controle e paridade dos três idiomas, build
+release Windows Perin.exe 16.293.888 bytes com a versão 2.4.0
+dentro, importações só de bibliotecas do próprio Windows,
+instalador NSIS e zip Perin-2.4.0.zip SHA-256
+fbd0d64a878c836daa2791e673f5e3af336e0ca0c462467222036cb76119c8b1.
+Sem aparelho Logitech aqui, nada disso é teste em hardware.

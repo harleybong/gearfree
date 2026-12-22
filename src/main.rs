@@ -1,8 +1,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 //! Perin: configurador leve e aberto para periféricos no PC,
-//! mouse Darmoshark M3, teclado Attack Shark K86 e controle
-//! 8BitDo Pro 3 em fase 1, só leitura segura. Sem conta, sem
+//! mouse Darmoshark M3, teclado Attack Shark K86, controle
+//! 8BitDo Pro 3 em fase 1 só leitura e Logitech HID++ por
+//! descoberta de capacidades, catalogado e não testado em
+//! aparelho real. Sem conta, sem
 //! nuvem, tudo fica no
 //! aparelho. Interface GPUI idêntica à prévia aprovada do K86
 //! (previa/previa-k86.html): menu lateral inteligente por
@@ -21,6 +23,7 @@ mod device;
 mod i18n;
 use i18n::{apply_preference, t, tf};
 mod k86;
+mod logitech;
 mod protocol;
 
 use controller::{CoarseBattery, ControllerState, Transport as CtrlTransport};
@@ -31,6 +34,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use k86::{K86State, Lighting, MacroEvent};
+use logitech::{LogitechState, Transport as LogiTransport};
 use protocol::{DPI_LEVELS, RATES_HZ};
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::{Receiver, Sender};
@@ -83,6 +87,7 @@ enum Device {
     Mouse,
     Keyboard,
     Controller,
+    Logitech,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,6 +104,7 @@ enum Page {
     KbTela,
     Ajustes,
     Controle,
+    Logitech,
 }
 
 impl Page {
@@ -112,6 +118,7 @@ impl Page {
             | Page::KbMacros
             | Page::KbTela => Device::Keyboard,
             Page::Controle => Device::Controller,
+            Page::Logitech => Device::Logitech,
             // Ajustes é compartilhado e segue o aparelho escolhido.
             Page::Ajustes => Device::Mouse,
         }
@@ -251,7 +258,12 @@ impl Settings {
                 if let Ok(mut settings) = serde_json::from_str::<Settings>(&texto) {
                     if settings.tray_devices.is_none() {
                         settings.tray_devices = Some(if settings.tray_battery_mode == "all" {
-                            vec!["mouse".into(), "keyboard".into(), "controller".into()]
+                            vec![
+                                "mouse".into(),
+                                "keyboard".into(),
+                                "controller".into(),
+                                "logitech".into(),
+                            ]
                         } else {
                             vec![settings.tray_device.clone()]
                         });
@@ -278,9 +290,14 @@ impl Settings {
 
     /// Aparelhos escolhidos para a bandeja, já migrados.
     fn tray_devices(&self) -> Vec<String> {
-        self.tray_devices
-            .clone()
-            .unwrap_or_else(|| vec!["mouse".into(), "keyboard".into(), "controller".into()])
+        self.tray_devices.clone().unwrap_or_else(|| {
+            vec![
+                "mouse".into(),
+                "keyboard".into(),
+                "controller".into(),
+                "logitech".into(),
+            ]
+        })
     }
 
     fn save_or_notice(&self, notice: &mut Option<(Option<Device>, bool, String)>) {
@@ -436,6 +453,16 @@ struct Perin {
     ctrl_low_battery_warned: bool,
     ctrl_tab: CtrlTab,
     ctrl_rumble_until: Option<Instant>,
+    /// Logitech HID++ por descoberta de capacidades, catalogado
+    /// e não testado: estado da thread de sonda, histórico
+    /// próprio só com percentual real e aviso de escrita
+    /// experimental mostrado uma vez por sequência.
+    logi_cmd_tx: Sender<logitech::Command>,
+    logi_rx: Receiver<LogitechState>,
+    logi: LogitechState,
+    logi_battery_history: Vec<(u64, u8, bool)>,
+    logi_low_battery_warned: bool,
+    logi_notice_seq: u64,
     autostart_status: String,
     #[cfg(windows)]
     tray_slots: Vec<TraySlot>,
@@ -448,6 +475,7 @@ impl Perin {
         let (kb_cmd_tx, kb_rep_rx) = k86::spawn();
         let kb_battery_rx = k86::spawn_battery();
         let (ctrl_cmd_tx, ctrl_rx) = controller::spawn();
+        let (logi_cmd_tx, logi_rx) = logitech::spawn();
         let _ = kb_cmd_tx.send(k86::Command::Refresh);
         // Captura de macro pelo teclado do PC, só enquanto a
         // gravação está ligada na tela de macros do K86.
@@ -566,6 +594,12 @@ impl Perin {
             ctrl_low_battery_warned: false,
             ctrl_tab: CtrlTab::Controle,
             ctrl_rumble_until: None,
+            logi_cmd_tx,
+            logi_rx,
+            logi: LogitechState::default(),
+            logi_battery_history: load_battery_history("battery-history-logitech.json"),
+            logi_low_battery_warned: false,
+            logi_notice_seq: 0,
             autostart_status,
             #[cfg(windows)]
             tray_slots: Vec::new(),
@@ -590,6 +624,9 @@ impl Perin {
         if page == Page::Controle {
             let _ = self.ctrl_cmd_tx.send(controller::Command::Refresh);
         }
+        if page == Page::Logitech {
+            let _ = self.logi_cmd_tx.send(logitech::Command::Refresh);
+        }
         if self.device == Device::Keyboard
             && self.kb_last_refresh.elapsed() > Duration::from_secs(5)
         {
@@ -604,6 +641,7 @@ impl Perin {
             Device::Mouse => Page::Inicio,
             Device::Keyboard => Page::KbGeral,
             Device::Controller => Page::Controle,
+            Device::Logitech => Page::Logitech,
         };
         self.go(page);
         self.device = device;
@@ -840,6 +878,56 @@ impl Perin {
             }
             if !self.ctrl.connected {
                 self.ctrl_rumble_until = None;
+            }
+        }
+        while let Ok(estado) = self.logi_rx.try_recv() {
+            self.logi = estado;
+            // Histórico só com percentual real declarado, nunca
+            // com nível grosseiro virando número.
+            if let Some(b) = self.logi.battery_percent() {
+                record_logi_battery(self, b);
+                if self.settings.low_battery_alert && !self.logi.charging() {
+                    let limite = self.settings.low_battery_threshold.max(5);
+                    if b < limite && !self.logi_low_battery_warned {
+                        self.logi_low_battery_warned = true;
+                        notify_low_battery(&tf(
+                            "Bateria do {} em {}%. Hora de carregar.",
+                            &[self.logi.display_name(), &b.to_string()],
+                        ));
+                    } else if b >= limite + 5 {
+                        self.logi_low_battery_warned = false;
+                    }
+                }
+            }
+            // Aviso da escrita experimental uma vez por sequência,
+            // traduzido aqui, nunca repetido a cada sonda.
+            if self.logi.notice_seq != self.logi_notice_seq {
+                self.logi_notice_seq = self.logi.notice_seq;
+                if let Some(aviso) = self.logi.notice {
+                    let (ok, texto_aviso) = match aviso {
+                        logitech::Notice::DpiOk(v) => (
+                            true,
+                            tf("DPI gravado e conferido na leitura: {}", &[&v.to_string()]),
+                        ),
+                        logitech::Notice::DpiFail => (
+                            false,
+                            t("Não consegui gravar o DPI. Nada foi confirmado no aparelho.").into(),
+                        ),
+                        logitech::Notice::RateOk(v) => (
+                            true,
+                            tf(
+                                "Taxa gravada e conferida na leitura: {} Hz",
+                                &[&v.to_string()],
+                            ),
+                        ),
+                        logitech::Notice::RateFail => (
+                            false,
+                            t("Não consegui gravar a taxa. Nada foi confirmado no aparelho.")
+                                .into(),
+                        ),
+                    };
+                    self.notice = Some((Some(Device::Logitech), ok, texto_aviso));
+                }
             }
         }
         if self
@@ -1130,6 +1218,112 @@ impl Perin {
             t("Controle · só telemetria enumerada").into()
         } else {
             t("Controle · sem ligação").into()
+        }
+    }
+
+    /// Transporte Logitech em texto curto, para menu, pílula,
+    /// tela e bandeja dizerem a mesma coisa.
+    fn logi_transport_label(&self) -> String {
+        match self.logi.transport {
+            LogiTransport::Cable => t("cabo USB").into(),
+            LogiTransport::Bluetooth => t("Bluetooth").into(),
+            LogiTransport::Direct => t("ligação direta").into(),
+            LogiTransport::Receiver { family, slot } => tf(
+                "receptor {} · índice {}",
+                &[t(family.label()), &slot.to_string()],
+            ),
+            LogiTransport::ReceiverOnly { family } => {
+                tf("receptor {} sem aparelho", &[t(family.label())])
+            }
+            LogiTransport::None => t("sem ligação").into(),
+        }
+    }
+
+    fn logi_kind_label(&self) -> String {
+        match self.logi.kind {
+            logitech::Kind::Mouse => t("Mouse").into(),
+            logitech::Kind::Keyboard => t("Teclado").into(),
+            logitech::Kind::ReceiverOnly => t("Receptor").into(),
+            logitech::Kind::Other(tipo) => tf("Outro aparelho, tipo {}", &[&tipo.to_string()]),
+            logitech::Kind::Unknown => t("Aparelho Logitech").into(),
+        }
+    }
+
+    /// Previsão aprendida do Logitech, só com percentual real e
+    /// histórico próprio. Reserva rotulada aprendendo enquanto
+    /// não há uso observado, igual aos outros aparelhos.
+    fn logi_forecast(&self, battery: u8) -> String {
+        if !self.settings.battery_forecast_enabled {
+            return t("previsão desligada nos Ajustes").into();
+        }
+        battery_forecast(
+            &self.logi_battery_history,
+            self.logi.charging(),
+            battery,
+            0.50,
+        )
+    }
+
+    fn logi_battery_text(&self) -> String {
+        match self.logi.battery {
+            Some(bateria) => match bateria.percent {
+                Some(_) if bateria.charge == logitech::ChargeState::Cheia => {
+                    t("carga completa").into()
+                }
+                Some(b) if bateria.charging() => tf(
+                    "carregando · {}% · {}",
+                    &[&b.to_string(), &self.logi_forecast(b)],
+                ),
+                Some(b) => tf("{}% · {}", &[&b.to_string(), &self.logi_forecast(b)]),
+                None => match bateria.level {
+                    Some(logitech::BatteryLevel::Critico) => {
+                        t("nível crítico, sem percentual").into()
+                    }
+                    Some(logitech::BatteryLevel::Baixo) => t("nível baixo, sem percentual").into(),
+                    Some(logitech::BatteryLevel::Bom) => t("nível bom, sem percentual").into(),
+                    Some(logitech::BatteryLevel::Cheio) => t("nível cheio, sem percentual").into(),
+                    None if bateria.charging() => t("carregando, sem percentual").into(),
+                    None => t("sem percentual declarado").into(),
+                },
+            },
+            None if self.logi.connected => t("sem leitura de bateria agora").into(),
+            None => t("sem leitura").into(),
+        }
+    }
+
+    fn logi_menu_sub(&self) -> String {
+        if self.logi.connected {
+            match self.logi.battery_percent() {
+                Some(b) if self.logi.charging() => tf(
+                    "{} · {} · carregando · {}%",
+                    &[
+                        &self.logi_kind_label(),
+                        &self.logi_transport_label(),
+                        &b.to_string(),
+                    ],
+                ),
+                Some(b) => tf(
+                    "{} · {} · {}%",
+                    &[
+                        &self.logi_kind_label(),
+                        &self.logi_transport_label(),
+                        &b.to_string(),
+                    ],
+                ),
+                None => tf(
+                    "{} · {}",
+                    &[&self.logi_kind_label(), &self.logi_transport_label()],
+                ),
+            }
+        } else if matches!(self.logi.transport, LogiTransport::ReceiverOnly { .. }) {
+            tf(
+                "Receptor · {} · sem aparelho respondendo",
+                &[&self.logi_transport_label()],
+            )
+        } else if self.logi.present {
+            t("Logitech · enumerado, sem resposta HID++").into()
+        } else {
+            t("Logitech · sem ligação").into()
         }
     }
 
@@ -1713,6 +1907,26 @@ impl Render for Perin {
                     (t("Controle não encontrado"), false)
                 }
             }
+            Device::Logitech => {
+                if self.logi.connected && self.logi.charging() {
+                    (t("Carregando"), true)
+                } else if self.logi.connected {
+                    // Pílula é texto fixo traduzido; o transporte
+                    // detalhado vai no painel da tela.
+                    match self.logi.transport {
+                        LogiTransport::Cable => (t("Cabo USB ligado"), true),
+                        LogiTransport::Bluetooth => (t("Bluetooth ligado"), true),
+                        LogiTransport::Receiver { .. } => (t("Receptor ligado"), true),
+                        _ => (t("Logitech ligado"), true),
+                    }
+                } else if matches!(self.logi.transport, LogiTransport::ReceiverOnly { .. }) {
+                    (t("Receptor sem aparelho"), false)
+                } else if self.logi.present {
+                    (t("Enumerado, sem resposta"), false)
+                } else {
+                    (t("Logitech não encontrado"), false)
+                }
+            }
         };
         let (titulo, subtitulo): (String, String) = match page {
             Page::Inicio => (
@@ -1732,6 +1946,11 @@ impl Render for Perin {
             Page::KbMacros => (t("Macros").into(), String::new()),
             Page::KbTela => (t("Tela TFT").into(), String::new()),
             Page::Ajustes => (t("Ajustes").into(), String::new()),
+            Page::Logitech => (
+                self.logi.display_name().to_string(),
+                t("Suporte catalogado por descoberta HID++, não testado em aparelho real. Leitura das capacidades que o aparelho declarar.")
+                    .into(),
+            ),
             Page::Controle => (
                 "8BitDo Pro 3".into(),
                 t("Fase 1, só leitura: conexão, bateria e teste ao vivo. Firmware e perfis só pelo programa oficial.")
@@ -1765,6 +1984,7 @@ impl Render for Perin {
             Page::KbTela => self.tela_kb_tela(cx),
             Page::Ajustes => self.tela_ajustes(cx),
             Page::Controle => div(),
+            Page::Logitech => self.tela_logitech(cx),
         };
         // Animação de troca de aba da prévia: sobe 10 px e entra
         // em 380 ms, reiniciando a cada troca pelo page_seq.
@@ -1976,55 +2196,52 @@ impl Perin {
             t("Teclado · sem ligação").into()
         };
 
-        let aparelho = |nome: &'static str,
-                        sub: String,
-                        ligado: bool,
-                        destino: Device,
-                        cx: &mut Context<Self>| {
-            let ativo = self.device == destino;
-            let base = div()
-                .id(nome)
-                .w_full()
-                .rounded(px(14.0))
-                .px(px(12.0))
-                .py(px(11.0))
-                .border_1()
-                .cursor_pointer()
-                .shadow_md()
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .hover(|s| s.border_color(rgb(BORDA_HOVER)).shadow_lg())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.0))
-                        .child(
-                            div()
-                                .w(px(7.0))
-                                .h(px(7.0))
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .bg(rgb(if ligado { ACENTO_CLARO } else { 0x5b6378 })),
-                        )
-                        .child(texto_forte(nome, 13.0, TEXTO).flex_1().min_w(px(0.0))),
-                )
-                // Subtítulo na largura inteira do cartão: sem
-                // isso o flex espremia o texto numa coluna
-                // estreita sobreposta, captura dele na 2.3.0.
-                .child(texto(sub, 11.0, SUAVE).w_full())
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.select_device(destino);
-                    cx.notify();
-                }));
-            if ativo {
-                base.bg(degrade(150.0, 0x12352e, CARTAO))
-                    .border_color(rgb(ACENTO))
-            } else {
-                base.bg(rgb(CARTAO)).border_color(rgb(BORDA))
-            }
-        };
+        let aparelho =
+            |nome: String, sub: String, ligado: bool, destino: Device, cx: &mut Context<Self>| {
+                let ativo = self.device == destino;
+                let base = div()
+                    .id(("aparelho-menu", destino as usize))
+                    .w_full()
+                    .rounded(px(14.0))
+                    .px(px(12.0))
+                    .py(px(11.0))
+                    .border_1()
+                    .cursor_pointer()
+                    .shadow_md()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .hover(|s| s.border_color(rgb(BORDA_HOVER)).shadow_lg())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                div()
+                                    .w(px(7.0))
+                                    .h(px(7.0))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .bg(rgb(if ligado { ACENTO_CLARO } else { 0x5b6378 })),
+                            )
+                            .child(texto_forte(nome, 13.0, TEXTO).flex_1().min_w(px(0.0))),
+                    )
+                    // Subtítulo na largura inteira do cartão: sem
+                    // isso o flex espremia o texto numa coluna
+                    // estreita sobreposta, captura dele na 2.3.0.
+                    .child(texto(sub, 11.0, SUAVE).w_full())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.select_device(destino);
+                        cx.notify();
+                    }));
+                if ativo {
+                    base.bg(degrade(150.0, 0x12352e, CARTAO))
+                        .border_color(rgb(ACENTO))
+                } else {
+                    base.bg(rgb(CARTAO)).border_color(rgb(BORDA))
+                }
+            };
 
         let mut nav = div().flex().flex_col().gap(px(5.0)).w_full();
         let abas: &[(&'static str, Page)] = match self.device {
@@ -2045,6 +2262,7 @@ impl Perin {
                 ("Ajustes", Page::Ajustes),
             ],
             Device::Controller => &[("Controle", Page::Controle), ("Ajustes", Page::Ajustes)],
+            Device::Logitech => &[("Logitech", Page::Logitech), ("Ajustes", Page::Ajustes)],
         };
         for (rotulo_pt, destino) in abas {
             let rotulo = t(rotulo_pt);
@@ -2137,24 +2355,31 @@ impl Perin {
                     .gap(px(8.0))
                     .w_full()
                     .child(aparelho(
-                        "Darmoshark M3",
+                        "Darmoshark M3".into(),
                         mouse_sub,
                         mouse_ligado,
                         Device::Mouse,
                         cx,
                     ))
                     .child(aparelho(
-                        "Attack Shark K86",
+                        "Attack Shark K86".into(),
                         kb_sub,
                         self.kb.connected || self.kb_battery_online || self.kb_no_cabo(),
                         Device::Keyboard,
                         cx,
                     ))
                     .child(aparelho(
-                        "8BitDo Pro 3",
+                        "8BitDo Pro 3".into(),
                         self.ctrl_menu_sub(),
                         self.ctrl.connected,
                         Device::Controller,
+                        cx,
+                    ))
+                    .child(aparelho(
+                        self.logi.display_name().to_string(),
+                        self.logi_menu_sub(),
+                        self.logi.connected,
+                        Device::Logitech,
                         cx,
                     )),
             )
@@ -5125,6 +5350,27 @@ impl Perin {
             Device::Controller => {
                 tela = tela.child(self.cartao_dock(cx));
             }
+            Device::Logitech => {
+                tela = tela.child(
+                    cartao()
+                        .p(px(18.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(titulo_cartao("Logitech"))
+                        .child(texto(
+                            t("Suporte catalogado por descoberta HID++, não testado em aparelho real. Bateria, DPI, taxa, botões e iluminação vêm das capacidades que o aparelho declarar; escrita só experimental e reversível em DPI e taxa clássicos, com leitura de volta."),
+                            12.5,
+                            SUAVE,
+                        ))
+                        .child(item_linha(
+                            t("Aparelho"),
+                            self.logi.display_name().to_string(),
+                        ))
+                        .child(item_linha(t("Conexão"), self.logi_transport_label()))
+                        .child(item_linha(t("Bateria"), self.logi_battery_text())),
+                );
+            }
         }
 
         // Bandeja: um interruptor por aparelho, com atalhos para
@@ -5135,6 +5381,7 @@ impl Perin {
             ("mouse", "Mouse", "Darmoshark M3"),
             ("keyboard", "Teclado", "Attack Shark K86"),
             ("controller", "Controle", "8BitDo Pro 3"),
+            ("logitech", "Logitech", "HID++ catalogado, não testado"),
         ]
         .into_iter()
         .enumerate()
@@ -5190,7 +5437,12 @@ impl Perin {
                     .id(("bandeja-atalho", indice))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.settings.tray_devices = Some(if todos {
-                            vec!["mouse".into(), "keyboard".into(), "controller".into()]
+                            vec![
+                                "mouse".into(),
+                                "keyboard".into(),
+                                "controller".into(),
+                                "logitech".into(),
+                            ]
                         } else {
                             Vec::new()
                         });
@@ -5503,7 +5755,7 @@ impl Perin {
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ = clip.set_text(format!(
-                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}\n\n{}",
+                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}\n\n{}\n\n{}",
                                                 app.mouse.connection,
                                                 app.mouse.cable_present,
                                                 app.mouse.receiver_present,
@@ -5511,6 +5763,7 @@ impl Perin {
                                                 app.kb.transport,
                                                 app.kb.diagnostic,
                                                 app.ctrl.diagnostic,
+                                                app.logi.diagnostic,
                                                 diagnostico_janelas()
                                             ));
                                             // Aviso geral, sem dono: o
@@ -6029,6 +6282,568 @@ impl Perin {
 
     /// Linha plana rótulo e valor do painel esquerdo, como na
     /// prévia aprovada, sem caixa em volta.
+    /// Desenho fiel por família do aparelho Logitech conectado,
+    /// regra dele: nunca ícone genérico para todos. Mouse com
+    /// corpo arredondado, botões divididos, roda e laterais;
+    /// teclado largo com fileiras e espaço; receptor dongle com
+    /// plugue USB e LED; outro tipo com forma própria rotulada
+    /// pelo tipo declarado. Desenho próprio na paleta do Perin,
+    /// sem copiar arte oficial, nome real do modelo embaixo.
+    fn desenho_logitech(&self) -> gpui::Div {
+        const CORPO: u32 = 0x24344a;
+        const CORPO_BAIXO: u32 = 0x16202e;
+        const PECA: u32 = 0x2a3a4d;
+        const PECA_BORDA: u32 = 0x3a4f68;
+        let ligado = self.logi.connected;
+        let peca = |x: f32, y: f32, w: f32, h: f32, raio: f32, cor: u32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .rounded(px(raio))
+                .bg(rgb(cor))
+                .border_1()
+                .border_color(rgb(PECA_BORDA))
+        };
+        let mut desenho = div()
+            .relative()
+            .w(px(320.0))
+            .h(px(220.0))
+            .flex_shrink_0()
+            .opacity(if ligado { 1.0 } else { 0.55 });
+        match self.logi.kind {
+            logitech::Kind::Mouse => {
+                desenho = desenho
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(95.0))
+                            .top(px(12.0))
+                            .w(px(130.0))
+                            .h(px(196.0))
+                            .rounded(px(62.0))
+                            .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                            .border_1()
+                            .border_color(rgb(BORDA_HOVER))
+                            .shadow_lg(),
+                    )
+                    // Divisão dos botões esquerdo e direito.
+                    .child(peca(159.0, 14.0, 2.0, 62.0, 1.0, PECA_BORDA))
+                    .child(peca(101.0, 76.0, 118.0, 2.0, 1.0, PECA_BORDA))
+                    // Roda com borda verde-água.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(151.0))
+                            .top(px(36.0))
+                            .w(px(18.0))
+                            .h(px(36.0))
+                            .rounded(px(9.0))
+                            .bg(rgb(PECA))
+                            .border_1()
+                            .border_color(rgb(ACENTO)),
+                    )
+                    // Botão de DPI atrás da roda.
+                    .child(peca(153.0, 84.0, 14.0, 20.0, 7.0, PECA))
+                    // Botões laterais do polegar.
+                    .child(peca(89.0, 96.0, 10.0, 30.0, 5.0, PECA))
+                    .child(peca(89.0, 134.0, 10.0, 30.0, 5.0, PECA))
+                    // LED de estado.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(155.0))
+                            .top(px(118.0))
+                            .w(px(10.0))
+                            .h(px(10.0))
+                            .rounded_full()
+                            .bg(rgb(if ligado { ACENTO_CLARO } else { 0x5b6378 })),
+                    );
+            }
+            logitech::Kind::Keyboard => {
+                desenho = desenho.child(
+                    div()
+                        .absolute()
+                        .left(px(8.0))
+                        .top(px(52.0))
+                        .w(px(304.0))
+                        .h(px(116.0))
+                        .rounded(px(14.0))
+                        .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                        .border_1()
+                        .border_color(rgb(BORDA_HOVER))
+                        .shadow_lg(),
+                );
+                // Fileiras de teclas.
+                for linha in 0..3 {
+                    for coluna in 0..13 {
+                        desenho = desenho.child(peca(
+                            20.0 + coluna as f32 * 22.0,
+                            64.0 + linha as f32 * 24.0,
+                            18.0,
+                            18.0,
+                            4.0,
+                            PECA,
+                        ));
+                    }
+                }
+                // Fileira de baixo com espaço largo no centro.
+                desenho = desenho
+                    .child(peca(20.0, 136.0, 30.0, 18.0, 4.0, PECA))
+                    .child(peca(54.0, 136.0, 30.0, 18.0, 4.0, PECA))
+                    .child(peca(92.0, 136.0, 136.0, 18.0, 4.0, PECA))
+                    .child(peca(236.0, 136.0, 30.0, 18.0, 4.0, PECA))
+                    .child(peca(270.0, 136.0, 30.0, 18.0, 4.0, PECA))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(292.0))
+                            .top(px(58.0))
+                            .w(px(8.0))
+                            .h(px(8.0))
+                            .rounded_full()
+                            .bg(rgb(if ligado { ACENTO_CLARO } else { 0x5b6378 })),
+                    );
+            }
+            logitech::Kind::ReceiverOnly => {
+                // Plugue USB metálico com contatos.
+                desenho = desenho
+                    .child(peca(135.0, 18.0, 50.0, 38.0, 4.0, 0x8b93b8))
+                    .child(peca(143.0, 26.0, 8.0, 14.0, 2.0, 0x16202e))
+                    .child(peca(169.0, 26.0, 8.0, 14.0, 2.0, 0x16202e))
+                    // Corpo do dongle.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(115.0))
+                            .top(px(56.0))
+                            .w(px(90.0))
+                            .h(px(124.0))
+                            .rounded(px(16.0))
+                            .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                            .border_1()
+                            .border_color(rgb(BORDA_HOVER))
+                            .shadow_lg(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(154.0))
+                            .top(px(76.0))
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .rounded_full()
+                            .bg(rgb(AMARELO)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(115.0))
+                            .top(px(104.0))
+                            .w(px(90.0))
+                            .flex()
+                            .justify_center()
+                            .child(texto_forte(
+                                match self.logi.transport {
+                                    LogiTransport::ReceiverOnly { family } => {
+                                        t(family.label()).to_string()
+                                    }
+                                    _ => t("Receptor").into(),
+                                },
+                                12.0,
+                                SUAVE,
+                            )),
+                    );
+            }
+            logitech::Kind::Other(_) | logitech::Kind::Unknown => {
+                desenho = desenho
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(70.0))
+                            .top(px(45.0))
+                            .w(px(180.0))
+                            .h(px(120.0))
+                            .rounded(px(24.0))
+                            .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                            .border_1()
+                            .border_color(rgb(BORDA_HOVER))
+                            .shadow_lg(),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(146.0))
+                            .top(px(82.0))
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded_full()
+                            .bg(rgb(PECA))
+                            .border_1()
+                            .border_color(rgb(ACENTO)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(70.0))
+                            .top(px(126.0))
+                            .w(px(180.0))
+                            .flex()
+                            .justify_center()
+                            .child(texto_forte(self.logi_kind_label(), 12.0, SUAVE)),
+                    );
+            }
+        }
+        desenho
+    }
+
+    /// Tela Logitech: desenho por família, painel com leitura
+    /// real das capacidades declaradas, DPI e taxa com escrita
+    /// experimental só nos clássicos com lista e read-back,
+    /// botões listados e iluminação declarada, sem gravar efeito.
+    fn tela_logitech(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut tela = div().flex().flex_col().gap(px(12.0)).w_full();
+        tela = tela.child(nota(t(
+            "Suporte catalogado, não testado em aparelho real: a leitura segue as capacidades que o aparelho declarar por HID++. Escrita só experimental e reversível em DPI e taxa clássicos, com conferência na leitura de volta.",
+        )));
+        if !self.logi.connected && !self.logi.present {
+            tela = tela.child(
+                cartao()
+                    .p(px(18.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(titulo_cartao(t("Nenhum Logitech encontrado")))
+                    .child(texto(
+                        t("Ligue o receptor Unifying, Bolt, Lightspeed ou Nano, conecte o cabo USB ou pareie por Bluetooth e leia de novo. Receptor fora da tabela entra pelo mesmo caminho."),
+                        12.5,
+                        SUAVE,
+                    ))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(t("Ler de novo"), true)
+                                .id("logi-ler-vazio")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    let _ = app.logi_cmd_tx.send(logitech::Command::Refresh);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+            );
+            return tela;
+        }
+
+        let bateria = self.logi.battery_percent();
+        let esquerda = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .child(self.desenho_logitech())
+            .child(texto_forte(
+                self.logi.display_name().to_string(),
+                16.0,
+                TEXTO,
+            ))
+            .child(texto(self.logi_menu_sub(), 12.0, SUAVE))
+            .child(barra_rel(
+                bateria.map(|b| b as f32 / 100.0).unwrap_or(0.0),
+                7.0,
+            ))
+            .child(texto(self.logi_battery_text(), 12.5, SUAVE));
+
+        let protocolo = match self.logi.protocol {
+            Some((maior, menor)) => format!("HID++ {maior}.{menor}"),
+            None => t("sem leitura").into(),
+        };
+        let firmware = if self.logi.firmware.is_empty() {
+            t("sem leitura").into()
+        } else {
+            self.logi.firmware.clone()
+        };
+        let mut painel = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(titulo_cartao(t("Aparelho")))
+            .child(item_linha(
+                t("Modelo"),
+                self.logi.display_name().to_string(),
+            ))
+            .child(item_linha(t("Tipo"), self.logi_kind_label()))
+            .child(item_linha(t("Conexão"), self.logi_transport_label()))
+            .child(item_linha(t("Protocolo"), protocolo))
+            .child(item_linha("Firmware", firmware))
+            .child(item_linha("USB", format!("046D:{:04X}", self.logi.pid)))
+            .child(item_linha(t("Bateria"), self.logi_battery_text()));
+        if self.logi.others > 0 {
+            painel = painel.child(item_linha(
+                t("Outros Logitech enumerados"),
+                self.logi.others.to_string(),
+            ));
+        }
+        tela = tela.child(grade2(esquerda, painel));
+
+        // DPI: chips graváveis só no clássico com lista declarada.
+        if let Some(dpi) = &self.logi.dpi {
+            let mut cartao_dpi = cartao()
+                .p(px(17.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(titulo_cartao("DPI"))
+                .child(item_linha(
+                    t("Atual"),
+                    dpi.current
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| t("sem leitura").into()),
+                ));
+            if let Some(padrao) = dpi.default {
+                cartao_dpi =
+                    cartao_dpi.child(item_linha(t("Padrão do aparelho"), padrao.to_string()));
+            }
+            if let Some(y) = dpi.current_y {
+                cartao_dpi = cartao_dpi.child(item_linha("DPI Y", y.to_string()));
+            }
+            if let Some((minimo, maximo)) = dpi.range {
+                cartao_dpi = cartao_dpi.child(item_linha(
+                    t("Faixa declarada"),
+                    format!("{minimo} a {maximo}"),
+                ));
+            }
+            if dpi.writable() {
+                let mut chips = linha_chips();
+                for (i, valor) in dpi.supported.iter().enumerate() {
+                    let valor = *valor;
+                    chips = chips.child(
+                        chip(valor.to_string(), dpi.current == Some(valor))
+                            .id(("logi-dpi", i))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                let _ = app.logi_cmd_tx.send(logitech::Command::SetDpi(valor));
+                                app.notice = Some((
+                                    Some(Device::Logitech),
+                                    true,
+                                    t("Gravando o DPI e conferindo na leitura…").into(),
+                                ));
+                                cx.notify();
+                            })),
+                    );
+                }
+                cartao_dpi = cartao_dpi.child(chips).child(texto(
+                    t("Escrita experimental reversível: toque num valor da lista que o aparelho declarou. O Perin grava e lê de volta para confirmar."),
+                    12.0,
+                    SUAVE,
+                ));
+            } else if !dpi.supported.is_empty() {
+                let mut chips = linha_chips();
+                for valor in &dpi.supported {
+                    chips = chips.child(chip(valor.to_string(), dpi.current == Some(*valor)));
+                }
+                cartao_dpi = cartao_dpi.child(chips).child(texto(
+                    t("Só leitura neste aparelho: sem lista clássica provada, nada é gravado."),
+                    12.0,
+                    SUAVE,
+                ));
+            } else {
+                cartao_dpi = cartao_dpi.child(texto(
+                    t("Só leitura neste aparelho: sem lista clássica provada, nada é gravado."),
+                    12.0,
+                    SUAVE,
+                ));
+            }
+            tela = tela.child(cartao_dpi);
+        }
+
+        // Taxa de resposta, mesma regra do DPI.
+        if let Some(taxa) = &self.logi.rate {
+            let mut cartao_taxa = cartao()
+                .p(px(17.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(titulo_cartao(t("Taxa de resposta")))
+                .child(item_linha(
+                    t("Atual"),
+                    taxa.current_hz
+                        .map(|v| format!("{v} Hz"))
+                        .unwrap_or_else(|| t("sem leitura").into()),
+                ));
+            if taxa.writable() {
+                let mut chips = linha_chips();
+                for (i, valor) in taxa.supported_hz.iter().enumerate() {
+                    let valor = *valor;
+                    chips = chips.child(
+                        chip(format!("{valor} Hz"), taxa.current_hz == Some(valor))
+                            .id(("logi-taxa", i))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                let _ = app.logi_cmd_tx.send(logitech::Command::SetRateHz(valor));
+                                app.notice = Some((
+                                    Some(Device::Logitech),
+                                    true,
+                                    t("Gravando a taxa e conferindo na leitura…").into(),
+                                ));
+                                cx.notify();
+                            })),
+                    );
+                }
+                cartao_taxa = cartao_taxa.child(chips).child(texto(
+                    t("Escrita experimental reversível: toque numa taxa da lista que o aparelho declarou. O Perin grava e lê de volta para confirmar."),
+                    12.0,
+                    SUAVE,
+                ));
+            } else if !taxa.supported_hz.is_empty() {
+                let mut chips = linha_chips();
+                for valor in &taxa.supported_hz {
+                    chips =
+                        chips.child(chip(format!("{valor} Hz"), taxa.current_hz == Some(*valor)));
+                }
+                cartao_taxa = cartao_taxa.child(chips).child(texto(
+                    t("Só leitura neste aparelho: sem lista clássica provada, nada é gravado."),
+                    12.0,
+                    SUAVE,
+                ));
+            } else {
+                cartao_taxa = cartao_taxa.child(texto(
+                    t("Só leitura neste aparelho: sem lista clássica provada, nada é gravado."),
+                    12.0,
+                    SUAVE,
+                ));
+            }
+            tela = tela.child(cartao_taxa);
+        }
+
+        // Botões listados pela 0x1B04, sem remapear nada.
+        let mut cartao_botoes = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(titulo_cartao(t("Botões e controles")));
+        if self.logi.controls.is_empty() {
+            cartao_botoes = cartao_botoes.child(texto(
+                t("Nenhum controle listado pelo aparelho nesta leitura."),
+                12.5,
+                SUAVE,
+            ));
+        } else {
+            for controle in &self.logi.controls {
+                let mut marcas = Vec::new();
+                if controle.reprogrammable() {
+                    marcas.push(t("reprogramável"));
+                }
+                if controle.virtual_control() {
+                    marcas.push(t("virtual"));
+                }
+                let detalhe = if marcas.is_empty() {
+                    tf(
+                        "posição {} · grupo {}",
+                        &[&controle.pos.to_string(), &controle.group.to_string()],
+                    )
+                } else {
+                    tf(
+                        "posição {} · grupo {} · {}",
+                        &[
+                            &controle.pos.to_string(),
+                            &controle.group.to_string(),
+                            &marcas.join(", "),
+                        ],
+                    )
+                };
+                cartao_botoes = cartao_botoes.child(item_linha(
+                    format!("CID {:04X} · TID {:04X}", controle.cid, controle.tid),
+                    detalhe,
+                ));
+            }
+            cartao_botoes = cartao_botoes.child(texto(
+                t("Listagem só de leitura nesta versão, sem remapear nem desviar botão."),
+                12.0,
+                SUAVE,
+            ));
+        }
+        tela = tela.child(cartao_botoes);
+
+        // Iluminação declarada e features descobertas.
+        let mut cartao_capacidades = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(titulo_cartao(t("Capacidades declaradas")));
+        if self.logi.lighting.is_empty() {
+            cartao_capacidades = cartao_capacidades
+                .child(item_linha(t("Iluminação"), t("nenhuma feature declarada")));
+        } else {
+            let nomes: Vec<String> = self
+                .logi
+                .lighting
+                .iter()
+                .map(|id| match logitech::feature_name(*id) {
+                    Some(nome) => format!("{nome} {id:04X}"),
+                    None => format!("{id:04X}"),
+                })
+                .collect();
+            cartao_capacidades = cartao_capacidades
+                .child(item_linha(t("Iluminação"), nomes.join(", ")))
+                .child(texto(
+                    t("Iluminação só como capacidade declarada nesta versão: sem formato de efeito provado para cada feature, nenhum efeito é gravado nem inventado."),
+                    12.0,
+                    SUAVE,
+                ));
+        }
+        if self.logi.features.is_empty() {
+            cartao_capacidades = cartao_capacidades.child(texto(
+                t("Nenhuma feature lida ainda. Leia de novo com o aparelho acordado."),
+                12.5,
+                SUAVE,
+            ));
+        } else {
+            let mut chips = linha_chips();
+            for feature in &self.logi.features {
+                let rotulo = match logitech::feature_name(feature.id) {
+                    Some(nome) => format!("{nome} {:04X}", feature.id),
+                    None => format!("{:04X}", feature.id),
+                };
+                chips = chips.child(chip(rotulo, false));
+            }
+            cartao_capacidades = cartao_capacidades.child(chips);
+        }
+        tela = tela.child(cartao_capacidades);
+
+        tela.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.0))
+                .child(
+                    botao(t("Ler de novo"), true)
+                        .id("logi-ler")
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            let _ = app.logi_cmd_tx.send(logitech::Command::Refresh);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    botao(t("Copiar diagnóstico"), false)
+                        .id("logi-diagnostico")
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            if let Ok(mut clip) = arboard::Clipboard::new() {
+                                let _ = clip.set_text(app.logi.diagnostic.clone());
+                                app.notice = Some((
+                                    Some(Device::Logitech),
+                                    true,
+                                    t("Diagnóstico copiado.").into(),
+                                ));
+                            }
+                            cx.notify();
+                        })),
+                ),
+        )
+    }
+
     fn linha_plana(rotulo: impl Into<String>, valor: impl Into<String>) -> gpui::Div {
         div()
             .w_full()
@@ -7687,6 +8502,9 @@ fn guardar_hwnd(window: &Window) {
 struct TrayInfo {
     app: bool,
     device: Device,
+    /// Tipo Logitech para o glifo da bandeja seguir a família
+    /// conectada, mouse, teclado ou receptor.
+    kind: logitech::Kind,
     battery: Option<u8>,
     charging: bool,
     connected: bool,
@@ -7723,6 +8541,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     let mouse = TrayInfo {
         app: false,
         device: Device::Mouse,
+        kind: logitech::Kind::Unknown,
         battery: mouse_bateria,
         charging: app.charging(),
         connected: matches!(
@@ -7738,6 +8557,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     let teclado = TrayInfo {
         app: false,
         device: Device::Keyboard,
+        kind: logitech::Kind::Unknown,
         battery: kb_bateria,
         charging: app.kb_charging(),
         connected: app.kb.connected || app.kb_battery_online || app.kb_no_cabo(),
@@ -7792,6 +8612,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     let controle = TrayInfo {
         app: false,
         device: Device::Controller,
+        kind: logitech::Kind::Unknown,
         battery: app.ctrl.battery,
         charging: app.ctrl.charging,
         connected: app.ctrl.connected,
@@ -7822,9 +8643,37 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     let escolhidos = app.settings.tray_devices();
     // Ícone próprio do Perin sempre presente, independente da
     // seleção de baterias: abrir e sair nunca somem da bandeja.
+    let logitech_info = TrayInfo {
+        app: false,
+        device: Device::Logitech,
+        kind: app.logi.kind,
+        battery: app.logi.battery_percent(),
+        charging: app.logi.charging(),
+        connected: app.logi.connected,
+        tooltip: match app.logi.battery_percent() {
+            Some(b) => tf(
+                "Perin · {} · {} · {}% · {}",
+                &[
+                    app.logi.display_name(),
+                    &app.logi_transport_label(),
+                    &b.to_string(),
+                    &app.logi_forecast(b),
+                ],
+            ),
+            None => tf(
+                "Perin · {} · {} · {}",
+                &[
+                    app.logi.display_name(),
+                    &app.logi_transport_label(),
+                    &app.logi_battery_text(),
+                ],
+            ),
+        },
+    };
     let mut infos = vec![TrayInfo {
         app: true,
         device: Device::Mouse,
+        kind: logitech::Kind::Unknown,
         battery: None,
         charging: false,
         connected: true,
@@ -7842,6 +8691,9 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     // igual aos outros aparelhos.
     if escolhidos.iter().any(|d| d == "controller") && controle.connected {
         infos.push(controle);
+    }
+    if escolhidos.iter().any(|d| d == "logitech") && logitech_info.connected {
+        infos.push(logitech_info);
     }
     infos
 }
@@ -7889,8 +8741,8 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
     let mut criados = 0usize;
     for info in infos {
         let chave = format!(
-            "{}-{:?}-{:?}-{}-{}",
-            info.app, info.device, info.battery, info.charging, info.connected
+            "{}-{:?}-{:?}-{:?}-{}-{}",
+            info.app, info.device, info.kind, info.battery, info.charging, info.connected
         );
         let posicao = app
             .tray_slots
@@ -7928,7 +8780,7 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             let rgba = if info.app {
                 tray_app_rgba(tamanho)
             } else {
-                tray_battery_rgba(info.device, info.battery, info.charging, tamanho)
+                tray_battery_rgba(info.device, info.kind, info.battery, info.charging, tamanho)
             };
             match tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
                 Ok(icon) => {
@@ -7975,7 +8827,7 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
                 let rgba = if info.app {
                     tray_app_rgba(tamanho)
                 } else {
-                    tray_battery_rgba(info.device, info.battery, info.charging, tamanho)
+                    tray_battery_rgba(info.device, info.kind, info.battery, info.charging, tamanho)
                 };
                 if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
                     let _ = tray.set_icon(Some(icon));
@@ -8216,7 +9068,13 @@ fn tray_app_rgba(size: usize) -> Vec<u8> {
     rgba
 }
 
-fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: usize) -> Vec<u8> {
+fn tray_battery_rgba(
+    device: Device,
+    kind: logitech::Kind,
+    battery: Option<u8>,
+    charging: bool,
+    size: usize,
+) -> Vec<u8> {
     const SUPER: usize = 8;
     let ss = size * SUPER;
     let ssf = ss as f32;
@@ -8260,19 +9118,49 @@ fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: 
             px = blend_px(px, [0xdf, 0xe6, 0xf5], contorno * 0.9);
             // Silhueta cheia do aparelho, grande o bastante para
             // reconhecer em 16 px.
-            let glifo = match device {
-                Device::Mouse => dist_elipse(u, v, 0.5, 0.375, 0.145, 0.205).max(v - 0.575),
-                Device::Keyboard => dist_retangulo(u, v, 0.5, 0.385, 0.30, 0.165, 0.045),
-                Device::Controller => dist_retangulo(u, v, 0.5, 0.36, 0.27, 0.14, 0.07)
+            let glifo = match (device, kind) {
+                (Device::Logitech, logitech::Kind::ReceiverOnly) => {
+                    // Dongle: plugue em cima e corpo embaixo.
+                    dist_retangulo(u, v, 0.5, 0.24, 0.11, 0.07, 0.02)
+                        .min(dist_retangulo(u, v, 0.5, 0.44, 0.17, 0.15, 0.05))
+                }
+                (Device::Logitech, logitech::Kind::Keyboard) | (Device::Keyboard, _) => {
+                    dist_retangulo(u, v, 0.5, 0.385, 0.30, 0.165, 0.045)
+                }
+                (Device::Logitech, logitech::Kind::Other(_))
+                | (Device::Logitech, logitech::Kind::Unknown) => {
+                    dist_retangulo(u, v, 0.5, 0.385, 0.24, 0.17, 0.06)
+                }
+                (Device::Controller, _) => dist_retangulo(u, v, 0.5, 0.36, 0.27, 0.14, 0.07)
                     .min(dist_segmento(u, v, 0.30, 0.42, 0.205, 0.565) - 0.075)
                     .min(dist_segmento(u, v, 0.70, 0.42, 0.795, 0.565) - 0.075),
+                _ => dist_elipse(u, v, 0.5, 0.375, 0.145, 0.205).max(v - 0.575),
             };
             px = blend_px(px, branco, cobertura(glifo, ssf));
             // Detalhes escuros dentro da silhueta.
-            let detalhe = match device {
-                Device::Mouse => dist_retangulo(u, v, 0.5, 0.285, 0.028, 0.075, 0.028)
-                    .min(dist_segmento(u, v, 0.5, 0.175, 0.5, 0.33) - 0.011),
-                Device::Keyboard => {
+            let detalhe = match (device, kind) {
+                (Device::Logitech, logitech::Kind::ReceiverOnly) => {
+                    ((u - 0.5).powi(2) + (v - 0.40).powi(2)).sqrt() - 0.045
+                }
+                (Device::Logitech, logitech::Kind::Other(_))
+                | (Device::Logitech, logitech::Kind::Unknown) => {
+                    ((u - 0.5).powi(2) + (v - 0.385).powi(2)).sqrt() - 0.07
+                }
+                (Device::Logitech, logitech::Kind::Keyboard) => {
+                    let mut d = dist_retangulo(u, v, 0.5, 0.475, 0.17, 0.032, 0.010);
+                    for yy in [0.295, 0.385] {
+                        for i in 0..5 {
+                            let xx = 0.295 + i as f32 * 0.1025;
+                            d = d.min(dist_retangulo(u, v, xx, yy, 0.036, 0.032, 0.010));
+                        }
+                    }
+                    d
+                }
+                (Device::Mouse, _) | (Device::Logitech, logitech::Kind::Mouse) => {
+                    dist_retangulo(u, v, 0.5, 0.285, 0.028, 0.075, 0.028)
+                        .min(dist_segmento(u, v, 0.5, 0.175, 0.5, 0.33) - 0.011)
+                }
+                (Device::Keyboard, _) => {
                     let mut d = dist_retangulo(u, v, 0.5, 0.475, 0.17, 0.032, 0.010)
                         .min(dist_retangulo(u, v, 0.255, 0.475, 0.036, 0.032, 0.010))
                         .min(dist_retangulo(u, v, 0.745, 0.475, 0.036, 0.032, 0.010));
@@ -8284,7 +9172,7 @@ fn tray_battery_rgba(device: Device, battery: Option<u8>, charging: bool, size: 
                     }
                     d
                 }
-                Device::Controller => dist_retangulo(u, v, 0.375, 0.375, 0.024, 0.075, 0.012)
+                (Device::Controller, _) => dist_retangulo(u, v, 0.375, 0.375, 0.024, 0.075, 0.012)
                     .min(dist_retangulo(u, v, 0.375, 0.375, 0.075, 0.024, 0.012))
                     .min(((u - 0.625).powi(2) + (v - 0.325).powi(2)).sqrt() - 0.034)
                     .min(((u - 0.69).powi(2) + (v - 0.395).powi(2)).sqrt() - 0.034),
@@ -8833,6 +9721,31 @@ fn record_ctrl_battery(st: &mut Perin, b: u8) {
     }
     if let Ok(text) = serde_json::to_string(&st.ctrl_battery_history) {
         let path = battery_history_path("battery-history-pro3.json");
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Amostra da bateria Logitech no histórico próprio
+/// battery-history-logitech.json, para a previsão aprendida.
+/// Só percentual real declarado entra, chamado só com leitura.
+fn record_logi_battery(st: &mut Perin, b: u8) {
+    let carregando = st.logi.charging();
+    let now = now_secs();
+    if !amostra_bateria_vale(&st.logi_battery_history, now, b, carregando) {
+        return;
+    }
+    st.logi_battery_history.push((now, b, carregando));
+    let cutoff = now.saturating_sub(60 * 24 * 3600);
+    st.logi_battery_history.retain(|(t, _, _)| *t >= cutoff);
+    if st.logi_battery_history.len() > 4000 {
+        let excess = st.logi_battery_history.len() - 4000;
+        st.logi_battery_history.drain(..excess);
+    }
+    if let Ok(text) = serde_json::to_string(&st.logi_battery_history) {
+        let path = battery_history_path("battery-history-logitech.json");
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -9965,7 +10878,7 @@ mod tests {
         assert_eq!(settings.language, "system");
         assert_eq!(settings.tray_battery_mode, "all");
         assert_eq!(settings.tray_device, "mouse");
-        assert_eq!(settings.tray_devices().len(), 3);
+        assert_eq!(settings.tray_devices().len(), 4);
         assert!(settings.controller_use_dock);
         assert!(settings.battery_forecast_enabled);
         assert_eq!(settings.profile_names.len(), 3);
@@ -10006,7 +10919,7 @@ mod tests {
 
     #[test]
     fn icone_bandeja_tem_tamanho_e_anel() {
-        let rgba = tray_battery_rgba(Device::Mouse, Some(72), false, 128);
+        let rgba = tray_battery_rgba(Device::Mouse, logitech::Kind::Unknown, Some(72), false, 128);
         assert_eq!(rgba.len(), 128 * 128 * 4);
         // Canto transparente, topo do anel colorido em 72%.
         assert_eq!(rgba[3], 0);
@@ -10021,11 +10934,24 @@ mod tests {
             .filter(|px| px[0] > 220 && px[1] > 220 && px[2] > 220 && px[3] == 255)
             .count();
         assert!(claros > 800, "silhueta pequena demais: {claros}");
-        for device in [Device::Mouse, Device::Keyboard, Device::Controller] {
-            let icone = tray_battery_rgba(device, Some(100), true, 128);
-            assert_eq!(icone.len(), 128 * 128 * 4);
-            let sem_leitura = tray_battery_rgba(device, None, false, 128);
-            assert_eq!(sem_leitura.len(), 128 * 128 * 4);
+        for device in [
+            Device::Mouse,
+            Device::Keyboard,
+            Device::Controller,
+            Device::Logitech,
+        ] {
+            for kind in [
+                logitech::Kind::Mouse,
+                logitech::Kind::Keyboard,
+                logitech::Kind::ReceiverOnly,
+                logitech::Kind::Other(2),
+                logitech::Kind::Unknown,
+            ] {
+                let icone = tray_battery_rgba(device, kind, Some(100), true, 128);
+                assert_eq!(icone.len(), 128 * 128 * 4);
+                let sem_leitura = tray_battery_rgba(device, kind, None, false, 128);
+                assert_eq!(sem_leitura.len(), 128 * 128 * 4);
+            }
         }
     }
 

@@ -4,14 +4,17 @@ Configurador leve e aberto para periféricos no PC, em português,
 inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no
 aparelho e no seu computador.
 
-O Perin, que antes se chamava GearFree, cuida de três aparelhos:
+O Perin, que antes se chamava GearFree, cuida de quatro aparelhos:
 
 - o mouse **Darmoshark M3**, pelo receptor 2,4 GHz e pelo cabo
   USB-C;
 - o teclado **Attack Shark K86**, pelo cabo USB e pelo receptor
   2,4 GHz;
 - o controle **8BitDo Pro 3**, em fase 1 só leitura, pelo
-  receptor 2,4 GHz e pelo cabo.
+  receptor 2,4 GHz e pelo cabo;
+- aparelhos **Logitech** por HID++, com descoberta de
+  capacidades, suporte catalogado e não testado em aparelho
+  real.
 
 ## Mouse Darmoshark M3
 
@@ -94,6 +97,38 @@ Fase 1, só leitura segura, sem gravar nada no controle:
   remapeamento e macros ficam lá; o Perin não grava firmware nem
   configuração no controle nesta fase
 
+## Logitech HID++
+
+Suporte catalogado, não testado em aparelho real, por descoberta
+de capacidades e não por tabela fechada de modelos. VID 046D,
+coleção HID++ na usage page FF00, reports 0x10 de 7 bytes e 0x11
+de 20 bytes, índice FF direto e índices 1 a 6 atrás de receptor.
+Receptores catalogados: Unifying C52B e C532, Bolt C548,
+Lightspeed C539, C547, C54D e C541, Nano C52F e C534. Receptor
+fora da tabela entra pelo mesmo caminho.
+
+- Ping do root 0x0000, feature set 0x0001, nome e tipo pela
+  0x0005 e firmware pela 0x0003, sem ler serial
+- Bateria unificada 0x1004 e clássica 0x1000, com percentual só
+  quando declarado e nível grosseiro rotulado, nunca percentual
+  inventado. Previsão aprendida do uso real com histórico
+  próprio, só com percentual real
+- DPI 0x2201 e 0x2202 e taxa 0x8060 e 0x8061 lidos do aparelho.
+  Escrita só experimental e reversível nos clássicos 0x2201 e
+  0x8060, só com valor da lista que o aparelho declarou e com
+  leitura de volta para confirmar. Estendidos ficam em leitura
+  honesta
+- Botões e controles da 0x1B04 listados com CID, TID, posição,
+  grupo e marcas, sem remapear nem desviar botão nesta versão
+- Iluminação como capacidade declarada pelas features do
+  aparelho, sem gravar efeito nem inventar estado
+- Desenho fiel por família conectada, mouse, teclado e receptor
+  com formas distintas e nome real do modelo, menu lateral,
+  bandeja com glifo da família, ajustes próprios e diagnóstico
+  copiável sem serial e sem caminho HID
+- Troca de transporte ao vivo com confirmação por duas
+  observações, igual aos outros aparelhos
+
 ## No Windows
 
 - Fecha para a bandeja de verdade e volta com um clique. Ícone
@@ -130,7 +165,8 @@ documentados, leitura primeiro e confirmação por leitura de volta.
 O modo D do Pro 3 segue o mapa de report documentado pelo SDL,
 lido de forma passiva, sem o feature report de modo aprimorado e
 sem ativar a telemetria do receptor. Projeto independente, sem
-ligação com a Darmoshark, com a Attack Shark nem com a 8BitDo.
+ligação com a Darmoshark, com a Attack Shark, com a 8BitDo nem
+com a Logitech.
 Licença MIT.
 
 ## Compilar
@@ -148,6 +184,18 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.4.0
+
+Logitech HID++ por descoberta de capacidades, catalogado e não
+testado em aparelho real: receptores Unifying, Bolt, Lightspeed
+e Nano e fallback não catalogado, bateria sem percentual
+inventado com previsão aprendida só de percentual real, DPI e
+taxa com escrita experimental reversível só nos clássicos com
+lista declarada e leitura de volta, botões 0x1B04 listados,
+iluminação declarada sem gravar efeito, desenho por família
+mouse, teclado e receptor, menu, bandeja, ajustes, diagnóstico
+sem serial e três idiomas. Prévia em previa/previa-logitech.html.
 
 ## Versão 2.3.1
 
