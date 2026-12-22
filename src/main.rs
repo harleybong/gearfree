@@ -337,6 +337,12 @@ struct Perin {
     /// há campo de carregando no aparelho, então a subida do
     /// nível é a evidência. Queda do nível encerra.
     kb_charging_inferred: bool,
+    /// Cabo do K86 estava presente na última observação: a
+    /// transição presente para ausente é retirada do cabo e
+    /// encerra o carregando inferido na hora, sem esperar a
+    /// bateria cair. Sem essa transição, a inferência pela
+    /// bateria subindo seguia ligada depois de desplugar.
+    kb_cable_was_present: bool,
     kb_last_battery_seen: Option<u8>,
     kb_stats_stream: bool,
     /// Próximo envio de estatísticas, um por segundo com a
@@ -475,6 +481,7 @@ impl Perin {
             kb_battery_receiver: false,
             kb_cable_present: false,
             kb_charging_inferred: false,
+            kb_cable_was_present: false,
             kb_last_battery_seen: None,
             kb_stats_stream: false,
             kb_stats_next: Instant::now(),
@@ -610,6 +617,11 @@ impl Perin {
                     }
                 }
             }
+            // Retirada do cabo do mouse: presença que some
+            // encerra o carregando inferido na hora.
+            if cabo_retirado(self.mouse.cable_present, report.state.cable_present) {
+                self.charging_inferred = false;
+            }
             self.mouse = report.state;
             record_battery(self);
             if let Some((ok, texto)) = report.notice {
@@ -634,6 +646,7 @@ impl Perin {
             self.kb_battery_online = leitura.online;
             self.kb_battery_receiver = leitura.receiver;
             self.kb_cable_present = leitura.cable_present;
+            self.kb_observar_cabo();
             if let Some(b) = leitura.level {
                 let hora = if leitura.last_read_secs > 0 {
                     leitura.last_read_secs
@@ -657,6 +670,7 @@ impl Perin {
                 self.kb.connected = report.state.connected;
                 self.kb.transport = report.state.transport;
                 self.kb.cable_present = report.state.cable_present;
+                self.kb_observar_cabo();
                 self.kb.family = report.state.family;
                 self.kb.firmware_id = report.state.firmware_id;
                 self.kb.firmware_version = report.state.firmware_version;
@@ -747,6 +761,7 @@ impl Perin {
             self.kb_battery_online = self.kb.battery_online;
             self.kb_battery_receiver = self.kb.battery_receiver;
             self.kb_cable_present = self.kb.cable_present;
+            self.kb_observar_cabo();
             if let Some((ok, texto)) = report.notice {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
@@ -916,6 +931,20 @@ impl Perin {
             }
         }
         self.kb_last_battery_seen = Some(nivel);
+    }
+
+    /// Observa a presença atual do cabo do K86: se estava
+    /// presente e sumiu, o cabo foi retirado e o carregando
+    /// inferido encerra na hora, nos dois transportes, sem
+    /// esperar a bateria cair. Cabo que nunca enumerou não
+    /// gera transição, então a inferência pela bateria subindo
+    /// continua valendo nesse caso.
+    fn kb_observar_cabo(&mut self) {
+        let agora = self.kb_no_cabo();
+        if cabo_retirado(self.kb_cable_was_present, agora) {
+            self.kb_charging_inferred = false;
+        }
+        self.kb_cable_was_present = agora;
     }
 
     fn kb_forecast(&self, battery: u8) -> String {
@@ -7393,6 +7422,13 @@ fn kb_carregando(cabo_presente: bool, bateria: Option<u8>) -> bool {
     cabo_presente && bateria != Some(100)
 }
 
+/// Transição de retirada do cabo: estava presente e sumiu.
+/// É o sinal que encerra o carregando inferido na hora, sem
+/// esperar a bateria cair, em todos os dispositivos.
+fn cabo_retirado(antes: bool, agora: bool) -> bool {
+    antes && !agora
+}
+
 /// Bytes para GiB arredondado, como o llround da fonte aberta
 /// das estatísticas 0x22, nunca truncado, com teto do u16 do
 /// pacote.
@@ -8710,6 +8746,14 @@ mod tests {
         let (frames, _) = quadros_para_tela(&png).unwrap();
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].rgb565_be_col_major.len(), 240 * 135 * 2);
+    }
+
+    #[test]
+    fn retirada_do_cabo_encerra_carregando() {
+        assert!(cabo_retirado(true, false));
+        assert!(!cabo_retirado(true, true));
+        assert!(!cabo_retirado(false, false));
+        assert!(!cabo_retirado(false, true));
     }
 
     #[test]

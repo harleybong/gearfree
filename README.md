@@ -114,6 +114,13 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.1.1
+
+Retirada do cabo reconhecida na hora: presença do cabo sumindo
+encerra o carregando inferido sem esperar a bateria cair, no
+teclado e no mouse, nos dois transportes. Antes o carregando
+inferido pela bateria subindo seguia ligado depois de desplugar.
+
 ## Versão 2.1.0
 
 Teclado carregando também no modo 2,4 GHz com o cabo ligado:

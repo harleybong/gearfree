@@ -832,3 +832,25 @@ Versão 2.1.0 em Cargo, lock, instalador, manifest.rc, README,
 ESTADO e workflow local. Falta o teste real dele: carregando no
 modo 2,4 GHz com o cabo ligado e a dica ao passar o mouse na
 opção desativada de estatísticas.
+
+## 2.1.1 retirada do cabo encerra o carregando (2026-12-21)
+
+Relato dele na 2.1.0: reconheceu colocar o cabo no teclado em
+modo 2,4 GHz, faltava reconhecer tirar. Causa: o carregando
+inferido pela bateria subindo só encerrava com queda do nível
+ou teclado offline, então desplugar mantinha o estado. Correção:
+transição de presença do cabo, presente para ausente, encerra a
+inferência na hora, observada na thread leve de bateria, no
+reconhecimento parcial e na foto completa do K86, e na leitura
+do mouse. Cabo que nunca enumerou não gera transição, então a
+inferência pela bateria subindo continua valendo nesse caso.
+Teste puro novo da transição.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+fmt, clippy rigoroso no alvo Windows com -D warnings sem aviso
+do código do Perin, build release Windows com a versão 2.1.1
+dentro, importações só de bibliotecas do próprio Windows,
+instalador NSIS e zip Perin-2.1.1.zip SHA-256
+df0a2c703dbf38a3a988a9d7cff1f4fd6f412413d38cfded767e3eea364d79c6.
+Falta o teste real dele: tirar o cabo em modo 2,4 GHz e ver o
+carregando sair na hora.
