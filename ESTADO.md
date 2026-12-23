@@ -1213,3 +1213,21 @@ NSIS e zip Perin-2.4.2.zip SHA-256
 Falta o teste real dele: reiniciar o PC com a opção ligada e
 conferir ícone na bandeja sem abrir o app na mão, e desligar
 e ligar a opção vendo o estado no Gerenciador de Tarefas.
+
+## 2.4.3 saída visível sem bandeja (2026-12-23)
+
+Complemento da auditoria da bandeja na mesma correção:
+fechar só esconde com ícone presente provado pelo retângulo
+do shell, sem bandeja a janela fica aberta; escondido sem
+bandeja por 30 segundos mostra a janela uma vez com aviso;
+segunda abertura valida o executável dono da janela achada
+pelo título, pasta ou documento chamado Perin não encerra a
+abertura. Restam conhecidos, sem prova de serem a causa do
+relato: pânico de GPUI ou DirectX em corrida de logon com
+panic abort, e sinal de mostrar podendo ficar pendente.
+Verde local da 2.4.3: fmt, clippy rigoroso no alvo Windows
+sem aviso do código do Perin, build release Windows
+Perin.exe 16.321.024 bytes com a versão 2.4.3 dentro,
+instalador NSIS e zip Perin-2.4.3.zip 13.574.637 bytes
+SHA-256
+27e6f7e8b9203fa83c14ac742f84b3b969d017b073528c2555b8b5ca437e99bb.

@@ -528,6 +528,10 @@ struct Perin {
     logi_low_battery_warned: bool,
     logi_notice_seq: u64,
     autostart_status: String,
+    /// Desde quando a janela está escondida sem bandeja, para
+    /// mostrar a janela uma vez em vez de ficar invisível.
+    sem_bandeja_desde: Option<Instant>,
+    mostrou_sem_bandeja: bool,
     #[cfg(windows)]
     tray_slots: Vec<TraySlot>,
 }
@@ -671,6 +675,8 @@ impl Perin {
             logi_low_battery_warned: false,
             logi_notice_seq: 0,
             autostart_status,
+            sem_bandeja_desde: None,
+            mostrou_sem_bandeja: false,
             #[cfg(windows)]
             tray_slots: Vec::new(),
         }
@@ -1095,6 +1101,25 @@ impl Perin {
             atualizar_bandeja(self);
             let tem_bandeja = self.tray_slots.iter().any(|slot| slot.presente_na_bandeja);
             vigia_visibilidade(tem_bandeja);
+            // Escondido sem bandeja por 30 segundos: mostra a
+            // janela uma vez com aviso. Processo invisível sem
+            // saída é pior que janela aberta no logon.
+            if !visibilidade_desejada() && !tem_bandeja {
+                let desde = *self.sem_bandeja_desde.get_or_insert_with(Instant::now);
+                if desde.elapsed() > Duration::from_secs(30) && !self.mostrou_sem_bandeja {
+                    self.mostrou_sem_bandeja = true;
+                    registrar_abertura(
+                        "sem bandeja por 30s com janela escondida, mostrando a janela",
+                    );
+                    mostrar_janela(true);
+                    self.notice = Some((None, false,
+                        t("Não consegui criar o ícone da bandeja. Fechar pode esconder o Perin sem saída visível.")
+                            .into(),
+                    ));
+                }
+            } else {
+                self.sem_bandeja_desde = None;
+            }
         }
         if self.last_refresh.elapsed() > Duration::from_secs(10) {
             self.last_refresh = Instant::now();
@@ -7568,6 +7593,10 @@ impl Perin {
 // todo app GPUI dele depois do relato do Nightjar.
 // ----------------------------------------------------------------
 static CLOSE_TO_TRAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// Ícone presente de verdade no shell, provado pelo retângulo.
+/// Fechar só esconde com bandeja presente: sem ela, esconder
+/// prendia o processo invisível, sem saída visível.
+static BANDEJA_PRESENTE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Estado explícito de visibilidade desejada, atualizado só por
 /// mostrar_janela, fechar para a bandeja, início minimizado,
 /// clique na bandeja e sinal da segunda abertura.
@@ -7756,6 +7785,14 @@ mod win {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetCurrentProcessId() -> u32;
+        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        pub fn QueryFullProcessImageNameW(
+            process: isize,
+            flags: u32,
+            name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        pub fn CloseHandle(handle: isize) -> i32;
         pub fn CreateMutexW(attrs: *const u8, owner: i32, name: *const u16) -> isize;
         pub fn CreateEventW(
             attrs: *const u8,
@@ -8427,6 +8464,34 @@ fn autocura_autostart(
 /// visibilidade não desfazer o clique no atalho, e só encerra
 /// depois de ver a janela visível. Mutex antigo do GearFree
 /// também é conferido durante a renomeação.
+/// A janela achada pelo título é mesmo do Perin ou do
+/// GearFree? Pasta ou documento chamado Perin fazia a segunda
+/// abertura encerrar sem o app real aparecer.
+#[cfg(windows)]
+fn janela_e_do_perin(hwnd: isize) -> bool {
+    unsafe {
+        let mut pid = 0u32;
+        win::GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 || pid == win::GetCurrentProcessId() {
+            return false;
+        }
+        // PROCESS_QUERY_LIMITED_INFORMATION
+        let processo = win::OpenProcess(0x1000, 0, pid);
+        if processo == 0 {
+            return false;
+        }
+        let mut nome = vec![0u16; 1024];
+        let mut tamanho = nome.len() as u32;
+        let ok = win::QueryFullProcessImageNameW(processo, 0, nome.as_mut_ptr(), &mut tamanho) != 0;
+        win::CloseHandle(processo);
+        if !ok {
+            return false;
+        }
+        let caminho = String::from_utf16_lossy(&nome[..tamanho as usize]).to_ascii_lowercase();
+        caminho.ends_with("\\perin.exe") || caminho.ends_with("\\gearfree.exe")
+    }
+}
+
 #[cfg(windows)]
 fn instancia_unica() {
     unsafe {
@@ -8459,7 +8524,11 @@ fn instancia_unica() {
             for titulo_texto in ["Perin", "GearFree"] {
                 let titulo = wide(titulo_texto);
                 let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
-                if hwnd != 0 && win::IsWindowVisible(hwnd) != 0 && win::IsIconic(hwnd) == 0 {
+                if hwnd != 0
+                    && win::IsWindowVisible(hwnd) != 0
+                    && win::IsIconic(hwnd) == 0
+                    && janela_e_do_perin(hwnd)
+                {
                     win::SetForegroundWindow(hwnd);
                     registrar_abertura("janela existente visivel, encerrando a segunda");
                     std::process::exit(0);
@@ -9302,6 +9371,7 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
             criados += 1;
         }
     }
+    BANDEJA_PRESENTE.store(criados > 0, std::sync::atomic::Ordering::SeqCst);
     criados
 }
 
@@ -9787,8 +9857,19 @@ fn main() {
                     #[cfg(windows)]
                     guardar_hwnd(window);
                     window.on_window_should_close(cx, |_, _| {
-                        if CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
+                        if CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::SeqCst)
+                            && BANDEJA_PRESENTE.load(std::sync::atomic::Ordering::SeqCst)
+                        {
                             mostrar_janela(false);
+                            false
+                        } else if CLOSE_TO_TRAY.load(std::sync::atomic::Ordering::SeqCst) {
+                            // Sem bandeja presente, fechar não
+                            // esconde: janela fica aberta, com
+                            // saída visível, em vez de processo
+                            // invisível preso.
+                            registrar_abertura(
+                                "fechar sem bandeja presente, janela mantida aberta",
+                            );
                             false
                         } else {
                             std::process::exit(0);

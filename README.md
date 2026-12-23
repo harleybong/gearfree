@@ -185,6 +185,15 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.4.3
+
+Mesma correção do início com o Windows da 2.4.2, mais a saída
+visível quando a bandeja não registra: fechar só esconde com
+ícone presente de verdade no shell, janela escondida sem
+bandeja por 30 segundos aparece uma vez com aviso, e a
+segunda abertura só encerra ao achar janela do executável do
+Perin, não qualquer janela chamada Perin.
+
 ## Versão 2.4.2
 
 Correção do início com o Windows relatado com a opção ativa:
