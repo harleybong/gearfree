@@ -243,6 +243,13 @@ impl Settings {
         #[cfg(windows)]
         let base = std::env::var_os("APPDATA")
             .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("USERPROFILE").map(|perfil| {
+                    std::path::PathBuf::from(perfil)
+                        .join("AppData")
+                        .join("Roaming")
+                })
+            })
             .unwrap_or_else(|| std::path::PathBuf::from("."));
         #[cfg(not(windows))]
         let base = std::env::var_os("HOME")
@@ -272,31 +279,43 @@ impl Settings {
 
     /// Lê a configuração do Perin; se ela ainda não existe, lê a
     /// do GearFree para a renomeação não perder nada. Devolve
-    /// também se algum arquivo existia, para a autocura do
-    /// autostart não apagar escolha de quem nunca abriu o app.
-    fn load() -> (Self, bool) {
+    /// se algum arquivo existia e se ele estava ilegível:
+    /// config corrompido não é escolha desligada, e a autocura
+    /// não pode apagar o início com o Windows por causa dele.
+    fn load() -> (Self, bool, bool) {
         for caminho in [Self::path(), Self::path_antigo()] {
-            if let Ok(texto) = std::fs::read_to_string(&caminho) {
-                if let Ok(mut settings) = serde_json::from_str::<Settings>(&texto) {
-                    if settings.tray_devices.is_none() {
-                        settings.tray_devices = Some(if settings.tray_battery_mode == "all" {
-                            vec![
-                                "mouse".into(),
-                                "keyboard".into(),
-                                "controller".into(),
-                                "logitech".into(),
-                            ]
-                        } else {
-                            vec![settings.tray_device.clone()]
-                        });
+            match std::fs::read_to_string(&caminho) {
+                Ok(texto) => {
+                    if let Ok(mut settings) = serde_json::from_str::<Settings>(&texto) {
+                        if settings.tray_devices.is_none() {
+                            settings.tray_devices = Some(if settings.tray_battery_mode == "all" {
+                                vec![
+                                    "mouse".into(),
+                                    "keyboard".into(),
+                                    "controller".into(),
+                                    "logitech".into(),
+                                ]
+                            } else {
+                                vec![settings.tray_device.clone()]
+                            });
+                        }
+                        return (settings, true, false);
                     }
-                    return (settings, true);
+                    registrar_abertura(
+                        "config ilegivel, usando padroes sem apagar o arquivo nem o autostart",
+                    );
+                    return (Settings::default(), true, true);
                 }
-                registrar_abertura("config ilegivel, usando padroes sem apagar o arquivo");
-                return (Settings::default(), true);
+                Err(erro) if erro.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(erro) => {
+                    registrar_abertura(&format!(
+                        "config nao lido ({erro}), sem apagar o autostart"
+                    ));
+                    return (Settings::default(), true, true);
+                }
             }
         }
-        (Settings::default(), false)
+        (Settings::default(), false, false)
     }
 
     /// Grava sempre na pasta do Perin e devolve o erro em vez de
@@ -307,7 +326,20 @@ impl Settings {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| e.to_string())
+        // Escrita atômica: temporário na mesma pasta, sincroniza
+        // e renomeia. Truncar no lugar deixava config corrompido
+        // se o PC caísse no meio, e config corrompido apagava o
+        // início com o Windows na abertura seguinte.
+        let temporario = path.with_extension("json.tmp");
+        {
+            use std::io::Write;
+            let mut arquivo = std::fs::File::create(&temporario).map_err(|e| e.to_string())?;
+            arquivo
+                .write_all(text.as_bytes())
+                .map_err(|e| e.to_string())?;
+            arquivo.sync_all().map_err(|e| e.to_string())?;
+        }
+        std::fs::rename(&temporario, &path).map_err(|e| e.to_string())
     }
 
     /// Aparelhos escolhidos para a bandeja, já migrados.
@@ -355,6 +387,12 @@ struct TraySlot {
     icon: Option<tray_icon::TrayIcon>,
     last_key: String,
     last_tooltip: String,
+    /// Novas tentativas quando o Explorer ainda não aceitou o
+    /// ícone no logon. Sem isto, uma falha na abertura escondia
+    /// o Perin a sessão inteira, parecendo que não iniciou.
+    tentativas: u32,
+    proxima_tentativa: Instant,
+    presente_na_bandeja: bool,
 }
 
 /// Estado do envio de imagem para a tela TFT na interface.
@@ -495,7 +533,8 @@ struct Perin {
 }
 
 impl Perin {
-    fn new(cx: &mut Context<Self>, settings: Settings, autostart_status: String) -> Self {
+    fn new(cx: &mut Context<Self>, settings: Settings, autostart: (String, bool)) -> Self {
+        let (autostart_status, autostart_ok) = autostart;
         let (cmd_tx, rep_rx) = device::spawn();
         let _ = cmd_tx.send(Command::Refresh);
         let (kb_cmd_tx, kb_rep_rx) = k86::spawn();
@@ -581,7 +620,11 @@ impl Perin {
             debounce_ms: 8,
             fine_dpi: 1600,
             editor_dirty: false,
-            notice: None,
+            notice: if autostart_ok || autostart_status.is_empty() {
+                None
+            } else {
+                Some((None, false, autostart_status.clone()))
+            },
             update_status: tf("versão {}", &[VERSION]),
             update_rx: None,
             last_refresh: Instant::now(),
@@ -1050,7 +1093,7 @@ impl Perin {
             // Bandeja conferida antes da vigia: minimizar só
             // vira fechar para a bandeja com ícone presente.
             atualizar_bandeja(self);
-            let tem_bandeja = self.tray_slots.iter().any(|slot| slot.icon.is_some());
+            let tem_bandeja = self.tray_slots.iter().any(|slot| slot.presente_na_bandeja);
             vigia_visibilidade(tem_bandeja);
         }
         if self.last_refresh.elapsed() > Duration::from_secs(10) {
@@ -5690,13 +5733,23 @@ impl Perin {
                     self.settings.start_with_windows,
                     "op-iniciar",
                     |app, v| {
-                        app.settings.start_with_windows = v;
-                        let mut notice = None;
-                        app.settings.save_or_notice(&mut notice);
+                        // Registro primeiro, config depois: se o
+                        // registro falhar, o interruptor não muda
+                        // e config e Windows nunca divergem em
+                        // silêncio. Se o config falhar, desfaz o
+                        // registro e volta o interruptor.
                         match set_start_with_windows(v) {
                             Ok(status) => {
-                                app.autostart_status = status;
-                                if notice.is_none() {
+                                let anterior = app.settings.start_with_windows;
+                                app.settings.start_with_windows = v;
+                                let mut notice = None;
+                                app.settings.save_or_notice(&mut notice);
+                                if notice.is_some() {
+                                    app.settings.start_with_windows = anterior;
+                                    let _ = set_start_with_windows(anterior);
+                                    app.notice = notice;
+                                } else {
+                                    app.autostart_status = status;
                                     app.notice = Some((None, true,
                                         if v {
                                             t("Início com o Windows ligado e conferido.")
@@ -5712,9 +5765,6 @@ impl Perin {
                                 app.autostart_status = erro.clone();
                                 app.notice = Some((None, false, erro));
                             }
-                        }
-                        if notice.is_some() && app.notice.is_none() {
-                            app.notice = notice;
                         }
                     },
                 ))
@@ -5845,7 +5895,7 @@ impl Perin {
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ = clip.set_text(format!(
-                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}\n\n{}\n\n{}",
+                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
                                                 app.mouse.connection,
                                                 app.mouse.cable_present,
                                                 app.mouse.receiver_present,
@@ -5854,6 +5904,9 @@ impl Perin {
                                                 app.kb.diagnostic,
                                                 app.ctrl.diagnostic,
                                                 app.logi.diagnostic,
+                                                diagnostico_autostart(
+                                                    app.settings.start_with_windows
+                                                ),
                                                 diagnostico_janelas()
                                             ));
                                             // Aviso geral, sem dono: o
@@ -7843,12 +7896,25 @@ fn registrar_aumid() {}
 #[cfg(windows)]
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 #[cfg(windows)]
-const KEY_ALL_ACCESS: u32 = 0x000F_003F;
+/// Só consultar e gravar valores. Acesso total pode ser
+/// recusado por ACL em chave do usuário e, pior, a abertura
+/// recusada era tratada como chave inexistente ao apagar.
+const KEY_QUERY_AND_SET_VALUE: u32 = 0x0000_0001 | 0x0000_0002;
 #[cfg(windows)]
 const REG_SZ: u32 = 1;
+#[cfg(windows)]
+const REG_BINARY: u32 = 3;
+#[cfg(windows)]
+const ERROR_FILE_NOT_FOUND: i32 = 2;
 
 #[cfg(windows)]
 fn reg_open(subkey: &str, criar: bool) -> Result<isize, String> {
+    reg_open_codigo(subkey, criar)
+        .map_err(|resultado| format!("registro {subkey}: erro {resultado}"))
+}
+
+#[cfg(windows)]
+fn reg_open_codigo(subkey: &str, criar: bool) -> Result<isize, i32> {
     let nome = wide(subkey);
     let mut chave: isize = 0;
     let resultado = unsafe {
@@ -7859,7 +7925,7 @@ fn reg_open(subkey: &str, criar: bool) -> Result<isize, String> {
                 0,
                 std::ptr::null(),
                 0,
-                KEY_ALL_ACCESS,
+                KEY_QUERY_AND_SET_VALUE,
                 std::ptr::null(),
                 &mut chave,
                 std::ptr::null_mut(),
@@ -7869,15 +7935,17 @@ fn reg_open(subkey: &str, criar: bool) -> Result<isize, String> {
                 HKEY_CURRENT_USER,
                 nome.as_ptr(),
                 0,
-                KEY_ALL_ACCESS,
+                KEY_QUERY_AND_SET_VALUE,
                 &mut chave,
             )
         }
     };
     if resultado == 0 && chave != 0 {
         Ok(chave)
+    } else if resultado == 0 {
+        Err(-1)
     } else {
-        Err(format!("registro {subkey}: erro {resultado}"))
+        Err(resultado)
     }
 }
 
@@ -7911,8 +7979,14 @@ fn reg_set_string(subkey: &str, nome: &str, valor: &str) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn reg_get_string(subkey: &str, nome: &str) -> Option<String> {
-    let chave = reg_open(subkey, false).ok()?;
+fn reg_get_raw(subkey: &str, nome: &str) -> Result<Option<(u32, Vec<u8>)>, String> {
+    let chave = match reg_open_codigo(subkey, false) {
+        Ok(chave) => chave,
+        Err(ERROR_FILE_NOT_FOUND) => return Ok(None),
+        Err(resultado) => {
+            return Err(format!("abrir {subkey} para ler {nome}: erro {resultado}"));
+        }
+    };
     let nome_w = wide(nome);
     let mut kind = 0u32;
     let mut size = 0u32;
@@ -7926,44 +8000,135 @@ fn reg_get_string(subkey: &str, nome: &str) -> Option<String> {
             &mut size,
         )
     };
-    if resultado != 0 || size == 0 {
+    if resultado == ERROR_FILE_NOT_FOUND {
         unsafe { win::RegCloseKey(chave) };
-        return None;
+        return Ok(None);
     }
-    let mut buffer = vec![0u16; (size as usize).div_ceil(2)];
+    if resultado != 0 {
+        unsafe { win::RegCloseKey(chave) };
+        return Err(format!("ler {nome} em {subkey}: erro {resultado}"));
+    }
+    let mut buffer = vec![0u8; size as usize];
     let resultado = unsafe {
         win::RegQueryValueExW(
             chave,
             nome_w.as_ptr(),
             std::ptr::null_mut(),
             &mut kind,
-            buffer.as_mut_ptr() as *mut u8,
+            buffer.as_mut_ptr(),
             &mut size,
         )
     };
     unsafe { win::RegCloseKey(chave) };
-    if resultado != 0 {
-        return None;
+    if resultado == ERROR_FILE_NOT_FOUND {
+        return Ok(None);
     }
-    let texto = String::from_utf16_lossy(&buffer);
-    Some(texto.trim_end_matches('\0').to_string())
+    if resultado != 0 {
+        return Err(format!("ler {nome} em {subkey}: erro {resultado}"));
+    }
+    buffer.truncate(size as usize);
+    Ok(Some((kind, buffer)))
+}
+
+/// Expande %VARIAVEL% de valor REG_EXPAND_SZ, como o
+/// InstallLocation quando o instalador grava caminho com
+/// variável. Sem variável conhecida, mantém o texto.
+fn expandir_variaveis(texto: &str) -> String {
+    let mut saida = String::with_capacity(texto.len());
+    let mut resto = texto;
+    while let Some(inicio) = resto.find('%') {
+        saida.push_str(&resto[..inicio]);
+        let depois = &resto[inicio + 1..];
+        match depois.find('%') {
+            Some(fim) if fim > 0 => {
+                let nome = &depois[..fim];
+                match std::env::var(nome) {
+                    Ok(valor) => saida.push_str(&valor),
+                    Err(_) => {
+                        saida.push('%');
+                        saida.push_str(nome);
+                        saida.push('%');
+                    }
+                }
+                resto = &depois[fim + 1..];
+            }
+            _ => {
+                saida.push('%');
+                resto = depois;
+            }
+        }
+    }
+    saida.push_str(resto);
+    saida
+}
+
+#[cfg(windows)]
+fn reg_get_string(subkey: &str, nome: &str) -> Option<String> {
+    let (_kind, dados) = reg_get_raw(subkey, nome).ok()??;
+    let unidades: Vec<u16> = dados
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|par| u16::from_le_bytes([par[0], par[1]]))
+        .collect();
+    let texto = String::from_utf16_lossy(&unidades);
+    Some(expandir_variaveis(texto.trim_end_matches('\0')))
+}
+
+#[cfg(windows)]
+fn reg_set_binary(subkey: &str, nome: &str, valor: &[u8]) -> Result<(), String> {
+    let chave = reg_open(subkey, true)?;
+    let nome_w = wide(nome);
+    let resultado = unsafe {
+        win::RegSetValueExW(
+            chave,
+            nome_w.as_ptr(),
+            0,
+            REG_BINARY,
+            valor.as_ptr(),
+            valor.len() as u32,
+        )
+    };
+    unsafe { win::RegCloseKey(chave) };
+    if resultado != 0 {
+        return Err(format!("gravar {nome} em {subkey}: erro {resultado}"));
+    }
+    match reg_get_raw(subkey, nome)? {
+        Some((REG_BINARY, lido)) if lido == valor => Ok(()),
+        Some((kind, lido)) => Err(format!(
+            "conferência de {nome} falhou: tipo {kind}, {} byte(s) lidos",
+            lido.len()
+        )),
+        None => Err(format!("conferência de {nome} falhou: valor não voltou")),
+    }
 }
 
 #[cfg(windows)]
 fn reg_delete_value(subkey: &str, nome: &str) -> Result<(), String> {
-    let chave = match reg_open(subkey, false) {
+    let chave = match reg_open_codigo(subkey, false) {
         Ok(chave) => chave,
-        // Chave inexistente é estado já limpo, não erro.
-        Err(_) => return Ok(()),
+        // Só chave inexistente é estado já limpo. Acesso
+        // recusado precisa aparecer, senão o StartupApproved
+        // desativado ficava e a tela dizia conferido.
+        Err(ERROR_FILE_NOT_FOUND) => return Ok(()),
+        Err(resultado) => {
+            return Err(format!(
+                "abrir {subkey} para apagar {nome}: erro {resultado}"
+            ));
+        }
     };
     let nome_w = wide(nome);
     let resultado = unsafe { win::RegDeleteValueW(chave, nome_w.as_ptr()) };
     unsafe { win::RegCloseKey(chave) };
-    // 2 é ERROR_FILE_NOT_FOUND: valor já não existia.
-    if resultado == 0 || resultado == 2 {
-        Ok(())
-    } else {
-        Err(format!("apagar {nome} em {subkey}: erro {resultado}"))
+    if resultado != 0 && resultado != ERROR_FILE_NOT_FOUND {
+        return Err(format!("apagar {nome} em {subkey}: erro {resultado}"));
+    }
+    // Leitura de volta do apagamento, sempre.
+    match reg_get_raw(subkey, nome)? {
+        None => Ok(()),
+        Some(_) => Err(format!(
+            "conferência de {nome} falhou: valor continua em {subkey}"
+        )),
     }
 }
 
@@ -8021,34 +8186,131 @@ fn caminho_legado_temporario(valor: &str) -> bool {
         || baixo.contains("\\downloads\\")
 }
 
-/// Executável instalado do Perin, com reserva para o GearFree
-/// instalado durante a renomeação e, por fim, o executável
-/// atual quando ele não está em pasta temporária.
+/// Comando gravado na chave Run. Aspas sempre: caminho com
+/// espaço sem aspas é o Windows tentando executar a primeira
+/// palavra do caminho e desistindo em silêncio.
+fn comando_autostart(exe: &std::path::Path) -> String {
+    format!("\"{}\" --minimized", exe.to_string_lossy())
+}
+
+/// Estado aprovado que o Gerenciador de Tarefas grava no
+/// StartupApproved: 12 bytes, primeiro 02 ligado ou 03
+/// desativado. Apagar o valor também é ligado por padrão, mas
+/// gravar o estado explícito e ler de volta fecha a dúvida.
+fn startup_approved_blob(ligado: bool) -> [u8; 12] {
+    let mut blob = [0u8; 12];
+    blob[0] = if ligado { 0x02 } else { 0x03 };
+    blob
+}
+
+fn startup_approved_ligado(dados: Option<&[u8]>) -> bool {
+    match dados {
+        None => true,
+        Some(dados) => dados.first() == Some(&0x02),
+    }
+}
+
+/// Executável instalado do Perin pela fonte: pasta que o
+/// instalador registrou em Uninstall\Perin, depois a pasta
+/// padrão e, por fim, o executável atual fora de pasta
+/// temporária. Nunca o GearFree antigo: apontar para ele
+/// fazia o Windows abrir o app velho, ou nada, no lugar do
+/// Perin, e a autocura regravava esse caminho a cada abertura.
 #[cfg(windows)]
 fn exe_instalado() -> Option<std::path::PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
-    if let Some(local) = local {
-        for candidato in [
-            local.join("Perin").join("Perin.exe"),
-            local.join("GearFree").join("GearFree.exe"),
-            local.join("GearFree").join("Perin.exe"),
-        ] {
-            if candidato.exists() {
-                return Some(candidato);
-            }
+    if let Some(pasta) = reg_get_string(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Perin",
+        "InstallLocation",
+    ) {
+        let candidato = std::path::PathBuf::from(pasta).join("Perin.exe");
+        if candidato.is_file() {
+            return Some(candidato);
         }
     }
-    std::env::current_exe()
-        .ok()
-        .filter(|exe| !caminho_legado_temporario(&exe.to_string_lossy()))
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+        let candidato = local.join("Perin").join("Perin.exe");
+        if candidato.is_file() {
+            return Some(candidato);
+        }
+    }
+    std::env::current_exe().ok().filter(|exe| {
+        exe.file_name()
+            .map(|nome| nome.eq_ignore_ascii_case("Perin.exe"))
+            .unwrap_or(false)
+            && !caminho_legado_temporario(&exe.to_string_lossy())
+    })
+}
+
+/// Conferência final do início com o Windows, lendo as duas
+/// chaves depois de gravar: Run com o comando exato e
+/// StartupApproved ligado. Sem as duas, o Windows não abre,
+/// mesmo com a opção ligada na tela.
+#[cfg(windows)]
+fn conferir_autostart_ligado(valor: &str) -> Result<(), String> {
+    match reg_get_string(RUN_KEY, "Perin") {
+        Some(lido) if lido == valor => {}
+        Some(lido) => {
+            return Err(format!(
+                "conferência do início com o Windows falhou: Run tem {lido:?}"
+            ));
+        }
+        None => {
+            return Err("conferência do início com o Windows falhou: Run sem Perin".into());
+        }
+    }
+    let aprovado = reg_get_raw(STARTUP_APPROVED_RUN_KEY, "Perin")?;
+    let dados = aprovado.as_ref().map(|(_kind, dados)| dados.as_slice());
+    if startup_approved_ligado(dados) {
+        Ok(())
+    } else {
+        Err("conferência do início com o Windows falhou: StartupApproved desativado".into())
+    }
+}
+
+/// Diagnóstico do autostart para copiar nos Ajustes: opção
+/// salva, comando na chave Run, estado aprovado e executável
+/// que seria gravado. É a prova para o próximo relato não
+/// depender de chute.
+fn diagnostico_autostart(opcao_ligada: bool) -> String {
+    #[cfg(windows)]
+    {
+        let run = reg_get_string(RUN_KEY, "Perin").unwrap_or_else(|| "(sem entrada)".into());
+        let aprovado = match reg_get_raw(STARTUP_APPROVED_RUN_KEY, "Perin") {
+            Ok(Some((_kind, dados))) => format!(
+                "{} (primeiro byte {:#04x})",
+                if startup_approved_ligado(Some(&dados)) {
+                    "ligado"
+                } else {
+                    "desativado"
+                },
+                dados.first().copied().unwrap_or(0)
+            ),
+            Ok(None) => "sem entrada, ligado por padrão".into(),
+            Err(erro) => format!("erro ao ler: {erro}"),
+        };
+        let exe = exe_instalado()
+            .map(|exe| exe.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "(não achei)".into());
+        let atual = std::env::current_exe()
+            .map(|exe| exe.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "(desconhecido)".into());
+        format!(
+            "autostart: opção {}, Run Perin {run:?}, StartupApproved {aprovado}, executável instalado {exe}, executável atual {atual}",
+            if opcao_ligada { "ligada" } else { "desligada" }
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = opcao_ligada;
+        String::new()
+    }
 }
 
 /// Liga ou desliga o início com o Windows com conferência:
-/// valor Perin na chave Run apontando para
-/// %LOCALAPPDATA%\Perin\Perin.exe, estado desativado do
-/// StartupApproved limpo, legado MouseFree e GearFree de pasta
-/// temporária removido e leitura de volta antes de dizer que
-/// deu certo.
+/// valor Perin na chave Run apontando para o executável
+/// instalado, estado aprovado gravado como ligado, legado
+/// MouseFree e GearFree removido e leitura de volta das duas
+/// chaves antes de dizer que deu certo.
 fn set_start_with_windows(enabled: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
@@ -8058,16 +8320,26 @@ fn set_start_with_windows(enabled: bool) -> Result<String, String> {
                 t("Não achei o executável instalado do Perin para o início com o Windows.")
                     .to_string()
             })?;
-            let valor = format!("\"{}\" --minimized", exe.to_string_lossy());
+            let valor = comando_autostart(&exe);
             reg_set_string(RUN_KEY, "Perin", &valor)?;
             // Sem isto, desativar no Gerenciador de Tarefas
             // continuava valendo mesmo ligando a opção no app.
-            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "Perin")?;
+            // Estado explícito ligado, com leitura de volta,
+            // em vez de só apagar e torcer.
+            reg_set_binary(
+                STARTUP_APPROVED_RUN_KEY,
+                "Perin",
+                &startup_approved_blob(true),
+            )?;
             reg_delete_value(STARTUP_APPROVED_RUN_KEY, "GearFree")?;
             reg_delete_value(STARTUP_APPROVED_RUN_KEY, "MouseFree")?;
             // Entrada antiga do GearFree sai depois que a do
-            // Perin está gravada e conferida.
-            let _ = reg_delete_value(RUN_KEY, "GearFree");
+            // Perin está gravada e conferida, e erro aqui
+            // aparece: entrada velha viva abre o app antigo no
+            // logon e segura a instância única.
+            reg_delete_value(RUN_KEY, "GearFree")?;
+            reg_delete_value(RUN_KEY, "MouseFree")?;
+            conferir_autostart_ligado(&valor)?;
             registrar_abertura(&format!("autostart ligado e conferido: {valor}"));
             Ok(tf(
                 "Início com o Windows conferido: {}",
@@ -8076,8 +8348,10 @@ fn set_start_with_windows(enabled: bool) -> Result<String, String> {
         } else {
             reg_delete_value(RUN_KEY, "Perin")?;
             reg_delete_value(RUN_KEY, "GearFree")?;
+            reg_delete_value(RUN_KEY, "MouseFree")?;
             reg_delete_value(STARTUP_APPROVED_RUN_KEY, "Perin")?;
             reg_delete_value(STARTUP_APPROVED_RUN_KEY, "GearFree")?;
+            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "MouseFree")?;
             registrar_abertura("autostart desligado e conferido");
             Ok(t("Início com o Windows desligado e conferido.").into())
         }
@@ -8114,25 +8388,37 @@ fn limpar_legado_autostart() {
 /// Autocura na abertura: limpa o legado sempre e reaplica a
 /// escolha salva quando já havia configuração, com o estado
 /// visível nos Ajustes e no abertura.log.
-fn autocura_autostart(settings: &Settings, config_existia: bool) -> String {
+fn autocura_autostart(
+    settings: &Settings,
+    config_existia: bool,
+    config_ilegivel: bool,
+) -> (String, bool) {
     #[cfg(windows)]
     {
+        if config_ilegivel {
+            // Não tocar no Run: a escolha salva é desconhecida,
+            // não desligada.
+            return (
+                t("Configuração ilegível: início com o Windows não foi alterado.").into(),
+                false,
+            );
+        }
         limpar_legado_autostart();
         if !config_existia && !settings.start_with_windows {
-            return String::new();
+            return (String::new(), true);
         }
         match set_start_with_windows(settings.start_with_windows) {
-            Ok(status) => status,
+            Ok(status) => (status, true),
             Err(erro) => {
                 registrar_abertura(&format!("autocura do autostart falhou: {erro}"));
-                erro
+                (erro, false)
             }
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = (settings, config_existia);
-        String::new()
+        let _ = (settings, config_existia, config_ilegivel);
+        (String::new(), true)
     }
 }
 
@@ -8788,6 +9074,18 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     infos
 }
 
+/// Espera entre tentativas de registrar o ícone na bandeja:
+/// curta no logon, quando o Explorer ainda está subindo, e
+/// espaçada depois, sem martelar o shell a cada poll.
+fn bandeja_retry_delay(tentativas: u32) -> Duration {
+    match tentativas {
+        0..=2 => Duration::from_secs(1),
+        3..=9 => Duration::from_secs(2),
+        10..=29 => Duration::from_secs(5),
+        _ => Duration::from_secs(10),
+    }
+}
+
 #[cfg(windows)]
 fn atualizar_bandeja(app: &mut Perin) -> usize {
     use std::sync::Once;
@@ -8847,6 +9145,9 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
                     icon: None,
                     last_key: String::new(),
                     last_tooltip: String::new(),
+                    tentativas: 0,
+                    proxima_tentativa: Instant::now(),
+                    presente_na_bandeja: false,
                 });
                 app.tray_slots.len() - 1
             }
@@ -8859,7 +9160,7 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
         } else {
             info.tooltip.clone()
         };
-        if slot.icon.is_none() && slot.last_key != chave {
+        if slot.icon.is_none() && Instant::now() >= slot.proxima_tentativa {
             use tray_icon::menu::{Menu, MenuItem};
             let menu = Menu::new();
             let abrir = MenuItem::with_id("perin-abrir", t("Abrir"), true, None);
@@ -8887,28 +9188,51 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
                         .build()
                     {
                         Ok(tray) => {
+                            // Objeto criado não prova ícone no
+                            // shell: a biblioteca engole a falha
+                            // do NIM_ADD esperando um
+                            // TaskbarCreated que pode já ter
+                            // passado. Presença só com retângulo.
+                            slot.presente_na_bandeja = tray.rect().is_some();
                             slot.icon = Some(tray);
                             slot.last_key = chave.clone();
                             slot.last_tooltip = tooltip.clone();
+                            slot.proxima_tentativa =
+                                Instant::now() + bandeja_retry_delay(slot.tentativas);
                             registrar_abertura(&format!(
-                                "icone da bandeja criado: {:?}",
-                                info.device
+                                "icone da bandeja criado: {:?}, presente {}",
+                                info.device, slot.presente_na_bandeja
                             ));
                         }
                         Err(erro) => {
-                            // Sem repetir a cada poll: tenta de
-                            // novo quando o estado mudar.
+                            // Tenta de novo com espera, sem
+                            // depender de o estado mudar: no
+                            // logon o estado do ícone do app
+                            // nunca muda e a falha antiga
+                            // escondia o Perin a sessão inteira.
+                            slot.tentativas += 1;
+                            slot.proxima_tentativa =
+                                Instant::now() + bandeja_retry_delay(slot.tentativas);
                             slot.last_key = chave.clone();
-                            registrar_abertura(&format!(
-                                "icone da bandeja falhou {:?}: {erro}",
-                                info.device
-                            ));
+                            if slot.tentativas == 1 || slot.tentativas.is_multiple_of(10) {
+                                registrar_abertura(&format!(
+                                    "icone da bandeja falhou {:?} tentativa {}: {erro}",
+                                    info.device, slot.tentativas
+                                ));
+                            }
                         }
                     }
                 }
                 Err(erro) => {
+                    slot.tentativas += 1;
+                    slot.proxima_tentativa = Instant::now() + bandeja_retry_delay(slot.tentativas);
                     slot.last_key = chave.clone();
-                    registrar_abertura(&format!("icone da bandeja invalido: {erro}"));
+                    if slot.tentativas == 1 || slot.tentativas.is_multiple_of(10) {
+                        registrar_abertura(&format!(
+                            "icone da bandeja invalido tentativa {}: {erro}",
+                            slot.tentativas
+                        ));
+                    }
                 }
             }
         } else if slot.last_key != chave {
@@ -8919,19 +9243,62 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
                 } else {
                     tray_battery_rgba(info.device, info.kind, info.battery, info.charging, tamanho)
                 };
-                if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32) {
-                    let _ = tray.set_icon(Some(icon));
+                let falhou = match tray_icon::Icon::from_rgba(rgba, tamanho as u32, tamanho as u32)
+                {
+                    Ok(icon) => tray.set_icon(Some(icon)).is_err(),
+                    Err(_) => true,
+                };
+                if falhou {
+                    slot.presente_na_bandeja = false;
+                    slot.proxima_tentativa = Instant::now();
                 }
             }
             slot.last_key = chave;
         }
         if slot.last_tooltip != tooltip {
-            if let Some(tray) = &slot.icon {
-                let _ = tray.set_tooltip(Some(&tooltip));
+            let falhou = slot
+                .icon
+                .as_ref()
+                .map(|tray| tray.set_tooltip(Some(&tooltip)).is_err())
+                .unwrap_or(false);
+            if falhou {
+                slot.presente_na_bandeja = false;
+                slot.proxima_tentativa = Instant::now();
             }
             slot.last_tooltip = tooltip;
         }
-        if slot.icon.is_some() {
+        // Vigia de presença: ícone que o shell não conhece
+        // registra de novo. Cobre logon antes do Explorer,
+        // TaskbarCreated perdido e Explorer reiniciado.
+        if slot.icon.is_some() && Instant::now() >= slot.proxima_tentativa {
+            let presente = slot
+                .icon
+                .as_ref()
+                .map(|tray| tray.rect().is_some())
+                .unwrap_or(false);
+            if presente {
+                if !slot.presente_na_bandeja {
+                    registrar_abertura(&format!("icone da bandeja presente: {:?}", info.device));
+                }
+                slot.presente_na_bandeja = true;
+                slot.tentativas = 0;
+                slot.proxima_tentativa = Instant::now() + Duration::from_secs(10);
+            } else {
+                slot.presente_na_bandeja = false;
+                slot.tentativas += 1;
+                if let Some(tray) = &slot.icon {
+                    let _ = tray.set_visible(true);
+                }
+                slot.proxima_tentativa = Instant::now() + bandeja_retry_delay(slot.tentativas);
+                if slot.tentativas == 1 || slot.tentativas.is_multiple_of(10) {
+                    registrar_abertura(&format!(
+                        "icone da bandeja ausente {:?}, registrando de novo, tentativa {}",
+                        info.device, slot.tentativas
+                    ));
+                }
+            }
+        }
+        if slot.presente_na_bandeja {
             criados += 1;
         }
     }
@@ -9361,6 +9728,15 @@ fn main() {
         registrar_abertura(&format!("panico: {info}"));
     }));
     registrar_aumid();
+    // Configuração e autocura antes da instância única: segunda
+    // abertura também conserta o autostart, em vez de sinalizar
+    // e sair sem tocar no registro.
+    let (settings, config_existia, config_ilegivel) = Settings::load();
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = std::fs::remove_file(format!("{}:Zone.Identifier", exe.to_string_lossy()));
+    }
+    let autostart = autocura_autostart(&settings, config_existia, config_ilegivel);
     #[cfg(windows)]
     instancia_unica();
     // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela
@@ -9377,16 +9753,6 @@ fn main() {
         NASCEU_ESCONDIDA.store(start_minimized, std::sync::atomic::Ordering::SeqCst);
         AUXILIARES_ATE.store(now_secs() + 10, std::sync::atomic::Ordering::SeqCst);
     }
-    let (settings, config_existia) = Settings::load();
-    // Autocura do autostart com conferência e limpeza do legado
-    // MouseFree e GearFree de pasta temporária, sempre na
-    // abertura. A marca de download do próprio executável também
-    // sai aqui, para o SmartScreen não voltar a cada início.
-    #[cfg(windows)]
-    if let Ok(exe) = std::env::current_exe() {
-        let _ = std::fs::remove_file(format!("{}:Zone.Identifier", exe.to_string_lossy()));
-    }
-    let autostart_status = autocura_autostart(&settings, config_existia);
     apply_preference(&settings.language);
     CLOSE_TO_TRAY.store(settings.close_to_tray, std::sync::atomic::Ordering::SeqCst);
     Application::new().run(move |cx: &mut App| {
@@ -9432,7 +9798,7 @@ fn main() {
                         mostrar_janela(false);
                     }
                     cx.new(|cx| {
-                        let mut app = Perin::new(cx, settings, autostart_status);
+                        let mut app = Perin::new(cx, settings, autostart);
                         #[cfg(windows)]
                         {
                             // Bandeja conferida já na abertura,
@@ -10994,6 +11360,35 @@ mod tests {
         let settings: Settings = serde_json::from_str("{}").unwrap();
         assert!(!settings.start_with_windows);
         assert!(settings.close_to_tray);
+    }
+
+    #[test]
+    fn autostart_comando_com_aspas_e_estado_aprovado() {
+        assert_eq!(
+            comando_autostart(std::path::Path::new(
+                "C:\\Users\\x\\AppData\\Local\\Perin\\Perin.exe"
+            )),
+            "\"C:\\Users\\x\\AppData\\Local\\Perin\\Perin.exe\" --minimized"
+        );
+        // Blob do Gerenciador de Tarefas: 02 ligado, 03
+        // desativado, sem entrada ligado por padrão.
+        assert_eq!(startup_approved_blob(true)[0], 0x02);
+        assert_eq!(startup_approved_blob(false)[0], 0x03);
+        assert_eq!(startup_approved_blob(true).len(), 12);
+        assert!(startup_approved_ligado(None));
+        assert!(startup_approved_ligado(Some(&startup_approved_blob(true))));
+        assert!(!startup_approved_ligado(Some(&startup_approved_blob(
+            false
+        ))));
+        assert!(!startup_approved_ligado(Some(&[])));
+    }
+
+    #[test]
+    fn bandeja_tenta_de_novo_com_espera_crescente() {
+        assert_eq!(bandeja_retry_delay(0), Duration::from_secs(1));
+        assert_eq!(bandeja_retry_delay(3), Duration::from_secs(2));
+        assert_eq!(bandeja_retry_delay(10), Duration::from_secs(5));
+        assert_eq!(bandeja_retry_delay(100), Duration::from_secs(10));
     }
 
     #[test]

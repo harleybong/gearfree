@@ -831,6 +831,11 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "Start with Windows verified: {}",
         "Inicio con Windows verificado: {}",
     ),
+    (
+        "Configuração ilegível: início com o Windows não foi alterado.",
+        "Unreadable settings: start with Windows was left unchanged.",
+        "Configuración ilegible: el inicio con Windows no se cambió.",
+    ),
     (" · última leitura às {}", " · last reading at {}", " · última lectura a las {}"),
     (
         "Perin · Darmoshark M3 · {}% · {}{}",

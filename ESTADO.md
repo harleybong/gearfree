@@ -1161,3 +1161,55 @@ instalador NSIS e zip Perin-2.4.1.zip 13.555.494 bytes SHA-256
 Falta o teste real dele: menu só com mouse e teclado, controle
 e Logitech ausentes fora, e plugar e desplugar aparecendo e
 sumindo sem ficar preso na tela do aparelho que saiu.
+
+## 2.4.2 não inicia com o Windows com a opção ativa (2026-12-23)
+
+Relato dele na 2.4.1. Causas provadas no código, em camadas:
+o apagamento do StartupApproved tratava qualquer erro de
+abertura como chave inexistente e retornava sucesso, com
+KEY_ALL_ACCESS pedido para tudo, então estado desativado do
+Gerenciador de Tarefas podia ficar com a tela dizendo
+conferido; exe_instalado tinha reserva para o GearFree antigo
+e ignorava a pasta customizada do instalador, autocura
+regravando caminho velho a cada abertura; legado MouseFree
+não temporário nunca saía e erro ao apagar GearFree era
+descartado; config corrompido voltava padrão com existia
+verdadeiro e a autocura apagava o Run, com save truncando no
+lugar; interruptor gravava config antes do registro e
+divergia em silêncio; bandeja contava objeto criado como
+ícone presente, a biblioteca engole a falha do NIM_ADD no
+logon esperando TaskbarCreated que pode já ter passado, e a
+falha de criação só tentava de novo se o estado mudasse, o
+que no ícone do app nunca acontece, processo escondido a
+sessão inteira parecendo não ter iniciado.
+
+Correção: acesso ao registro só consultar e gravar, só
+ERROR_FILE_NOT_FOUND como limpo, apagamento com leitura de
+volta, estado aprovado explícito ligado em 12 bytes com
+primeiro byte 02 e conferência final das duas chaves,
+executável pela InstallLocation do instalador, depois pasta
+padrão, nunca GearFree, legado apagado nos dois sentidos com
+erro propagado, config ilegível sem tocar no Run e save
+atômico com temporário e rename, registro antes do config no
+interruptor com reversão em erro, falha de autocura como
+aviso na abertura, autocura antes da instância única,
+diagnóstico copiável com autostart, instalador preservando
+início existente na pasta escolhida com estado aprovado
+ligado, e vigia de presença da bandeja pelo retângulo do
+shell com nova tentativa em espera crescente e registro de
+novo do ícone ausente. Testes puros novos do comando com
+aspas, blob aprovado e espera da bandeja, chave nova nos
+três idiomas com paridade executada.
+
+Verde local na máquina do assistente, sem compilar no PC
+dele: fmt, clippy rigoroso no alvo Windows com -D warnings
+sem aviso do código do Perin, só avisos antigos do GPUI
+vendorizado, testes compilando no alvo Windows, paridade dos
+três idiomas executada isolada, build release Windows
+Perin.exe 16.317.952 bytes com a versão 2.4.2 dentro,
+importações só de bibliotecas do próprio Windows, instalador
+NSIS e zip Perin-2.4.2.zip SHA-256
+93383c26b4d50efeb44990d6bcb90487295f3a27618b79f15720395eda3802c4.
+Falta o teste real dele: reiniciar o PC com a opção ligada e
+conferir ícone na bandeja sem abrir o app na mão, e desligar
+e ligar a opção vendo o estado no Gerenciador de Tarefas.

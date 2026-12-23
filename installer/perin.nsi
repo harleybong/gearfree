@@ -6,19 +6,19 @@
 
 Unicode True
 Name "Perin"
-OutFile "..\dist\Perin-2.4.1-instalador.exe"
+OutFile "..\dist\Perin-2.4.2-instalador.exe"
 InstallDir "$LOCALAPPDATA\Perin"
 RequestExecutionLevel user
 Icon "..\assets\icon.ico"
 UninstallIcon "..\assets\icon.ico"
-VIProductVersion "2.4.1.0"
+VIProductVersion "2.4.2.0"
 VIAddVersionKey "ProductName" "Perin"
 VIAddVersionKey "FileDescription" "Instalador do Perin, configurador de periféricos no PC"
 VIAddVersionKey "CompanyName" "Harley Nascimento"
-VIAddVersionKey "FileVersion" "2.4.1.0"
-VIAddVersionKey "ProductVersion" "2.4.1.0"
+VIAddVersionKey "FileVersion" "2.4.2.0"
+VIAddVersionKey "ProductVersion" "2.4.2.0"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Harley Nascimento"
-VIAddVersionKey "OriginalFilename" "Perin-2.4.1-instalador.exe"
+VIAddVersionKey "OriginalFilename" "Perin-2.4.2-instalador.exe"
 
 ; Identidade do app nas notificações e na barra de tarefas.
 ; O programa precisa enviar o toast com este mesmo AUMID.
@@ -45,15 +45,22 @@ FunctionEnd
 Function LimparLegado
   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GearFree"
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MouseFree"
+  ReadRegStr $2 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Perin"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "GearFree"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MouseFree"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "GearFree"
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "MouseFree"
   ${If} $0 != ""
   ${OrIf} $1 != ""
+  ${OrIf} $2 != ""
+    ; Quem já iniciava com o Windows continua iniciando, agora
+    ; apontando para a pasta escolhida nesta instalação, mesmo
+    ; fora da pasta padrão. O programa confere de novo ao abrir.
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Perin" '"$INSTDIR\Perin.exe" --minimized'
-    ; Sem estado desativado herdado, senão o Windows segura o início.
-    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Perin"
+    ; Estado aprovado ligado, igual ao Gerenciador de Tarefas:
+    ; 02 no primeiro byte. Sem isto o Windows segura o início
+    ; mesmo com a entrada na chave Run.
+    WriteRegBin HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "Perin" 020000000000000000000000
   ${EndIf}
   Delete "$DESKTOP\GearFree.lnk"
   Delete "$DESKTOP\MouseFree.lnk"
@@ -113,7 +120,7 @@ Section "Instalar"
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${AUMID}" "IconUri" "$INSTDIR\Perin.ico"
   WriteUninstaller "$INSTDIR\desinstalar.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayName" "Perin"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayVersion" "2.4.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayVersion" "2.4.2"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "Publisher" "Harley Nascimento"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "DisplayIcon" "$INSTDIR\Perin.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Perin" "InstallLocation" "$INSTDIR"

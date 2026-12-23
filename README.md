@@ -185,6 +185,20 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.4.2
+
+Correção do início com o Windows relatado com a opção ativa:
+estado aprovado gravado como ligado e conferido nas duas
+chaves do registro, sem erro de abertura virar sucesso em
+silêncio, executável instalado pela pasta registrada no
+instalador e nunca o GearFree antigo, legado removido nos
+dois sentidos, config corrompido sem apagar o início e
+gravação atômica das configurações. Bandeja com vigia de
+presença: ícone que o Explorer ainda não aceitou no logon
+registra de novo com espera crescente, em vez de o app ficar
+escondido a sessão inteira. Diagnóstico copiável agora inclui
+o autostart. Instalador preserva o início na pasta escolhida.
+
 ## Versão 2.4.1
 
 Menu lateral inteligente só com aparelho conectado de verdade:
