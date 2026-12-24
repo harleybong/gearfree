@@ -199,6 +199,12 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.5.1
+
+Ajustes sem cartão Logitech: suporte catalogado não aparece
+nos Ajustes sem aparelho. Conectando um Logitech, ele segue
+aparecendo no menu de conectados com a tela própria.
+
 ## Versão 2.5.0
 
 Instalação sem brigar com a origem e com escopo de verdade.

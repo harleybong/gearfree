@@ -5557,7 +5557,6 @@ impl Perin {
             ("mouse", "Mouse", "Darmoshark M3"),
             ("keyboard", "Teclado", "Attack Shark K86"),
             ("controller", "Controle", "8BitDo Pro 3"),
-            ("logitech", "Logitech", "HID++ catalogado, não testado"),
         ]
         .into_iter()
         .enumerate()
@@ -5613,12 +5612,7 @@ impl Perin {
                     .id(("bandeja-atalho", indice))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.settings.tray_devices = Some(if todos {
-                            vec![
-                                "mouse".into(),
-                                "keyboard".into(),
-                                "controller".into(),
-                                "logitech".into(),
-                            ]
+                            vec!["mouse".into(), "keyboard".into(), "controller".into()]
                         } else {
                             Vec::new()
                         });
