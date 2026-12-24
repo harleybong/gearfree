@@ -1503,6 +1503,51 @@ pub const ENTRIES: &[(&str, &str, &str)] = &[
         "HID++ cataloged, not tested",
         "HID++ catalogado, no probado",
     ),
+    (
+        "versão {}, instalação da Microsoft Store",
+        "version {}, Microsoft Store installation",
+        "versión {}, instalación de Microsoft Store",
+    ),
+    (
+        "Instalado pela Microsoft Store: a atualização é pela loja, sem baixar instalador do GitHub. Abri a Microsoft Store para você atualizar por lá.",
+        "Installed from the Microsoft Store: updates come from the Store, with no GitHub installer download. I opened the Microsoft Store so you can update there.",
+        "Instalado desde Microsoft Store: la actualización es por la tienda, sin descargar el instalador de GitHub. Abrí Microsoft Store para que actualices desde allí.",
+    ),
+    (
+        "Não consegui confirmar se esta instalação é da Microsoft Store (erro {}). Nada foi baixado; tente de novo.",
+        "I could not confirm whether this installation is from the Microsoft Store (error {}). Nothing was downloaded; try again.",
+        "No pude confirmar si esta instalación es de Microsoft Store (error {}). No se descargó nada; inténtalo de nuevo.",
+    ),
+    (
+        "Achei o Perin instalado para você e para todos os usuários ao mesmo tempo. Nada foi baixado: desinstale um dos dois para não duplicar a instalação.",
+        "I found Perin installed both for you and for all users at the same time. Nothing was downloaded: uninstall one of them so the installation is not duplicated.",
+        "Encontré Perin instalado para ti y para todos los usuarios al mismo tiempo. No se descargó nada: desinstala uno de los dos para no duplicar la instalación.",
+    ),
+    (
+        "Instalador da versão {} baixado e aberto no mesmo escopo instalado: {}. Feche o Perin pela bandeja se ele pedir.",
+        "Version {} installer downloaded and opened in the same installed scope: {}. Close Perin from the tray if it asks.",
+        "Instalador de la versión {} descargado y abierto en el mismo ámbito instalado: {}. Cierra Perin desde la bandeja si lo pide.",
+    ),
+    (
+        "só para o usuário atual",
+        "only for the current user",
+        "solo para el usuario actual",
+    ),
+    (
+        "todos os usuários deste computador",
+        "all users of this computer",
+        "todos los usuarios de este ordenador",
+    ),
+    (
+        "Instalador da versão {} baixado, mas não consegui abrir. Tente de novo.",
+        "Version {} installer downloaded, but I could not open it. Try again.",
+        "Instalador de la versión {} descargado, pero no pude abrirlo. Inténtalo de nuevo.",
+    ),
+    (
+        "Instalado pela Microsoft Store: o início com o Windows é gerenciado pelo Windows, em Configurações, Aplicativos, Inicialização. O Perin não grava a chave Run neste modo.",
+        "Installed from the Microsoft Store: starting with Windows is managed by Windows, in Settings, Apps, Startup. Perin does not write the Run key in this mode.",
+        "Instalado desde Microsoft Store: el inicio con Windows lo gestiona Windows, en Configuración, Aplicaciones, Inicio. Perin no escribe la clave Run en este modo.",
+    ),
 ];
 
 #[cfg(test)]

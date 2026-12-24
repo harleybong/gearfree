@@ -1231,3 +1231,66 @@ Perin.exe 16.321.024 bytes com a versão 2.4.3 dentro,
 instalador NSIS e zip Perin-2.4.3.zip 13.574.637 bytes
 SHA-256
 27e6f7e8b9203fa83c14ac742f84b3b969d017b073528c2555b8b5ca437e99bb.
+
+## 2.5.0 loja sem brigar e escopo de instalação (2026-12-24)
+
+Tarefa C. Atualização dentro do app reconhecendo instalação da
+loja pela fonte Microsoft: GetCurrentPackageFullName sem buffer,
+122 ERROR_INSUFFICIENT_BUFFER é processo com identidade de
+pacote, 15700 APPMODEL_ERROR_NO_PACKAGE é sem pacote e outro
+código é erro dito na tela sem baixar nada, conforme Microsoft
+Learn, Detect package identity and runtime context. Com pacote:
+atualização abre a Microsoft Store e não baixa instalador do
+GitHub por cima, sem gravar chave Run de autostart, sem registrar
+AUMID próprio e toast sem forçar o AUMID do instalador, porque a
+identidade é do pacote. Limite honesto: executável solto vendido
+pela loja sem identidade de pacote não é detectável por essa API;
+o reconhecimento é de pacote, MSIX ou identidade externa.
+
+Instalador do GitHub NSIS perguntando o escopo nos três idiomas,
+só para o usuário atual ou para todos os usuários, começando sem
+administrador e elevando só no escopo de todos. Valendo de
+verdade: usuário atual em %LOCALAPPDATA%\Perin, atalhos do
+usuário, desinstalador, AUMID e InstallScope no HKCU; todos em
+Program Files, atalhos públicos, desinstalador, AUMID e
+InstallScope no HKLM, vista de registro de 64 bits nos dois.
+Autostart continua preferência de cada usuário na chave Run de
+quem ligou, apontando para o executável do escopo, com entrada
+HKLM antiga preservada no escopo de todos e migrada ao trocar
+para só usuário. Trocar de escopo na mão remove a instalação do
+outro, atalhos, desinstalador, identidade e arquivos, com
+ajudante elevado do próprio instalador para remover todos os
+usuários ao descer para só usuário, sem duplicar. Desinstalador
+sabe o próprio escopo pelo argumento, pelo registro ou pela
+pasta, eleva só no de todos e remove só o dele. Limite: autostart
+de outros usuários apontando para a instalação de todos não é
+limpo pelo desinstalador de um usuário só.
+
+Atualização respeitando o escopo instalado: o app resolve o
+escopo pelas pastas registradas no HKCU, com reserva WOW6432Node
+do instalador antigo, e no HKLM, depois pelo caminho do
+executável, e abre o instalador baixado com /CurrentUser ou
+/AllUsers, pulando a pergunta e reaproveitando a pasta instalada.
+Executável solto sem instalação abre o instalador perguntando.
+Achando os dois escopos ao mesmo tempo, avisa e não baixa nada
+até um ser desinstalado. Diagnóstico copiável ganhou origem e
+escopo. Chaves novas nos três idiomas com paridade executada.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+fmt limpo, clippy rigoroso no alvo Windows com -D warnings sem
+aviso do código do Perin, só avisos antigos do GPUI vendorizado,
+testes compilando no alvo Windows, lógica pura nova e paridade
+dos três idiomas executadas em harness com 3 testes, build
+release Windows Perin.exe 16.335.360 bytes com a versão 2.5.0 e
+GetCurrentPackageFullName importado do kernel32, importações só
+de bibliotecas do próprio Windows, instalador NSIS e zip
+Perin-2.5.0.zip 13.627.043 bytes SHA-256
+5ff79bddb65ce6feb38fd06d1368e086de8a69735242db58eed3f1047ed32da3.
+Versão 2.5.0 em Cargo, lock, instalador, manifest.rc com
+FILEVERSION corrigido para 2,5,0,0, README, ESTADO e workflow
+local. Falta o teste real dele: instalar só para o usuário atual
+e para todos os usuários conferindo pasta, atalhos, autostart e
+desinstalador de cada escopo, atualizar dentro do app nos dois
+escopos sem trocar nem duplicar, trocar de escopo na mão, e
+pacote da loja quando existir, conferindo atualização pela loja
+sem download do GitHub.

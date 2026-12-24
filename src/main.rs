@@ -17,6 +17,14 @@
 //! da configuração antiga em %APPDATA%\GearFree quando a pasta
 //! do Perin ainda não existe, e a atualização tentando primeiro
 //! o repositório novo e depois o antigo.
+//!
+//! Instalação da Microsoft Store, com identidade de pacote, não
+//! briga com a loja: atualização pela loja sem baixar instalador
+//! do GitHub, sem gravar chave Run e sem registrar AUMID próprio.
+//! Instalação pelo GitHub pergunta no instalador se é só para o
+//! usuário atual ou para todos, e a atualização dentro do app
+//! reabre o instalador no mesmo escopo já instalado, sem trocar
+//! de escopo em silêncio nem duplicar a instalação.
 
 mod controller;
 mod device;
@@ -629,7 +637,11 @@ impl Perin {
             } else {
                 Some((None, false, autostart_status.clone()))
             },
-            update_status: tf("versão {}", &[VERSION]),
+            update_status: if instalado_pela_loja() {
+                tf("versão {}, instalação da Microsoft Store", &[VERSION])
+            } else {
+                tf("versão {}", &[VERSION])
+            },
             update_rx: None,
             last_refresh: Instant::now(),
             kb_last_refresh: Instant::now(),
@@ -1517,8 +1529,14 @@ impl Perin {
 /// Notificação com identidade do Perin: app_id próprio e nome do
 /// app, nunca o caminho do PowerShell.
 fn notify_low_battery(corpo: &str) {
-    let _ = notify_rust::Notification::new()
-        .app_id(APP_ID)
+    // Com identidade de pacote, quem nomeia o toast é o pacote
+    // da loja; forçar o AUMID do instalador do GitHub brigaria
+    // com a identidade que o Windows já deu ao processo.
+    let mut notificacao = notify_rust::Notification::new();
+    if !instalado_pela_loja() {
+        notificacao.app_id(APP_ID);
+    }
+    let _ = notificacao
         .appname("Perin")
         .summary("Perin")
         .body(corpo)
@@ -7785,6 +7803,7 @@ mod win {
     #[link(name = "kernel32")]
     extern "system" {
         pub fn GetCurrentProcessId() -> u32;
+        pub fn GetCurrentPackageFullName(length: *mut u32, full_name: *mut u16) -> i32;
         pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
         pub fn QueryFullProcessImageNameW(
             process: isize,
@@ -7907,6 +7926,11 @@ fn registrar_abertura(etapa: &str) {
 /// carrega o mesmo AUMID, sincronizado com a frente instalador.
 #[cfg(windows)]
 fn registrar_aumid() {
+    if instalado_pela_loja() {
+        // Pacote da loja já tem identidade própria; registrar
+        // outro AUMID no HKCU só criaria identidade duplicada.
+        return;
+    }
     unsafe {
         let app_id = wide(APP_ID);
         win::SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
@@ -7933,6 +7957,8 @@ fn registrar_aumid() {}
 #[cfg(windows)]
 const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
 #[cfg(windows)]
+const HKEY_LOCAL_MACHINE: isize = 0x8000_0002u32 as i32 as isize;
+#[cfg(windows)]
 /// Só consultar e gravar valores. Acesso total pode ser
 /// recusado por ACL em chave do usuário e, pior, a abertura
 /// recusada era tratada como chave inexistente ao apagar.
@@ -7952,12 +7978,17 @@ fn reg_open(subkey: &str, criar: bool) -> Result<isize, String> {
 
 #[cfg(windows)]
 fn reg_open_codigo(subkey: &str, criar: bool) -> Result<isize, i32> {
+    reg_open_codigo_raiz(HKEY_CURRENT_USER, subkey, criar)
+}
+
+#[cfg(windows)]
+fn reg_open_codigo_raiz(raiz: isize, subkey: &str, criar: bool) -> Result<isize, i32> {
     let nome = wide(subkey);
     let mut chave: isize = 0;
     let resultado = unsafe {
         if criar {
             win::RegCreateKeyExW(
-                HKEY_CURRENT_USER,
+                raiz,
                 nome.as_ptr(),
                 0,
                 std::ptr::null(),
@@ -7968,13 +7999,7 @@ fn reg_open_codigo(subkey: &str, criar: bool) -> Result<isize, i32> {
                 std::ptr::null_mut(),
             )
         } else {
-            win::RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                nome.as_ptr(),
-                0,
-                KEY_QUERY_AND_SET_VALUE,
-                &mut chave,
-            )
+            win::RegOpenKeyExW(raiz, nome.as_ptr(), 0, KEY_QUERY_AND_SET_VALUE, &mut chave)
         }
     };
     if resultado == 0 && chave != 0 {
@@ -8017,7 +8042,16 @@ fn reg_set_string(subkey: &str, nome: &str, valor: &str) -> Result<(), String> {
 
 #[cfg(windows)]
 fn reg_get_raw(subkey: &str, nome: &str) -> Result<Option<(u32, Vec<u8>)>, String> {
-    let chave = match reg_open_codigo(subkey, false) {
+    reg_get_raw_raiz(HKEY_CURRENT_USER, subkey, nome)
+}
+
+#[cfg(windows)]
+fn reg_get_raw_raiz(
+    raiz: isize,
+    subkey: &str,
+    nome: &str,
+) -> Result<Option<(u32, Vec<u8>)>, String> {
+    let chave = match reg_open_codigo_raiz(raiz, subkey, false) {
         Ok(chave) => chave,
         Err(ERROR_FILE_NOT_FOUND) => return Ok(None),
         Err(resultado) => {
@@ -8101,7 +8135,12 @@ fn expandir_variaveis(texto: &str) -> String {
 
 #[cfg(windows)]
 fn reg_get_string(subkey: &str, nome: &str) -> Option<String> {
-    let (_kind, dados) = reg_get_raw(subkey, nome).ok()??;
+    reg_get_string_raiz(HKEY_CURRENT_USER, subkey, nome)
+}
+
+#[cfg(windows)]
+fn reg_get_string_raiz(raiz: isize, subkey: &str, nome: &str) -> Option<String> {
+    let (_kind, dados) = reg_get_raw_raiz(raiz, subkey, nome).ok()??;
     let unidades: Vec<u16> = dados
         .as_chunks::<2>()
         .0
@@ -8206,6 +8245,200 @@ fn reg_list_values(subkey: &str) -> Vec<(String, String)> {
     valores
 }
 
+// ----------------------------------------------------------------
+// Origem da instalação e escopo. Pacote da Microsoft Store tem
+// identidade de pacote; instalação do GitHub não tem e vive em
+// um escopo, só usuário atual ou todos os usuários. As duas
+// coisas decidem atualização, autostart e identidade, sem uma
+// brigar com a outra.
+// ----------------------------------------------------------------
+
+/// Origem pelo código de GetCurrentPackageFullName, do jeito
+/// que a Microsoft documenta: sem buffer, 122
+/// (ERROR_INSUFFICIENT_BUFFER) é processo com identidade de
+/// pacote, 15700 (APPMODEL_ERROR_NO_PACKAGE) é processo sem
+/// pacote e qualquer outro código é erro, nunca chute de sem
+/// pacote. Fonte: Microsoft Learn, Detect package identity and
+/// runtime context.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum OrigemInstalacao {
+    Pacote,
+    SemPacote,
+    Desconhecida(i32),
+}
+
+fn classificar_codigo_pacote(codigo: i32) -> OrigemInstalacao {
+    match codigo {
+        122 => OrigemInstalacao::Pacote,
+        15700 => OrigemInstalacao::SemPacote,
+        outro => OrigemInstalacao::Desconhecida(outro),
+    }
+}
+
+fn origem_instalacao() -> OrigemInstalacao {
+    #[cfg(windows)]
+    {
+        let mut tamanho = 0u32;
+        let codigo = unsafe { win::GetCurrentPackageFullName(&mut tamanho, std::ptr::null_mut()) };
+        classificar_codigo_pacote(codigo)
+    }
+    #[cfg(not(windows))]
+    {
+        OrigemInstalacao::SemPacote
+    }
+}
+
+fn instalado_pela_loja() -> bool {
+    origem_instalacao() == OrigemInstalacao::Pacote
+}
+
+/// Escopo da instalação do GitHub, escolhido no instalador e
+/// valendo para pasta, atalhos, autostart, desinstalador e
+/// atualização.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EscopoInstalacao {
+    UsuarioAtual,
+    TodosUsuarios,
+}
+
+impl EscopoInstalacao {
+    /// Argumento que fixa o escopo no instalador e pula a
+    /// pergunta, para a atualização respeitar o já instalado.
+    fn argumento(self) -> &'static str {
+        match self {
+            EscopoInstalacao::UsuarioAtual => "/CurrentUser",
+            EscopoInstalacao::TodosUsuarios => "/AllUsers",
+        }
+    }
+
+    fn rotulo(self) -> &'static str {
+        match self {
+            EscopoInstalacao::UsuarioAtual => t("só para o usuário atual"),
+            EscopoInstalacao::TodosUsuarios => t("todos os usuários deste computador"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ResolucaoEscopo {
+    Conhecido(EscopoInstalacao),
+    Desconhecido,
+    Duplicado,
+}
+
+/// Caminho dentro de uma pasta, sem confundir prefixo de nome
+/// parecido: C:\Program Files2 não está em C:\Program Files.
+fn caminho_dentro(caminho: &str, pasta: &str) -> bool {
+    let caminho = caminho.replace('/', "\\").to_ascii_lowercase();
+    let pasta = pasta
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase();
+    !pasta.is_empty()
+        && caminho
+            .strip_prefix(&pasta)
+            .map(|resto| resto.starts_with('\\'))
+            .unwrap_or(false)
+}
+
+/// Escopo pelas pastas que os desinstaladores registraram:
+/// HKCU é só usuário atual, HKLM é todos os usuários. O
+/// executável atual dentro de uma delas decide; fora das duas,
+/// uma instalação só decide e duas instalações são duplicidade
+/// para resolver desinstalando uma, nunca chute de escopo.
+fn escopo_por_pastas(
+    exe: &str,
+    pasta_usuario: Option<&str>,
+    pasta_todos: Option<&str>,
+) -> ResolucaoEscopo {
+    let dentro_usuario = pasta_usuario
+        .map(|pasta| caminho_dentro(exe, pasta))
+        .unwrap_or(false);
+    let dentro_todos = pasta_todos
+        .map(|pasta| caminho_dentro(exe, pasta))
+        .unwrap_or(false);
+    match (dentro_usuario, dentro_todos) {
+        (true, false) => ResolucaoEscopo::Conhecido(EscopoInstalacao::UsuarioAtual),
+        (false, true) => ResolucaoEscopo::Conhecido(EscopoInstalacao::TodosUsuarios),
+        (true, true) => ResolucaoEscopo::Duplicado,
+        (false, false) => match (pasta_usuario.is_some(), pasta_todos.is_some()) {
+            (true, false) => ResolucaoEscopo::Conhecido(EscopoInstalacao::UsuarioAtual),
+            (false, true) => ResolucaoEscopo::Conhecido(EscopoInstalacao::TodosUsuarios),
+            (true, true) => ResolucaoEscopo::Duplicado,
+            (false, false) => ResolucaoEscopo::Desconhecido,
+        },
+    }
+}
+
+/// Escopo pelo caminho do executável quando não há registro:
+/// pasta padrão do usuário atual ou Program Files de todos.
+/// Executável solto, de zip ou de outra pasta, é desconhecido e
+/// o instalador pergunta, em vez de a atualização escolher.
+fn escopo_por_caminho_sistema(
+    exe: &str,
+    local_app_data: Option<&str>,
+    program_files: Option<&str>,
+    program_files_x86: Option<&str>,
+) -> Option<EscopoInstalacao> {
+    if let Some(local) = local_app_data {
+        if caminho_dentro(exe, &format!("{}\\Perin", local.trim_end_matches('\\'))) {
+            return Some(EscopoInstalacao::UsuarioAtual);
+        }
+    }
+    for pasta in [program_files, program_files_x86].into_iter().flatten() {
+        if caminho_dentro(exe, pasta) {
+            return Some(EscopoInstalacao::TodosUsuarios);
+        }
+    }
+    None
+}
+
+/// Pastas registradas pelos desinstaladores, usuário atual e
+/// todos. Instalador antigo de 32 bits gravava o HKCU na vista
+/// WOW6432Node, então ela entra como reserva da leitura.
+#[cfg(windows)]
+fn pastas_instaladas() -> (Option<String>, Option<String>) {
+    const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Perin";
+    let usuario = reg_get_string(UNINSTALL, "InstallLocation").or_else(|| {
+        reg_get_string(
+            "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Perin",
+            "InstallLocation",
+        )
+    });
+    let todos = reg_get_string_raiz(HKEY_LOCAL_MACHINE, UNINSTALL, "InstallLocation");
+    (usuario, todos)
+}
+
+fn resolver_escopo() -> ResolucaoEscopo {
+    #[cfg(windows)]
+    {
+        let exe = std::env::current_exe()
+            .map(|exe| exe.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (usuario, todos) = pastas_instaladas();
+        let resolucao = escopo_por_pastas(&exe, usuario.as_deref(), todos.as_deref());
+        if resolucao != ResolucaoEscopo::Desconhecido {
+            return resolucao;
+        }
+        let local = std::env::var("LOCALAPPDATA").ok();
+        let program_files = std::env::var("ProgramFiles").ok();
+        let program_files_x86 = std::env::var("ProgramFiles(x86)").ok();
+        match escopo_por_caminho_sistema(
+            &exe,
+            local.as_deref(),
+            program_files.as_deref(),
+            program_files_x86.as_deref(),
+        ) {
+            Some(escopo) => ResolucaoEscopo::Conhecido(escopo),
+            None => ResolucaoEscopo::Desconhecido,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        ResolucaoEscopo::Desconhecido
+    }
+}
+
 #[cfg(windows)]
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 #[cfg(windows)]
@@ -8247,25 +8480,50 @@ fn startup_approved_ligado(dados: Option<&[u8]>) -> bool {
     }
 }
 
-/// Executável instalado do Perin pela fonte: pasta que o
-/// instalador registrou em Uninstall\Perin, depois a pasta
-/// padrão e, por fim, o executável atual fora de pasta
-/// temporária. Nunca o GearFree antigo: apontar para ele
-/// fazia o Windows abrir o app velho, ou nada, no lugar do
-/// Perin, e a autocura regravava esse caminho a cada abertura.
+/// Executável instalado do Perin pela fonte: pasta do escopo
+/// resolvido primeiro, depois as pastas registradas dos dois
+/// escopos, as pastas padrão de cada escopo e, por fim, o
+/// executável atual fora de pasta temporária. Nunca o GearFree
+/// antigo: apontar para ele fazia o Windows abrir o app velho,
+/// ou nada, no lugar do Perin, e a autocura regravava esse
+/// caminho a cada abertura. No escopo de todos os usuários o
+/// autostart continua sendo por usuário, na chave Run de quem
+/// ligou a opção, apontando para o executável compartilhado.
 #[cfg(windows)]
 fn exe_instalado() -> Option<std::path::PathBuf> {
-    if let Some(pasta) = reg_get_string(
-        "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Perin",
-        "InstallLocation",
-    ) {
-        let candidato = std::path::PathBuf::from(pasta).join("Perin.exe");
-        if candidato.is_file() {
-            return Some(candidato);
+    let (pasta_usuario, pasta_todos) = pastas_instaladas();
+    let mut pastas: Vec<String> = Vec::new();
+    match resolver_escopo() {
+        ResolucaoEscopo::Conhecido(EscopoInstalacao::UsuarioAtual) => {
+            pastas.extend(pasta_usuario.clone());
+        }
+        ResolucaoEscopo::Conhecido(EscopoInstalacao::TodosUsuarios) => {
+            pastas.extend(pasta_todos.clone());
+        }
+        _ => {}
+    }
+    pastas.extend(pasta_usuario);
+    pastas.extend(pasta_todos);
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        pastas.push(
+            std::path::PathBuf::from(local)
+                .join("Perin")
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    for variavel in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(program_files) = std::env::var_os(variavel) {
+            pastas.push(
+                std::path::PathBuf::from(program_files)
+                    .join("Perin")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
-        let candidato = local.join("Perin").join("Perin.exe");
+    for pasta in pastas {
+        let candidato = std::path::PathBuf::from(pasta).join("Perin.exe");
         if candidato.is_file() {
             return Some(candidato);
         }
@@ -8331,8 +8589,20 @@ fn diagnostico_autostart(opcao_ligada: bool) -> String {
         let atual = std::env::current_exe()
             .map(|exe| exe.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "(desconhecido)".into());
+        let origem = match origem_instalacao() {
+            OrigemInstalacao::Pacote => "pacote da Microsoft Store".to_string(),
+            OrigemInstalacao::SemPacote => "sem pacote, instalador do GitHub".to_string(),
+            OrigemInstalacao::Desconhecida(codigo) => {
+                format!("origem desconhecida, erro {codigo}")
+            }
+        };
+        let escopo = match resolver_escopo() {
+            ResolucaoEscopo::Conhecido(escopo) => escopo.rotulo().to_string(),
+            ResolucaoEscopo::Desconhecido => "escopo desconhecido".to_string(),
+            ResolucaoEscopo::Duplicado => "instalado nos dois escopos".to_string(),
+        };
         format!(
-            "autostart: opção {}, Run Perin {run:?}, StartupApproved {aprovado}, executável instalado {exe}, executável atual {atual}",
+            "autostart: opção {}, Run Perin {run:?}, StartupApproved {aprovado}, executável instalado {exe}, executável atual {atual}, origem {origem}, escopo {escopo}",
             if opcao_ligada { "ligada" } else { "desligada" }
         )
     }
@@ -8351,6 +8621,13 @@ fn diagnostico_autostart(opcao_ligada: bool) -> String {
 fn set_start_with_windows(enabled: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
+        if instalado_pela_loja() {
+            // Pacote da loja: início com o Windows é tarefa de
+            // inicialização gerenciada pelo Windows. Gravar a
+            // chave Run apontando para dentro do pacote brigaria
+            // com a loja e duplicaria o início.
+            return Err(t("Instalado pela Microsoft Store: o início com o Windows é gerenciado pelo Windows, em Configurações, Aplicativos, Inicialização. O Perin não grava a chave Run neste modo.").into());
+        }
         limpar_legado_autostart();
         if enabled {
             let exe = exe_instalado().ok_or_else(|| {
@@ -8432,6 +8709,19 @@ fn autocura_autostart(
 ) -> (String, bool) {
     #[cfg(windows)]
     {
+        if instalado_pela_loja() {
+            // Sem autocura e sem limpar legado: a loja cuida da
+            // instalação e o Windows cuida do início. O aviso só
+            // aparece nos Ajustes se a opção estava ligada.
+            return (
+                if settings.start_with_windows {
+                    t("Instalado pela Microsoft Store: o início com o Windows é gerenciado pelo Windows, em Configurações, Aplicativos, Inicialização. O Perin não grava a chave Run neste modo.").into()
+                } else {
+                    String::new()
+                },
+                true,
+            );
+        }
         if config_ilegivel {
             // Não tocar no Run: a escolha salva é desconhecida,
             // não desligada.
@@ -9932,12 +10222,35 @@ fn main() {
     });
 }
 
-/// Verifica a versão nova no GitHub e, havendo, baixa o instalador
+/// Atualização sem brigar com a origem: pacote da Microsoft
+/// Store atualiza pela loja, abrindo a loja e sem baixar
+/// instalador do GitHub por cima do pacote. Sem pacote, verifica
+/// a versão nova no GitHub e, havendo, baixa o instalador
 /// Perin-<versão>-instalador.exe do repositório mantido por
-/// compatibilidade e abre. Nunca termina só no aviso de que há
-/// versão nova: progresso pelo tamanho conferido, erro com motivo
-/// e tentar de novo pelo mesmo botão.
+/// compatibilidade e abre no mesmo escopo já instalado, só
+/// usuário atual ou todos os usuários, sem trocar de escopo em
+/// silêncio nem duplicar. Escopo desconhecido, executável solto,
+/// abre o instalador perguntando. Nunca termina só no aviso de
+/// que há versão nova: tamanho conferido, erro com motivo e
+/// tentar de novo pelo mesmo botão.
 fn update_flow() -> String {
+    match origem_instalacao() {
+        OrigemInstalacao::Pacote => {
+            open_url("ms-windows-store://home/");
+            return t("Instalado pela Microsoft Store: a atualização é pela loja, sem baixar instalador do GitHub. Abri a Microsoft Store para você atualizar por lá.").into();
+        }
+        OrigemInstalacao::Desconhecida(codigo) => {
+            return tf(
+                "Não consegui confirmar se esta instalação é da Microsoft Store (erro {}). Nada foi baixado; tente de novo.",
+                &[&codigo.to_string()],
+            );
+        }
+        OrigemInstalacao::SemPacote => {}
+    }
+    let escopo = resolver_escopo();
+    if escopo == ResolucaoEscopo::Duplicado {
+        return t("Achei o Perin instalado para você e para todos os usuários ao mesmo tempo. Nada foi baixado: desinstale um dos dois para não duplicar a instalação.").into();
+    }
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let response = ureq::get(&url).set("User-Agent", "Perin").call();
     let json: serde_json::Value = match response {
@@ -10009,11 +10322,47 @@ fn update_flow() -> String {
         }
         Err(_) => return t("Não consegui baixar o instalador da versão nova.").into(),
     }
-    open_file(&dest);
-    tf(
-        "Instalador da versão {} baixado e aberto. Feche o Perin pela bandeja se ele pedir.",
-        &[tag],
-    )
+    let argumentos: Vec<&str> = match escopo {
+        ResolucaoEscopo::Conhecido(escopo) => vec![escopo.argumento()],
+        _ => Vec::new(),
+    };
+    match abrir_instalador(&dest, &argumentos) {
+        Ok(()) => match escopo {
+            ResolucaoEscopo::Conhecido(escopo) => tf(
+                "Instalador da versão {} baixado e aberto no mesmo escopo instalado: {}. Feche o Perin pela bandeja se ele pedir.",
+                &[tag, escopo.rotulo()],
+            ),
+            _ => tf(
+                "Instalador da versão {} baixado e aberto. Feche o Perin pela bandeja se ele pedir.",
+                &[tag],
+            ),
+        },
+        Err(_) => tf(
+            "Instalador da versão {} baixado, mas não consegui abrir. Tente de novo.",
+            &[tag],
+        ),
+    }
+}
+
+/// Abre o instalador baixado já com o argumento do escopo
+/// instalado. Direto pelo executável, sem cmd no meio, para o
+/// argumento chegar inteiro e a falha de abertura aparecer em
+/// vez de a tela dizer que abriu.
+fn abrir_instalador(caminho: &std::path::Path, argumentos: &[&str]) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new(caminho)
+            .args(argumentos)
+            .spawn()
+            .map(|_| ())
+            .map_err(|erro| erro.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = argumentos;
+        open_file(caminho);
+        Ok(())
+    }
 }
 
 fn is_newer(candidate: &str, current: &str) -> bool {
@@ -10041,6 +10390,7 @@ fn open_url(url: &str) {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn open_file(path: &std::path::Path) {
     #[cfg(windows)]
     {
@@ -11462,6 +11812,85 @@ mod tests {
             false
         ))));
         assert!(!startup_approved_ligado(Some(&[])));
+    }
+
+    #[test]
+    fn pacote_da_loja_pelo_codigo_da_microsoft() {
+        // Microsoft Learn: sem buffer, 122 é com identidade de
+        // pacote, 15700 é sem pacote, outro código é erro.
+        assert_eq!(classificar_codigo_pacote(122), OrigemInstalacao::Pacote);
+        assert_eq!(
+            classificar_codigo_pacote(15700),
+            OrigemInstalacao::SemPacote
+        );
+        assert_eq!(
+            classificar_codigo_pacote(5),
+            OrigemInstalacao::Desconhecida(5)
+        );
+    }
+
+    #[test]
+    fn escopo_respeita_o_ja_instalado_sem_duplicar() {
+        let usuario = r"C:\Users\x\AppData\Local\Perin";
+        let todos = r"C:\Program Files\Perin";
+        // Executável dentro de uma pasta registrada decide.
+        assert_eq!(
+            escopo_por_pastas(&format!(r"{usuario}\Perin.exe"), Some(usuario), Some(todos)),
+            ResolucaoEscopo::Conhecido(EscopoInstalacao::UsuarioAtual)
+        );
+        assert_eq!(
+            escopo_por_pastas(&format!(r"{todos}\Perin.exe"), Some(usuario), Some(todos)),
+            ResolucaoEscopo::Conhecido(EscopoInstalacao::TodosUsuarios)
+        );
+        // Solto com uma instalação só respeita aquela; com as
+        // duas é duplicidade, sem chute; sem nenhuma pergunta.
+        assert_eq!(
+            escopo_por_pastas(r"D:\solto\Perin.exe", Some(usuario), None),
+            ResolucaoEscopo::Conhecido(EscopoInstalacao::UsuarioAtual)
+        );
+        assert_eq!(
+            escopo_por_pastas(r"D:\solto\Perin.exe", None, Some(todos)),
+            ResolucaoEscopo::Conhecido(EscopoInstalacao::TodosUsuarios)
+        );
+        assert_eq!(
+            escopo_por_pastas(r"D:\solto\Perin.exe", Some(usuario), Some(todos)),
+            ResolucaoEscopo::Duplicado
+        );
+        assert_eq!(
+            escopo_por_pastas(r"D:\solto\Perin.exe", None, None),
+            ResolucaoEscopo::Desconhecido
+        );
+        // Sem registro, caminho padrão decide e pasta parecida
+        // não conta como Program Files.
+        assert_eq!(
+            escopo_por_caminho_sistema(
+                r"C:\Users\x\AppData\Local\Perin\Perin.exe",
+                Some(r"C:\Users\x\AppData\Local"),
+                Some(r"C:\Program Files"),
+                Some(r"C:\Program Files (x86)"),
+            ),
+            Some(EscopoInstalacao::UsuarioAtual)
+        );
+        assert_eq!(
+            escopo_por_caminho_sistema(
+                r"C:\Program Files\Perin\Perin.exe",
+                Some(r"C:\Users\x\AppData\Local"),
+                Some(r"C:\Program Files"),
+                Some(r"C:\Program Files (x86)"),
+            ),
+            Some(EscopoInstalacao::TodosUsuarios)
+        );
+        assert_eq!(
+            escopo_por_caminho_sistema(
+                r"C:\Program Files2\Perin\Perin.exe",
+                Some(r"C:\Users\x\AppData\Local"),
+                Some(r"C:\Program Files"),
+                None,
+            ),
+            None
+        );
+        assert_eq!(EscopoInstalacao::UsuarioAtual.argumento(), "/CurrentUser");
+        assert_eq!(EscopoInstalacao::TodosUsuarios.argumento(), "/AllUsers");
     }
 
     #[test]

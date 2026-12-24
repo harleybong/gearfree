@@ -140,8 +140,22 @@ fora da tabela entra pelo mesmo caminho.
 - Instância única: abrir de novo só traz a janela que já existe
 - Atalhos no menu Iniciar também por função, para achar buscando
   periféricos, mouse, teclado, DPI ou bateria, nos três idiomas
-- Atualização pelo GitHub que baixa e abre o instalador, com
-  progresso e tentar de novo se falhar
+- Instalador do GitHub perguntando o escopo nos três idiomas:
+  só para o usuário atual, sem administrador, em
+  `%LOCALAPPDATA%\Perin` com atalhos e desinstalador do usuário,
+  ou para todos os usuários do computador, em Program Files com
+  atalhos públicos e desinstalador da máquina, pedindo
+  administrador só nesse escopo. A escolha vale para pasta,
+  atalhos, início com o Windows, desinstalador e atualização;
+  trocar de escopo remove a instalação do outro, sem duplicar
+- Atualização pelo GitHub que baixa e abre o instalador no
+  mesmo escopo já instalado, sem trocar de escopo em silêncio,
+  com tamanho conferido e tentar de novo se falhar. Instalado
+  pela Microsoft Store, com identidade de pacote detectada pela
+  API que a Microsoft documenta, o Perin não baixa instalador
+  do GitHub por cima da loja: abre a Microsoft Store para
+  atualizar por lá, e o início com o Windows fica com o
+  Windows, em Configurações, Aplicativos, Inicialização
 - Quem vem do GearFree ou do MouseFree não perde o início com o
   Windows: o instalador limpa o autostart e os atalhos dos nomes
   antigos e migra o início automático para o Perin
@@ -184,6 +198,22 @@ em `dist/Perin.exe`.
 O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
+
+## Versão 2.5.0
+
+Instalação sem brigar com a origem e com escopo de verdade.
+Pacote da Microsoft Store reconhecido por
+`GetCurrentPackageFullName`, do jeito documentado pela
+Microsoft: atualização pela loja abrindo a Microsoft Store,
+sem baixar instalador do GitHub, sem gravar chave Run e sem
+registrar identidade própria por cima da do pacote. Instalador
+do GitHub perguntando nos três idiomas se é só para o usuário
+atual ou para todos os usuários, valendo para pasta, atalhos,
+início com o Windows, desinstalador e atualização, elevando só
+no escopo de todos e removendo o outro escopo ao trocar, sem
+duplicar. Atualização dentro do app reabre o instalador no
+mesmo escopo já instalado; achando os dois escopos ao mesmo
+tempo, avisa e não baixa nada até um ser desinstalado.
 
 ## Versão 2.4.3
 
