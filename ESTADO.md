@@ -1333,3 +1333,112 @@ com 2.5.4.0 dentro, importações só de bibliotecas do
 Windows, instalador NSIS e zip Perin-2.5.4.zip
 13.617.364 bytes SHA-256
 6e65d3ebe74bfbd7fa5780b855a1c1830065ca750749d6bd0d4f21a98b8a11a2.
+
+## Rodada de sexta 2026-12-25, fechamento sem duplicar
+
+Conferência das 11h07: a otimização desta sexta já tinha sido
+antecipada e aplicada com autorização dele na 2.5.3, e a captura
+dele da tela DPI gerou a 2.5.4 com auditoria visual nos três
+idiomas. Topo do GitHub conferido no commit 9a19e095 da 2.5.4,
+depois do f704995 da 2.5.3. Nada foi reaplicado e nenhuma release
+duplicada saiu desta rodada. A semana 1 de marcas, headsets USB
+genéricos e Logitech completa, continua no agendamento próprio
+da tarde, sem duplicação aqui.
+
+Itens de otimização que ficaram fora da 2.5.3, para aprovação
+item a item antes de qualquer código: leitura completa do K86
+fora das telas dele, vínculo e diagnóstico do mouse só com
+mudança, fontes e resíduo antigo, divisão do main.rs com 12400
+linhas, registro de bateria duplicado, histórico de bateria sem
+reescrever o arquivo inteiro e perfil de release mais enxuto
+medido antes e depois. Nenhum deles muda funcionamento para o
+usuário se feito como descrito, e nenhum foi aplicado nesta
+rodada.
+
+Continua dependendo do teste real dele na 2.5.4: Pro 3 no dock e
+fora dele sem atraso, tirar o cabo do K86 em 2,4 GHz e o
+carregando sair na hora, M3 com cabo e receptor juntos, bandeja
+no tamanho real e menu da bandeja, iniciar com o Windows,
+fechar para a bandeja e reabrir, janela escondida sem
+ressuscitar ao sair e voltar pelo Nightjar, notificação com
+identidade Perin, tela DPI sem corte e textos sem corte nos três
+idiomas. Logitech segue catalogado, sem aparelho real.
+
+## Semana 1 de marcas, relatório e prévia (2026-12-25)
+
+Rodada da tarde da sexta, sem duplicar a 2.5.3 nem a 2.5.4 e sem
+release nova. Semana 1 do calendário, headsets USB genéricos e
+Logitech completa, sem repetir o HID++ de mouse, teclado e receptor
+da 2.4.0. Fonte conferida: HeadsetControl, cobertura por modelo e
+não por marca, bateria, sidetone, ChatMix, EQ, LED e tempo ocioso
+onde cada modelo provar, com ressalvas de variante e de programa
+oficial aberto desfazendo ajuste. Limite de licença registrado:
+HeadsetControl é GPL-3.0 e o Perin é MIT, nada de copiar código nem
+tabela, só comportamento e fatos de catálogo com código próprio.
+
+Relatório em previa/relatorio-semana1-headsets-logitech.md e prévia
+em previa/previa-semana1-headsets-logitech.html, desenho fiel por
+família, headset, webcam Brio e C920 por UVC, Blue Yeti por USB
+Audio e Powerplay como mousepad com módulo de carga, menu só com
+conectado e selo catalogado, não testado. Powerplay sem fonte aberta
+forte para comando próprio nesta rodada, reconhecimento e carga só
+onde provar, firmware pelo programa oficial.
+
+A semana não fecha aqui: fecha com prévia aprovada por ele,
+implementação verde local e release. Se cruzar 2027-01-01, Sony e
+as seguintes deslizam juntas sem mudar a ordem, datas atualizadas
+em MARCAS.md no fechamento. Nenhuma data mexida ainda.
+
+## 2.6.0 semana 1, headsets USB e Logitech completa (2026-12-25)
+
+Fecha a semana 1 neste corte honesto, junto da correção do
+3200 DPI da 2.5.5, que nunca lançou sozinha. Novo módulo
+src/headset.rs, código próprio, sem copiar código nem tabela
+do HeadsetControl GPL: só fatos e comportamento conferidos na
+fonte. Catálogo por VID e PID conferidos em fontes públicas:
+Logitech G e ASTRO, SteelSeries Arctis e Nova, Corsair VOID,
+Virtuoso e HS80, HyperX Cloud, Razer BlackShark V2 Pro,
+Audeze Maxwell, Sony INZONE H7 e H9 pelo dongle e MCHOSE V9
+Pro, mais headset genérico pelo uso padrão HID Telephony.
+Webcam Brio e C920, microfone Blue Yeti X e Powerplay entram
+com reconhecimento e desenho da família. Menu só com
+conectado, desenho fiel por família, três idiomas, selo
+catalogado, não testado em todas as telas novas.
+
+Bateria só com leitura real: uso padrão HID Battery Strength
+ou Absolute State of Charge localizado pelo descritor de
+relatório do aparelho, leitura passiva, ou HID++ nos Logitech
+que declararem, sem duplicar entrada Logitech no menu nem na
+bandeja. Previsão aprendida do uso real com histórico próprio
+e aviso de bateria fraca com identidade do Perin. Ícone de
+bandeja próprio do headset, interruptores Logitech e headset
+nos Ajustes.
+
+Deslizou, dito na tela sem fingir controle: sidetone, ChatMix,
+equalizador, LED, tempo ocioso, avisos de voz e volume do
+microfone aparecem como capacidade catalogada ou declarada via
+HID++ 0x8300 e 0x8310, sem controle nesta versão, porque
+gravar pede prova por modelo com leitura de volta e sem
+hardware aqui seria chute. Ajuste fino UVC da webcam, ganho
+USB Audio do microfone e comando do Powerplay ficam para as
+semanas próprias. Modelos sem PID conferido em fonte pública
+ficaram fora do catálogo, entre eles G535, G633, G935, G431 a
+G433, Zone 750, Blue Yeti original e INZONE H5 e H9 II; se
+expuserem o uso padrão, entram como genéricos. Webcam e
+microfone sem coleção HID podem não enumerar. Vários aparelhos
+da mesma família: o primeiro aparece e os outros são contados.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+cargo fmt, clippy no alvo Windows com -D warnings limpo no
+código do Perin, testes puros de headset, i18n, logitech e
+protocol verdes, build release Windows Perin.exe 16.533.504
+bytes com 2.6.0 dentro, importações só de bibliotecas do
+próprio Windows, instalador NSIS 7.010.874 bytes e zip
+Perin-2.6.0.zip 13.739.965 bytes SHA-256
+a79203f0aed8d879cf101c47da22f19cb2c7f70c7dda801a061dca803f644af5.
+Auditoria visual das 17 telas nos três idiomas em
+previa/auditoria-2.6.0, reconstruções rotuladas, 3633 textos
+medidos e 0 problemas. Teste real pendente: conectar headset
+catalogado e genérico, Brio ou C920, Yeti X e Powerplay e
+conferir menu só conectado, bateria, bandeja e três idiomas.
+Release é passo seguinte pelo navegador, etiqueta v2.6.0.

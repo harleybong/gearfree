@@ -117,6 +117,9 @@ pub fn classify(vid: u16, pid: u16, usage_page: u16, usage: u16, produto: Option
 pub enum Kind {
     Mouse,
     Keyboard,
+    /// Headset G ou ASTRO, pela feature de sidetone ou de
+    /// equalizador declarada, semana 1 de marcas.
+    Headset,
     /// Só o receptor presente, sem aparelho respondendo.
     ReceiverOnly,
     /// Outro tipo declarado, numpad, apresentador, trackball.
@@ -452,6 +455,9 @@ pub fn feature_name(id: u16) -> Option<&'static str> {
         0x1990 => "Illumination",
         0x1b04 => "ReprogControlsV4",
         0x1d4b => "WirelessDeviceStatus",
+        0x1f20 => "AdcMeasurement",
+        0x8300 => "Sidetone",
+        0x8310 => "Equalizer",
         0x2121 => "HiResWheel",
         0x2201 => "AdjustableDpi",
         0x2202 => "ExtendedAdjustableDpi",
@@ -954,6 +960,13 @@ mod win {
             }
         }
 
+        // Headset se declara pelas features de áudio: sidetone
+        // 0x8300 ou equalizador 0x8310, fatos da documentação
+        // pública de features HID++. O tipo 0x0005 de headset
+        // não é documentado, então a feature manda no desenho.
+        if features.iter().any(|f| matches!(f.id, 0x8300 | 0x8310)) {
+            kind = Kind::Headset;
+        }
         let lighting: Vec<u16> = features
             .iter()
             .map(|f| f.id)

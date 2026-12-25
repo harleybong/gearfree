@@ -28,6 +28,7 @@
 
 mod controller;
 mod device;
+mod headset;
 mod i18n;
 use i18n::{apply_preference, t, tf};
 mod k86;
@@ -41,6 +42,7 @@ use gpui::{
     Animation, AnimationExt, App, Application, Bounds, Context, FontWeight, Point, ScrollHandle,
     TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
+use headset::{Familia, Semana1State};
 use k86::{K86State, Lighting, MacroEvent};
 use logitech::{LogitechState, Transport as LogiTransport};
 use protocol::{DPI_LEVELS, RATES_HZ};
@@ -96,6 +98,10 @@ enum Device {
     Keyboard,
     Controller,
     Logitech,
+    Headset,
+    Webcam,
+    Microfone,
+    Powerplay,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -113,6 +119,10 @@ enum Page {
     Ajustes,
     Controle,
     Logitech,
+    Headset,
+    Webcam,
+    Microfone,
+    Powerplay,
 }
 
 impl Page {
@@ -127,6 +137,10 @@ impl Page {
             | Page::KbTela => Device::Keyboard,
             Page::Controle => Device::Controller,
             Page::Logitech => Device::Logitech,
+            Page::Headset => Device::Headset,
+            Page::Webcam => Device::Webcam,
+            Page::Microfone => Device::Microfone,
+            Page::Powerplay => Device::Powerplay,
             // Ajustes é compartilhado e segue o aparelho escolhido.
             Page::Ajustes => Device::Mouse,
         }
@@ -138,21 +152,12 @@ impl Page {
 /// Catalogado ausente some e marca sem aparelho, como
 /// Logitech sem ligação, nunca aparece. Receptor sozinho
 /// não é aparelho conectado.
-fn aparelhos_no_menu(mouse: bool, teclado: bool, controle: bool, logitech: bool) -> Vec<Device> {
-    let mut lista = Vec::new();
-    if mouse {
-        lista.push(Device::Mouse);
-    }
-    if teclado {
-        lista.push(Device::Keyboard);
-    }
-    if controle {
-        lista.push(Device::Controller);
-    }
-    if logitech {
-        lista.push(Device::Logitech);
-    }
-    lista
+fn aparelhos_no_menu(conectados: [(bool, Device); 8]) -> Vec<Device> {
+    conectados
+        .into_iter()
+        .filter(|(ligado, _)| *ligado)
+        .map(|(_, aparelho)| aparelho)
+        .collect()
 }
 
 /// Aba interna da tela do controle, no estilo do Ultimate
@@ -302,10 +307,22 @@ impl Settings {
                                     "keyboard".into(),
                                     "controller".into(),
                                     "logitech".into(),
+                                    "headset".into(),
                                 ]
                             } else {
                                 vec![settings.tray_device.clone()]
                             });
+                        }
+                        // Quem tinha todas as baterias da bandeja
+                        // ganha o headset da semana 1 sem precisar
+                        // caçar o interruptor novo nos Ajustes.
+                        if let Some(lista) = settings.tray_devices.as_mut() {
+                            let todas_antigas = ["mouse", "keyboard", "controller", "logitech"]
+                                .iter()
+                                .all(|d| lista.iter().any(|x| x == d));
+                            if todas_antigas && !lista.iter().any(|x| x == "headset") {
+                                lista.push("headset".into());
+                            }
                         }
                         return (settings, true, false);
                     }
@@ -358,6 +375,7 @@ impl Settings {
                 "keyboard".into(),
                 "controller".into(),
                 "logitech".into(),
+                "headset".into(),
             ]
         })
     }
@@ -538,6 +556,14 @@ struct Perin {
     logi_battery_history: Vec<(u64, u8, bool)>,
     logi_low_battery_warned: bool,
     logi_notice_seq: u64,
+    /// Semana 1 de marcas: headset USB, webcam, microfone e
+    /// Powerplay por reconhecimento HID, catalogado e não
+    /// testado, com histórico próprio de bateria do headset.
+    s1_cmd_tx: Sender<headset::Command>,
+    s1_rx: Receiver<Semana1State>,
+    s1: Semana1State,
+    s1_battery_history: Vec<(u64, u8, bool)>,
+    s1_low_battery_warned: bool,
     autostart_status: String,
     /// Desde quando a janela está escondida sem bandeja, para
     /// mostrar a janela uma vez em vez de ficar invisível.
@@ -563,6 +589,7 @@ impl Perin {
         let kb_battery_rx = k86::spawn_battery();
         let (ctrl_cmd_tx, ctrl_rx) = controller::spawn();
         let (logi_cmd_tx, logi_rx) = logitech::spawn();
+        let (s1_cmd_tx, s1_rx) = headset::spawn();
         let _ = kb_cmd_tx.send(k86::Command::Refresh);
         // Captura de macro pelo teclado do PC, só enquanto a
         // gravação está ligada na tela de macros do K86.
@@ -739,6 +766,11 @@ impl Perin {
             logi_battery_history: load_battery_history("battery-history-logitech.json"),
             logi_low_battery_warned: false,
             logi_notice_seq: 0,
+            s1_cmd_tx,
+            s1_rx,
+            s1: Semana1State::default(),
+            s1_battery_history: load_battery_history("battery-history-headset.json"),
+            s1_low_battery_warned: false,
             autostart_status,
             sem_bandeja_desde: None,
             mostrou_sem_bandeja: false,
@@ -774,6 +806,13 @@ impl Perin {
         if page == Page::Logitech {
             let _ = self.logi_cmd_tx.send(logitech::Command::Refresh);
         }
+        if matches!(
+            page,
+            Page::Headset | Page::Webcam | Page::Microfone | Page::Powerplay
+        ) {
+            let _ = self.s1_cmd_tx.send(headset::Command::Refresh);
+            let _ = self.logi_cmd_tx.send(logitech::Command::Refresh);
+        }
         if self.device == Device::Keyboard
             && self.kb_last_refresh.elapsed() > Duration::from_secs(5)
         {
@@ -789,6 +828,10 @@ impl Perin {
             Device::Keyboard => Page::KbGeral,
             Device::Controller => Page::Controle,
             Device::Logitech => Page::Logitech,
+            Device::Headset => Page::Headset,
+            Device::Webcam => Page::Webcam,
+            Device::Microfone => Page::Microfone,
+            Device::Powerplay => Page::Powerplay,
         };
         self.go(page);
         self.device = device;
@@ -809,17 +852,44 @@ impl Perin {
             }
             Device::Keyboard => self.kb.connected || self.kb_battery_online || self.kb_no_cabo(),
             Device::Controller => self.ctrl.connected,
-            Device::Logitech => self.logi.connected,
+            // Headset ou Powerplay Logitech aparece na tela da
+            // família dele, sem duplicar a entrada Logitech.
+            Device::Logitech => self.logi.connected && !self.logi_eh_semana1(),
+            Device::Headset => self.s1.da_familia(Familia::Headset).is_some(),
+            Device::Webcam => self.s1.da_familia(Familia::Webcam).is_some(),
+            Device::Microfone => self.s1.da_familia(Familia::Microfone).is_some(),
+            Device::Powerplay => self.s1.da_familia(Familia::Powerplay).is_some(),
         }
     }
 
+    /// O aparelho HID++ lido é o mesmo headset ou Powerplay da
+    /// semana 1: mesmo PID enumerado, ou feature de áudio de
+    /// headset declarada com headset Logitech presente.
+    fn logi_eh_semana1(&self) -> bool {
+        if !self.logi.connected && !self.logi.present {
+            return false;
+        }
+        self.s1.aparelhos.iter().any(|a| {
+            a.vid == logitech::VID_LOGITECH
+                && matches!(a.familia, Familia::Headset | Familia::Powerplay)
+                && (a.pid == self.logi.pid || self.logi.kind == logitech::Kind::Headset)
+        })
+    }
+
     fn menu_devices(&self) -> Vec<Device> {
-        aparelhos_no_menu(
-            self.device_connected(Device::Mouse),
-            self.device_connected(Device::Keyboard),
-            self.device_connected(Device::Controller),
-            self.device_connected(Device::Logitech),
-        )
+        aparelhos_no_menu([
+            (self.device_connected(Device::Mouse), Device::Mouse),
+            (self.device_connected(Device::Keyboard), Device::Keyboard),
+            (
+                self.device_connected(Device::Controller),
+                Device::Controller,
+            ),
+            (self.device_connected(Device::Logitech), Device::Logitech),
+            (self.device_connected(Device::Headset), Device::Headset),
+            (self.device_connected(Device::Webcam), Device::Webcam),
+            (self.device_connected(Device::Microfone), Device::Microfone),
+            (self.device_connected(Device::Powerplay), Device::Powerplay),
+        ])
     }
 
     /// Aparelho selecionado que desconectou some do menu,
@@ -1152,6 +1222,34 @@ impl Perin {
                         ),
                     };
                     self.notice = Some((Some(Device::Logitech), ok, texto_aviso));
+                }
+            }
+        }
+        while let Ok(estado) = self.s1_rx.try_recv() {
+            mudou = true;
+            self.s1 = estado;
+            // Bateria genérica do headset no histórico próprio,
+            // com aviso de bateria fraca igual ao resto. Quando
+            // o headset é Logitech HID++, quem avisa é o caminho
+            // Logitech, sem aviso dobrado.
+            if let Some(b) = self.s1.da_familia(Familia::Headset).and_then(|a| a.bateria) {
+                record_s1_battery(self, b);
+                if self.settings.low_battery_alert && !self.logi_eh_semana1() {
+                    let limite = self.settings.low_battery_threshold.max(5);
+                    if b < limite && !self.s1_low_battery_warned {
+                        self.s1_low_battery_warned = true;
+                        let nome = self
+                            .s1
+                            .da_familia(Familia::Headset)
+                            .map(|a| a.nome.clone())
+                            .unwrap_or_default();
+                        notify_low_battery(&tf(
+                            "Bateria do {} em {}%. Hora de carregar.",
+                            &[&nome, &b.to_string()],
+                        ));
+                    } else if b >= limite + 5 {
+                        self.s1_low_battery_warned = false;
+                    }
                 }
             }
         }
@@ -1493,6 +1591,7 @@ impl Perin {
         match self.logi.kind {
             logitech::Kind::Mouse => t("Mouse").into(),
             logitech::Kind::Keyboard => t("Teclado").into(),
+            logitech::Kind::Headset => t("Headset").into(),
             logitech::Kind::ReceiverOnly => t("Receptor").into(),
             logitech::Kind::Other(tipo) => tf("Outro aparelho, tipo {}", &[&tipo.to_string()]),
             logitech::Kind::Unknown => t("Aparelho Logitech").into(),
@@ -1574,6 +1673,83 @@ impl Perin {
             t("Logitech · enumerado, sem resposta HID++").into()
         } else {
             t("Logitech · sem ligação").into()
+        }
+    }
+
+    /// Bateria do headset conectado: leitura genérica HID do
+    /// próprio aparelho, ou HID++ quando o headset é Logitech
+    /// e respondeu. Devolve percentual e carregando; sem
+    /// leitura de verdade é `None`, nunca número inventado.
+    fn headset_battery(&self) -> Option<(u8, bool)> {
+        if let Some(b) = self.s1.da_familia(Familia::Headset).and_then(|a| a.bateria) {
+            return Some((b, false));
+        }
+        if self.logi_eh_semana1() {
+            if let Some(b) = self.logi.battery_percent() {
+                return Some((b, self.logi.charging()));
+            }
+        }
+        None
+    }
+
+    /// Previsão aprendida do headset, histórico próprio da
+    /// leitura genérica e do HID++ quando for o mesmo aparelho.
+    fn headset_forecast(&self, battery: u8, charging: bool) -> String {
+        if !self.settings.battery_forecast_enabled {
+            return t("previsão desligada nos Ajustes").into();
+        }
+        let generica = self
+            .s1
+            .da_familia(Familia::Headset)
+            .and_then(|a| a.bateria)
+            .is_some();
+        if generica {
+            battery_forecast(&self.s1_battery_history, charging, battery, 0.50)
+        } else {
+            battery_forecast(&self.logi_battery_history, charging, battery, 0.50)
+        }
+    }
+
+    fn headset_battery_text(&self) -> String {
+        match self.headset_battery() {
+            Some((b, true)) => tf(
+                "carregando · {}% · {}",
+                &[&b.to_string(), &self.headset_forecast(b, true)],
+            ),
+            Some((b, false)) => tf(
+                "{}% · {}",
+                &[&b.to_string(), &self.headset_forecast(b, false)],
+            ),
+            None => {
+                let catalogada = self
+                    .s1
+                    .da_familia(Familia::Headset)
+                    .map(|a| a.caps & headset::cap::BATERIA != 0)
+                    .unwrap_or(false);
+                if catalogada {
+                    t("bateria catalogada neste modelo, sem leitura nesta versão").into()
+                } else {
+                    t("sem leitura de bateria neste aparelho").into()
+                }
+            }
+        }
+    }
+
+    /// Subtítulo do cartão da família no menu lateral.
+    fn s1_menu_sub(&self, familia: Familia) -> String {
+        let Some(a) = self.s1.da_familia(familia) else {
+            return t("sem ligação").into();
+        };
+        match familia {
+            Familia::Headset => match self.headset_battery() {
+                Some((b, true)) => tf("Headset · carregando · {}%", &[&b.to_string()]),
+                Some((b, false)) => tf("Headset · {}%", &[&b.to_string()]),
+                None if a.generico => t("Headset USB genérico · catalogado").into(),
+                None => t("Headset · catalogado, não testado").into(),
+            },
+            Familia::Webcam => t("Webcam · UVC pelo Windows").into(),
+            Familia::Microfone => t("Microfone · USB Audio pelo Windows").into(),
+            Familia::Powerplay => t("Mousepad com carga · catalogado").into(),
         }
     }
 
@@ -1847,6 +2023,27 @@ fn texto(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
 
 fn texto_forte(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
     texto(t, tamanho, cor).font_weight(FontWeight::BOLD)
+}
+
+/// Valor de uma linha só ao lado de título flexível: sem isto o
+/// flex espreme o valor para a maior palavra e ele vira coluna
+/// cortada, como o 3200 DPI da captura de 2026-12-25 na 2.5.4.
+/// Largura mínima é o texto inteiro estimado, sem quebra.
+fn texto_linha(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
+    let t = t.into();
+    let largura = t.chars().count() as f32 * tamanho * 0.62 + 4.0;
+    div()
+        .flex_shrink_0()
+        .min_w(px(largura))
+        .text_size(px(tamanho))
+        .text_color(rgb(cor))
+        .whitespace_nowrap()
+        .line_height(relative(1.45))
+        .child(t)
+}
+
+fn texto_linha_forte(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
+    texto_linha(t, tamanho, cor).font_weight(FontWeight::BOLD)
 }
 
 fn cartao() -> gpui::Div {
@@ -2169,6 +2366,14 @@ impl Render for Perin {
                     (t("Controle não encontrado"), false)
                 }
             }
+            Device::Headset => match self.headset_battery() {
+                Some((_, true)) => (t("Carregando"), true),
+                Some(_) => (t("Headset ligado"), true),
+                None => (t("Headset enumerado"), true),
+            },
+            Device::Webcam => (t("Webcam ligada"), true),
+            Device::Microfone => (t("Microfone ligado"), true),
+            Device::Powerplay => (t("Powerplay enumerado"), true),
             Device::Logitech => {
                 if self.logi.connected && self.logi.charging() {
                     (t("Carregando"), true)
@@ -2213,6 +2418,22 @@ impl Render for Perin {
                 t("Suporte catalogado por descoberta HID++, não testado em aparelho real. Leitura das capacidades que o aparelho declarar.")
                     .into(),
             ),
+            Page::Headset | Page::Webcam | Page::Microfone | Page::Powerplay => {
+                let familia = match page {
+                    Page::Headset => Familia::Headset,
+                    Page::Webcam => Familia::Webcam,
+                    Page::Microfone => Familia::Microfone,
+                    _ => Familia::Powerplay,
+                };
+                (
+                    self.s1
+                        .da_familia(familia)
+                        .map(|a| a.nome.clone())
+                        .unwrap_or_else(|| t("Aparelho catalogado").into()),
+                    t("Suporte catalogado, não testado em aparelho real. Leitura primeiro, controle só com prova e leitura de volta.")
+                        .into(),
+                )
+            }
             Page::Controle => (
                 "8BitDo Pro 3".into(),
                 t("Fase 1, só leitura: conexão, bateria e teste ao vivo. Firmware e perfis só pelo programa oficial.")
@@ -2247,6 +2468,10 @@ impl Render for Perin {
             Page::Ajustes => self.tela_ajustes(cx),
             Page::Controle => div(),
             Page::Logitech => self.tela_logitech(cx),
+            Page::Headset => self.tela_semana1(Familia::Headset, cx),
+            Page::Webcam => self.tela_semana1(Familia::Webcam, cx),
+            Page::Microfone => self.tela_semana1(Familia::Microfone, cx),
+            Page::Powerplay => self.tela_semana1(Familia::Powerplay, cx),
         };
         // Animação de troca de aba da prévia: sobe 10 px e entra
         // em 380 ms, reiniciando a cada troca pelo page_seq.
@@ -2528,6 +2753,10 @@ impl Perin {
                 ],
                 Device::Controller => &[("Controle", Page::Controle), ("Ajustes", Page::Ajustes)],
                 Device::Logitech => &[("Logitech", Page::Logitech), ("Ajustes", Page::Ajustes)],
+                Device::Headset => &[("Headset", Page::Headset), ("Ajustes", Page::Ajustes)],
+                Device::Webcam => &[("Webcam", Page::Webcam), ("Ajustes", Page::Ajustes)],
+                Device::Microfone => &[("Microfone", Page::Microfone), ("Ajustes", Page::Ajustes)],
+                Device::Powerplay => &[("Powerplay", Page::Powerplay), ("Ajustes", Page::Ajustes)],
             }
         };
         for (rotulo_pt, destino) in abas {
@@ -2652,6 +2881,46 @@ impl Perin {
                             self.logi_menu_sub(),
                             true,
                             Device::Logitech,
+                            cx,
+                        ),
+                        Device::Headset => aparelho(
+                            self.s1
+                                .da_familia(Familia::Headset)
+                                .map(|a| a.nome.clone())
+                                .unwrap_or_else(|| "Headset".into()),
+                            self.s1_menu_sub(Familia::Headset),
+                            true,
+                            Device::Headset,
+                            cx,
+                        ),
+                        Device::Webcam => aparelho(
+                            self.s1
+                                .da_familia(Familia::Webcam)
+                                .map(|a| a.nome.clone())
+                                .unwrap_or_else(|| "Webcam".into()),
+                            self.s1_menu_sub(Familia::Webcam),
+                            true,
+                            Device::Webcam,
+                            cx,
+                        ),
+                        Device::Microfone => aparelho(
+                            self.s1
+                                .da_familia(Familia::Microfone)
+                                .map(|a| a.nome.clone())
+                                .unwrap_or_else(|| t("Microfone").into()),
+                            self.s1_menu_sub(Familia::Microfone),
+                            true,
+                            Device::Microfone,
+                            cx,
+                        ),
+                        Device::Powerplay => aparelho(
+                            self.s1
+                                .da_familia(Familia::Powerplay)
+                                .map(|a| a.nome.clone())
+                                .unwrap_or_else(|| "Powerplay".into()),
+                            self.s1_menu_sub(Familia::Powerplay),
+                            true,
+                            Device::Powerplay,
                             cx,
                         ),
                     });
@@ -3113,8 +3382,7 @@ impl Perin {
                                             .min_w(px(0.0)),
                                     )
                                     .child(
-                                        texto_forte(format!("{fine} DPI"), 15.0, ACENTO_CLARO)
-                                            .flex_shrink_0(),
+                                        texto_linha_forte(format!("{fine} DPI"), 15.0, ACENTO_CLARO),
                                     ),
                             )
                             .child(barra_rel(
@@ -3236,7 +3504,7 @@ impl Perin {
                                 .justify_between()
                                 .gap(px(10.0))
                                 .child(texto_forte(nome, 14.5, TEXTO).flex_1().min_w(px(0.0)))
-                                .child(texto(funcao, 13.5, SUAVE).flex_shrink_0()),
+                                .child(texto_linha(funcao, 13.5, SUAVE)),
                         )
                 },
             ));
@@ -5652,6 +5920,47 @@ impl Perin {
                         .child(item_linha(t("Bateria"), self.logi_battery_text())),
                 );
             }
+            Device::Headset | Device::Webcam | Device::Microfone | Device::Powerplay => {
+                let familia = match self.device {
+                    Device::Headset => Familia::Headset,
+                    Device::Webcam => Familia::Webcam,
+                    Device::Microfone => Familia::Microfone,
+                    _ => Familia::Powerplay,
+                };
+                let encontrado = self.s1.da_familia(familia);
+                let mut cartao_familia = cartao()
+                    .p(px(18.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(titulo_cartao(
+                        encontrado
+                            .map(|a| a.nome.clone())
+                            .unwrap_or_else(|| t("Aparelho catalogado").into()),
+                    ))
+                    .child(texto(
+                        t("Suporte catalogado, não testado em aparelho real. Reconhecimento e leitura primeiro; controle só onde houver prova com leitura de volta, e firmware sempre pelo programa oficial da marca."),
+                        12.5,
+                        SUAVE,
+                    ));
+                if let Some(a) = encontrado {
+                    cartao_familia = cartao_familia
+                        .child(item_linha(
+                            t("Aparelho"),
+                            if a.generico {
+                                t("genérico, fora do catálogo por modelo").into()
+                            } else {
+                                a.nome.clone()
+                            },
+                        ))
+                        .child(item_linha("USB", format!("{:04X}:{:04X}", a.vid, a.pid)));
+                    if familia == Familia::Headset {
+                        cartao_familia = cartao_familia
+                            .child(item_linha(t("Bateria"), self.headset_battery_text()));
+                    }
+                }
+                tela = tela.child(cartao_familia);
+            }
         }
 
         // Bandeja: um interruptor por aparelho, com atalhos para
@@ -5662,6 +5971,8 @@ impl Perin {
             ("mouse", "Mouse", "Darmoshark M3"),
             ("keyboard", "Teclado", "Attack Shark K86"),
             ("controller", "Controle", "8BitDo Pro 3"),
+            ("logitech", "Logitech", "HID++ catalogado"),
+            ("headset", "Headset", "headset USB catalogado"),
         ]
         .into_iter()
         .enumerate()
@@ -5717,7 +6028,13 @@ impl Perin {
                     .id(("bandeja-atalho", indice))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.settings.tray_devices = Some(if todos {
-                            vec!["mouse".into(), "keyboard".into(), "controller".into()]
+                            vec![
+                                "mouse".into(),
+                                "keyboard".into(),
+                                "controller".into(),
+                                "logitech".into(),
+                                "headset".into(),
+                            ]
                         } else {
                             Vec::new()
                         });
@@ -6745,6 +7062,9 @@ impl Perin {
                             )),
                     );
             }
+            logitech::Kind::Headset => {
+                return self.desenho_semana1(Familia::Headset);
+            }
             logitech::Kind::Other(_) | logitech::Kind::Unknown => {
                 desenho = desenho
                     .child(
@@ -7132,6 +7452,473 @@ impl Perin {
         )
     }
 
+    /// Desenho fiel por família da semana 1, igual à prévia
+    /// aprovada: headset de arco e conchas com microfone,
+    /// webcam retangular com lente, microfone de mesa com
+    /// grade e Powerplay como mousepad largo com módulo de
+    /// carga e mouse em cima. Desenho próprio na paleta do
+    /// Perin, sem copiar arte oficial.
+    fn desenho_semana1(&self, familia: Familia) -> gpui::Div {
+        const CORPO: u32 = 0x24344a;
+        const CORPO_BAIXO: u32 = 0x16202e;
+        const PECA: u32 = 0x2a3a4d;
+        const PECA_BORDA: u32 = 0x3a4f68;
+        let peca = |x: f32, y: f32, w: f32, h: f32, raio: f32, cor: u32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .rounded(px(raio))
+                .bg(rgb(cor))
+                .border_1()
+                .border_color(rgb(PECA_BORDA))
+        };
+        let mut desenho = div().relative().w(px(320.0)).h(px(220.0)).flex_shrink_0();
+        match familia {
+            Familia::Headset => {
+                desenho = desenho
+                    // Arco: camadas concêntricas arredondadas no
+                    // topo, faixa externa, fio verde-água e vazio
+                    // interno na cor do cartão.
+                    .child(peca(61.0, 24.0, 198.0, 168.0, 94.0, PECA_BORDA))
+                    .child(peca(72.0, 35.0, 176.0, 157.0, 84.0, ACENTO))
+                    .child(peca(79.0, 42.0, 162.0, 150.0, 78.0, CARTAO))
+                    // Conchas e almofadas.
+                    .child(peca(38.0, 128.0, 58.0, 78.0, 24.0, CORPO))
+                    .child(peca(224.0, 128.0, 58.0, 78.0, 24.0, CORPO))
+                    .child(peca(52.0, 142.0, 30.0, 50.0, 15.0, CORPO_BAIXO))
+                    .child(peca(238.0, 142.0, 30.0, 50.0, 15.0, CORPO_BAIXO))
+                    // Haste do microfone saindo da concha direita.
+                    .child(peca(176.0, 202.0, 76.0, 7.0, 3.0, SUAVE))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(161.0))
+                            .top(px(198.0))
+                            .w(px(15.0))
+                            .h(px(15.0))
+                            .rounded_full()
+                            .bg(rgb(ACENTO_CLARO)),
+                    );
+            }
+            Familia::Webcam => {
+                desenho = desenho
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(45.0))
+                            .top(px(58.0))
+                            .w(px(230.0))
+                            .h(px(92.0))
+                            .rounded(px(28.0))
+                            .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                            .border_1()
+                            .border_color(rgb(BORDA_HOVER))
+                            .shadow_lg(),
+                    )
+                    // Lente com anel verde-água e brilho.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(126.0))
+                            .top(px(70.0))
+                            .w(px(68.0))
+                            .h(px(68.0))
+                            .rounded_full()
+                            .bg(rgb(0x0b1524))
+                            .border_2()
+                            .border_color(rgb(ACENTO)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(142.0))
+                            .top(px(86.0))
+                            .w(px(36.0))
+                            .h(px(36.0))
+                            .rounded_full()
+                            .bg(rgb(CORPO_BAIXO))
+                            .border_1()
+                            .border_color(rgb(PECA_BORDA)),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(146.0))
+                            .top(px(90.0))
+                            .w(px(12.0))
+                            .h(px(12.0))
+                            .rounded_full()
+                            .bg(rgb(ACENTO_CLARO)),
+                    )
+                    // LED e fendas do microfone.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(233.0))
+                            .top(px(77.0))
+                            .w(px(10.0))
+                            .h(px(10.0))
+                            .rounded_full()
+                            .bg(rgb(AMARELO)),
+                    )
+                    .child(peca(70.0, 88.0, 34.0, 6.0, 3.0, PECA_BORDA))
+                    .child(peca(216.0, 116.0, 34.0, 6.0, 3.0, PECA_BORDA))
+                    // Suporte e base.
+                    .child(peca(120.0, 150.0, 80.0, 34.0, 8.0, CORPO_BAIXO))
+                    .child(peca(92.0, 184.0, 136.0, 12.0, 6.0, CORPO));
+            }
+            Familia::Microfone => {
+                desenho = desenho.child(
+                    div()
+                        .absolute()
+                        .left(px(118.0))
+                        .top(px(22.0))
+                        .w(px(84.0))
+                        .h(px(122.0))
+                        .rounded(px(38.0))
+                        .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                        .border_1()
+                        .border_color(rgb(BORDA_HOVER))
+                        .shadow_lg(),
+                );
+                // Grade do microfone.
+                for (x, y, w) in [
+                    (132.0, 48.0, 56.0),
+                    (128.0, 68.0, 64.0),
+                    (128.0, 88.0, 64.0),
+                    (132.0, 108.0, 56.0),
+                ] {
+                    desenho = desenho.child(peca(x, y, w, 3.0, 1.0, PECA_BORDA));
+                }
+                desenho = desenho
+                    // Botão de mudo com anel verde-água.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(152.0))
+                            .top(px(120.0))
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .rounded_full()
+                            .bg(rgb(0x0b1524))
+                            .border_1()
+                            .border_color(rgb(ACENTO)),
+                    )
+                    // Garfo lateral, haste e base oval.
+                    .child(peca(96.0, 92.0, 8.0, 84.0, 4.0, SUAVE))
+                    .child(peca(216.0, 92.0, 8.0, 84.0, 4.0, SUAVE))
+                    .child(peca(148.0, 158.0, 24.0, 28.0, 4.0, CORPO_BAIXO))
+                    .child(peca(88.0, 184.0, 144.0, 24.0, 12.0, CORPO));
+            }
+            Familia::Powerplay => {
+                desenho = desenho
+                    // Mousepad largo e módulo de carga à esquerda.
+                    .child(peca(28.0, 52.0, 264.0, 128.0, 16.0, CORPO_BAIXO))
+                    .child(peca(28.0, 52.0, 58.0, 128.0, 16.0, CORPO))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(44.0))
+                            .top(px(79.0))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded_full()
+                            .bg(rgb(0x0b1524))
+                            .border_2()
+                            .border_color(rgb(ACENTO)),
+                    )
+                    .child(peca(55.0, 84.0, 4.0, 12.0, 2.0, ACENTO_CLARO))
+                    // Mouse sobre o mousepad, roda e LED.
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(176.0))
+                            .top(px(78.0))
+                            .w(px(72.0))
+                            .h(px(76.0))
+                            .rounded(px(34.0))
+                            .bg(degrade(160.0, CORPO, CORPO_BAIXO))
+                            .border_1()
+                            .border_color(rgb(PECA_BORDA))
+                            .shadow_lg(),
+                    )
+                    .child(peca(208.0, 82.0, 8.0, 28.0, 4.0, ACENTO))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(207.0))
+                            .top(px(123.0))
+                            .w(px(10.0))
+                            .h(px(10.0))
+                            .rounded_full()
+                            .bg(rgb(ACENTO_CLARO)),
+                    );
+                let _ = PECA;
+            }
+        }
+        desenho
+    }
+
+    /// Tela da família semana 1, igual à prévia aprovada:
+    /// palco com desenho fiel, nome, selo catalogado e bateria
+    /// quando houver leitura; painel do aparelho; capacidades
+    /// catalogadas por modelo sem controle fingido; programa
+    /// oficial da marca para controle e firmware.
+    fn tela_semana1(&self, familia: Familia, cx: &mut Context<Self>) -> gpui::Div {
+        let mut tela = div().flex().flex_col().gap(px(12.0)).w_full();
+        tela = tela.child(nota(t(
+            "Suporte catalogado, não testado em aparelho real: reconhecimento por USB e leitura primeiro. Escrita só onde houver prova com leitura de volta; sem essa prova, o controle fica no programa oficial da marca.",
+        )));
+        let Some(a) = self.s1.da_familia(familia).cloned() else {
+            tela = tela.child(
+                cartao()
+                    .p(px(18.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(titulo_cartao(t("Nenhum aparelho encontrado")))
+                    .child(texto(
+                        t("Conecte o aparelho por USB e leia de novo. Sem aparelho conectado, ele some do menu."),
+                        12.5,
+                        SUAVE,
+                    ))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(t("Ler de novo"), true)
+                                .id("s1-ler-vazio")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    let _ = app.s1_cmd_tx.send(headset::Command::Refresh);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+            );
+            return tela;
+        };
+
+        let selo: String = if a.generico {
+            t("Genérico pelo uso padrão HID · catalogado, não testado").into()
+        } else {
+            match familia {
+                Familia::Headset => t("Catalogado, não testado · receptor ou cabo USB").into(),
+                Familia::Webcam => {
+                    t("Catalogado, não testado · UVC pelo Windows, sem SDK da marca").into()
+                }
+                Familia::Microfone => t("Catalogado, não testado · USB Audio pelo Windows").into(),
+                Familia::Powerplay => {
+                    t("Catalogado, não testado · mousepad com carga, sem promessa sem fonte").into()
+                }
+            }
+        };
+        let mut palco = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .child(self.desenho_semana1(familia))
+            .child(texto_forte(a.nome.clone(), 16.0, TEXTO))
+            .child(texto(selo, 12.0, SUAVE));
+        if familia == Familia::Headset {
+            let bateria = self.headset_battery();
+            palco = palco
+                .child(barra_rel(
+                    bateria.map(|(b, _)| b as f32 / 100.0).unwrap_or(0.0),
+                    7.0,
+                ))
+                .child(texto(self.headset_battery_text(), 12.5, SUAVE));
+        }
+
+        let mut painel = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(titulo_cartao(t("Aparelho")))
+            .child(item_linha(t("Modelo"), a.nome.clone()));
+        if !a.marca.is_empty() {
+            painel = painel.child(item_linha(t("Marca"), a.marca.clone()));
+        }
+        painel = painel
+            .child(item_linha("USB", format!("{:04X}:{:04X}", a.vid, a.pid)))
+            .child(item_linha(t("Coleções HID"), a.colecoes.to_string()));
+        if !a.produto.is_empty() && a.produto != a.nome {
+            painel = painel.child(item_linha(t("Produto declarado"), a.produto.clone()));
+        }
+        if familia == Familia::Headset {
+            painel = painel.child(item_linha(t("Bateria"), self.headset_battery_text()));
+            if self.logi_eh_semana1() && self.logi.connected {
+                painel = painel
+                    .child(item_linha(t("Conexão"), self.logi_transport_label()))
+                    .child(item_linha(
+                        t("Protocolo"),
+                        match self.logi.protocol {
+                            Some((maior, menor)) => format!("HID++ {maior}.{menor}"),
+                            None => t("sem leitura").into(),
+                        },
+                    ));
+            }
+        }
+        if a.outros > 0 {
+            painel = painel.child(item_linha(
+                t("Outros da mesma família enumerados"),
+                a.outros.to_string(),
+            ));
+        }
+        tela = tela.child(grade2(palco, painel));
+
+        // Capacidades e limites por família, sem controle fingido.
+        let mut cartao_caps = cartao().p(px(17.0)).flex().flex_col().gap(px(9.0));
+        match familia {
+            Familia::Headset => {
+                cartao_caps = cartao_caps.child(titulo_cartao(t("Áudio do headset")));
+                let declarado = |id: u16| {
+                    self.logi_eh_semana1() && self.logi.features.iter().any(|f| f.id == id)
+                };
+                let linhas: [(u16, &'static str, Option<u16>); 7] = [
+                    (headset::cap::SIDETONE, "Sidetone", Some(0x8300)),
+                    (headset::cap::CHATMIX, "ChatMix", None),
+                    (headset::cap::EQ, "Equalizador", Some(0x8310)),
+                    (headset::cap::LED, "LED", None),
+                    (headset::cap::TEMPO_OCIOSO, "Tempo ocioso", None),
+                    (headset::cap::MICROFONE, "Microfone", None),
+                    (headset::cap::VOZ, "Avisos de voz", None),
+                ];
+                let mut alguma = false;
+                for (bit, rotulo, feature) in linhas {
+                    let catalogada = a.caps & bit != 0;
+                    let declarada = feature.map(declarado).unwrap_or(false);
+                    if catalogada || declarada {
+                        alguma = true;
+                        cartao_caps = cartao_caps.child(item_linha(
+                            t(rotulo),
+                            if declarada {
+                                t("declarado pelo aparelho via HID++, sem controle nesta versão")
+                            } else {
+                                t("catalogado neste modelo, sem controle nesta versão")
+                            },
+                        ));
+                    }
+                }
+                if !alguma {
+                    cartao_caps = cartao_caps.child(texto(
+                        if a.generico {
+                            t("Headset genérico fora do catálogo por modelo: sem capacidade catalogada, nada é prometido. O áudio segue pelo Windows.")
+                        } else {
+                            t("Nenhuma capacidade de áudio catalogada neste modelo além do reconhecimento.")
+                        },
+                        12.5,
+                        SUAVE,
+                    ));
+                }
+                cartao_caps = cartao_caps.child(texto(
+                    t("Sidetone, ChatMix, equalizador, LED e tempo ocioso só entram com prova por modelo e leitura de volta. Programa oficial aberto pode desfazer ajuste feito por fora em parte dos modelos."),
+                    12.0,
+                    SUAVE,
+                ));
+            }
+            Familia::Webcam => {
+                cartao_caps = cartao_caps
+                    .child(titulo_cartao(t("Imagem")))
+                    .child(item_linha(
+                        t("Imagem"),
+                        t("exposição, foco e balanço de branco pelo UVC"),
+                    ))
+                    .child(item_linha(
+                        t("Zoom e enquadramento"),
+                        t("só onde o UVC expuser"),
+                    ))
+                    .child(texto(
+                        t("Reconhecimento e desenho nesta versão. O ajuste fino UVC pelo Windows entra na semana própria da webcam, sem SDK da marca."),
+                        12.0,
+                        SUAVE,
+                    ));
+            }
+            Familia::Microfone => {
+                cartao_caps = cartao_caps
+                    .child(titulo_cartao(t("Microfone")))
+                    .child(item_linha(
+                        t("Ganho e mudo"),
+                        t("padrão USB Audio do Windows"),
+                    ))
+                    .child(item_linha(
+                        t("Padrão de captação"),
+                        t("só se o aparelho expuser"),
+                    ))
+                    .child(texto(
+                        t("Reconhecimento e desenho nesta versão. Ganho e mudo pelo Windows entram na semana própria dos microfones; padrão de captação segue no botão físico ou no programa oficial."),
+                        12.0,
+                        SUAVE,
+                    ));
+            }
+            Familia::Powerplay => {
+                cartao_caps = cartao_caps
+                    .child(titulo_cartao("Powerplay"))
+                    .child(item_linha(
+                        t("Estado"),
+                        t("reconhecimento por USB, carga sem leitura provada nesta versão"),
+                    ))
+                    .child(item_linha(
+                        t("Firmware"),
+                        t("programa oficial da Logitech"),
+                    ))
+                    .child(texto(
+                        t("Sem fonte aberta forte para comando próprio do Powerplay nesta rodada: nada de comando chutado, e a tela diz catalogado."),
+                        12.0,
+                        SUAVE,
+                    ));
+            }
+        }
+        tela = tela.child(cartao_caps);
+
+        let diagnostico = a.diagnostic.clone();
+        let oficial = a.oficial;
+        let mut botoes = div()
+            .flex()
+            .flex_wrap()
+            .gap(px(8.0))
+            .child(
+                botao(t("Ler de novo"), true)
+                    .id("s1-ler")
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        let _ = app.s1_cmd_tx.send(headset::Command::Refresh);
+                        let _ = app.logi_cmd_tx.send(logitech::Command::Refresh);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                botao(t("Copiar diagnóstico"), false)
+                    .id("s1-diagnostico")
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        if let Ok(mut clip) = arboard::Clipboard::new() {
+                            let _ = clip.set_text(diagnostico.clone());
+                            app.notice = Some((
+                                Some(match familia {
+                                    Familia::Headset => Device::Headset,
+                                    Familia::Webcam => Device::Webcam,
+                                    Familia::Microfone => Device::Microfone,
+                                    Familia::Powerplay => Device::Powerplay,
+                                }),
+                                true,
+                                t("Diagnóstico copiado.").into(),
+                            ));
+                        }
+                        cx.notify();
+                    })),
+            );
+        if !oficial.is_empty() {
+            botoes = botoes.child(
+                botao(t("Programa oficial da marca"), false)
+                    .id("s1-oficial")
+                    .on_click(move |_, _, _| open_url(oficial)),
+            );
+        }
+        tela.child(botoes)
+    }
+
     fn linha_plana(rotulo: impl Into<String>, valor: impl Into<String>) -> gpui::Div {
         div()
             .w_full()
@@ -7194,7 +7981,7 @@ impl Perin {
                         .justify_between()
                         .gap(px(10.0))
                         .child(texto(rotulo, 12.5, SUAVE))
-                        .child(texto_forte(format!("{percentual}%"), 12.5, TEXTO)),
+                        .child(texto_linha_forte(format!("{percentual}%"), 12.5, TEXTO)),
                 )
                 .child(barra_rel((valor as f32 + 32768.0) / 65535.0, 7.0))
         };
@@ -7210,7 +7997,7 @@ impl Perin {
                         .justify_between()
                         .gap(px(10.0))
                         .child(texto(rotulo, 12.5, SUAVE))
-                        .child(texto_forte(format!("{valor}"), 12.5, TEXTO)),
+                        .child(texto_linha_forte(format!("{valor}"), 12.5, TEXTO)),
                 )
                 .child(barra_rel(valor as f32 / 255.0, 7.0))
         };
@@ -7442,7 +8229,7 @@ impl Perin {
                             .gap(px(10.0))
                             .pb(px(7.0))
                             .child(texto(t("Bateria"), 12.5, 0xc6cdd9))
-                            .child(texto_forte(bateria_grande, 12.5, TEXTO)),
+                            .child(texto_linha_forte(bateria_grande, 12.5, TEXTO)),
                     )
                     .child(
                         div()
@@ -9529,8 +10316,37 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
     if escolhidos.iter().any(|d| d == "controller") && controle.connected {
         infos.push(controle);
     }
-    if escolhidos.iter().any(|d| d == "logitech") && logitech_info.connected {
+    if escolhidos.iter().any(|d| d == "logitech")
+        && logitech_info.connected
+        && !app.logi_eh_semana1()
+    {
         infos.push(logitech_info);
+    }
+    // Headset da semana 1: ícone com bateria quando houver
+    // leitura de verdade, genérica ou HID++ do mesmo aparelho.
+    if escolhidos.iter().any(|d| d == "headset") {
+        if let Some(a) = app.s1.da_familia(Familia::Headset) {
+            let bateria = app.headset_battery();
+            infos.push(TrayInfo {
+                app: false,
+                device: Device::Headset,
+                kind: logitech::Kind::Headset,
+                battery: bateria.map(|(b, _)| b),
+                charging: bateria.map(|(_, c)| c).unwrap_or(false),
+                connected: true,
+                tooltip: match bateria {
+                    Some((b, carregando)) => tf(
+                        "Perin · {} · {}% · {}",
+                        &[
+                            &a.nome,
+                            &b.to_string(),
+                            &app.headset_forecast(b, carregando),
+                        ],
+                    ),
+                    None => tf("Perin · {} · {}", &[&a.nome, &app.headset_battery_text()]),
+                },
+            });
+        }
     }
     infos
 }
@@ -9619,6 +10435,16 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
         app.logi_battery_history.len(),
         app.kb_battery_receiver,
         app.kb_no_cabo(),
+    );
+    let assinatura = format!(
+        "{assinatura}|{:?}|{:?}|{}",
+        app.s1
+            .aparelhos
+            .iter()
+            .map(|a| (a.familia, a.vid, a.pid, a.bateria))
+            .collect::<Vec<_>>(),
+        app.headset_battery(),
+        app.s1_battery_history.len(),
     );
     let assinatura = format!("{assinatura}|{}", now_secs() / 60);
     let tentativa_vencida = app
@@ -10101,6 +10927,13 @@ fn tray_battery_rgba(
                 | (Device::Logitech, logitech::Kind::Unknown) => {
                     dist_retangulo(u, v, 0.5, 0.385, 0.24, 0.17, 0.06)
                 }
+                (Device::Headset, _) | (Device::Logitech, logitech::Kind::Headset) => {
+                    // Arco com conchas dos dois lados.
+                    ((u - 0.5).powi(2) + (v - 0.42).powi(2)).sqrt() - 0.24
+                }
+                (Device::Webcam, _) | (Device::Microfone, _) | (Device::Powerplay, _) => {
+                    dist_retangulo(u, v, 0.5, 0.385, 0.24, 0.17, 0.06)
+                }
                 (Device::Controller, _) => dist_retangulo(u, v, 0.5, 0.36, 0.27, 0.14, 0.07)
                     .min(dist_segmento(u, v, 0.30, 0.42, 0.205, 0.565) - 0.075)
                     .min(dist_segmento(u, v, 0.70, 0.42, 0.795, 0.565) - 0.075),
@@ -10141,6 +10974,16 @@ fn tray_battery_rgba(
                         }
                     }
                     d
+                }
+                (Device::Headset, _) | (Device::Logitech, logitech::Kind::Headset) => {
+                    // Vazio interno do arco, sobrando arco e conchas.
+                    let vazio = ((u - 0.5).powi(2) + (v - 0.44).powi(2)).sqrt() - 0.155;
+                    let concha_esq = dist_retangulo(u, v, 0.27, 0.47, 0.055, 0.10, 0.03);
+                    let concha_dir = dist_retangulo(u, v, 0.73, 0.47, 0.055, 0.10, 0.03);
+                    vazio.max(-concha_esq.min(concha_dir) - 0.02)
+                }
+                (Device::Webcam, _) | (Device::Microfone, _) | (Device::Powerplay, _) => {
+                    ((u - 0.5).powi(2) + (v - 0.385).powi(2)).sqrt() - 0.07
                 }
                 (Device::Controller, _) => dist_retangulo(u, v, 0.375, 0.375, 0.024, 0.075, 0.012)
                     .min(dist_retangulo(u, v, 0.375, 0.375, 0.075, 0.024, 0.012))
@@ -10786,6 +11629,30 @@ fn record_logi_battery(st: &mut Perin, b: u8) {
     }
     if let Ok(text) = serde_json::to_string(&st.logi_battery_history) {
         let path = battery_history_path("battery-history-logitech.json");
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Amostra da bateria genérica do headset no histórico
+/// próprio battery-history-headset.json, para a previsão
+/// aprendida. Só percentual lido do aparelho entra.
+fn record_s1_battery(st: &mut Perin, b: u8) {
+    let now = now_secs();
+    if !amostra_bateria_vale(&st.s1_battery_history, now, b, false) {
+        return;
+    }
+    st.s1_battery_history.push((now, b, false));
+    let cutoff = now.saturating_sub(60 * 24 * 3600);
+    st.s1_battery_history.retain(|(t, _, _)| *t >= cutoff);
+    if st.s1_battery_history.len() > 4000 {
+        let excess = st.s1_battery_history.len() - 4000;
+        st.s1_battery_history.drain(..excess);
+    }
+    if let Ok(text) = serde_json::to_string(&st.s1_battery_history) {
+        let path = battery_history_path("battery-history-headset.json");
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
@@ -11957,7 +12824,7 @@ mod tests {
         assert_eq!(settings.language, "system");
         assert_eq!(settings.tray_battery_mode, "all");
         assert_eq!(settings.tray_device, "mouse");
-        assert_eq!(settings.tray_devices().len(), 4);
+        assert_eq!(settings.tray_devices().len(), 5);
         assert!(settings.controller_use_dock);
         assert!(settings.battery_forecast_enabled);
         assert_eq!(settings.profile_names.len(), 3);
@@ -11984,13 +12851,56 @@ mod tests {
         // Captura dele em 2026-12-22: mouse e teclado ligados,
         // controle e Logitech sem ligação não aparecem.
         assert_eq!(
-            aparelhos_no_menu(true, true, false, false),
+            aparelhos_no_menu([
+                (true, Device::Mouse),
+                (true, Device::Keyboard),
+                (false, Device::Controller),
+                (false, Device::Logitech),
+                (false, Device::Headset),
+                (false, Device::Webcam),
+                (false, Device::Microfone),
+                (false, Device::Powerplay)
+            ]),
             vec![Device::Mouse, Device::Keyboard]
         );
-        assert!(aparelhos_no_menu(false, false, false, false).is_empty());
+        assert!(aparelhos_no_menu([
+            (false, Device::Mouse),
+            (false, Device::Keyboard),
+            (false, Device::Controller),
+            (false, Device::Logitech),
+            (false, Device::Headset),
+            (false, Device::Webcam),
+            (false, Device::Microfone),
+            (false, Device::Powerplay)
+        ])
+        .is_empty());
         assert_eq!(
-            aparelhos_no_menu(false, false, true, true),
+            aparelhos_no_menu([
+                (false, Device::Mouse),
+                (false, Device::Keyboard),
+                (true, Device::Controller),
+                (true, Device::Logitech),
+                (false, Device::Headset),
+                (false, Device::Webcam),
+                (false, Device::Microfone),
+                (false, Device::Powerplay)
+            ]),
             vec![Device::Controller, Device::Logitech]
+        );
+        // Semana 1: só família conectada aparece, marca sem
+        // aparelho nunca entra.
+        assert_eq!(
+            aparelhos_no_menu([
+                (false, Device::Mouse),
+                (false, Device::Keyboard),
+                (false, Device::Controller),
+                (false, Device::Logitech),
+                (true, Device::Headset),
+                (false, Device::Webcam),
+                (true, Device::Microfone),
+                (false, Device::Powerplay)
+            ]),
+            vec![Device::Headset, Device::Microfone]
         );
     }
 

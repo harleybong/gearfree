@@ -4,7 +4,7 @@ Configurador leve e aberto para periféricos no PC, em português,
 inglês e espanhol, sem conta e sem nuvem. Tudo fica salvo no
 aparelho e no seu computador.
 
-O Perin, que antes se chamava GearFree, cuida de quatro aparelhos:
+O Perin, que antes se chamava GearFree, cuida destes aparelhos:
 
 - o mouse **Darmoshark M3**, pelo receptor 2,4 GHz e pelo cabo
   USB-C;
@@ -14,7 +14,18 @@ O Perin, que antes se chamava GearFree, cuida de quatro aparelhos:
   receptor 2,4 GHz e pelo cabo;
 - aparelhos **Logitech** por HID++, com descoberta de
   capacidades, suporte catalogado e não testado em aparelho
-  real.
+  real;
+- **headsets USB** catalogados por modelo, Logitech, ASTRO,
+  SteelSeries, Corsair, HyperX, Razer, Audeze, Sony INZONE e
+  MCHOSE, mais headset genérico pelo uso padrão HID, com
+  reconhecimento, desenho da família e bateria onde houver
+  leitura real, suporte catalogado e não testado;
+- **webcam** Logitech Brio e C920, **microfone** Blue Yeti X e
+  **mousepad Powerplay**, reconhecimento e desenho nesta
+  versão, suporte catalogado e não testado.
+
+O menu só mostra aparelho conectado. Marca sem aparelho ligado
+não aparece.
 
 ## Mouse Darmoshark M3
 
@@ -199,17 +210,30 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
-## Versão 2.5.4
+## Versão 2.6.0
 
-Correção da tela DPI e taxa quebrada na captura dele: o
-texto da faixa de ajuste fino colapsava em coluna estreita
-dentro da linha de botões e o cartão da taxa sobrepunha os
-botões. A linha não quebra mais, o texto tem largura de
-verdade e o mesmo padrão foi corrigido em Botões, passos do
-K86, repetições de macro, sono automático e limite do
-aviso. Auditoria visual de todas as telas nos três idiomas
-antes da entrega, com capturas de conferência em
-previa/auditoria-2.5.4.
+Semana 1 de marcas, headsets USB e Logitech completa, junto da
+correção da tela DPI e taxa. Headset catalogado por modelo
+entra no menu só quando conectado, com desenho da família,
+capacidades catalogadas do modelo ditas na tela sem controle
+fingido, e bateria só onde houver leitura real: pelo uso
+padrão HID de bateria, lido do descritor do aparelho, ou por
+HID++ nos Logitech que declararem. Previsão de bateria
+aprendida do uso real e ícone próprio na bandeja. Webcam
+Brio e C920, microfone Blue Yeti X e Powerplay entram com
+reconhecimento e desenho; ajuste fino UVC, ganho USB Audio e
+comando do Powerplay ficam para as semanas próprias, sem
+comando chutado. Suporte catalogado, não testado em aparelho
+real, e a tela diz isso.
+
+Correção da tela DPI e taxa quebrada na captura dele: o texto
+da faixa de ajuste fino colapsava em coluna estreita dentro da
+linha de botões e o cartão da taxa sobrepunha os botões. A
+linha não quebra mais, o texto tem largura de verdade e o
+mesmo padrão foi corrigido em Botões, passos do K86,
+repetições de macro, sono automático e limite do aviso.
+Auditoria visual das 17 telas nos três idiomas antes da
+entrega, reconstruções rotuladas em previa/auditoria-2.6.0.
 
 ## Versão 2.5.3
 
