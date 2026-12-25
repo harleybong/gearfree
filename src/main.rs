@@ -600,6 +600,26 @@ impl Perin {
             }
         })
         .detach();
+        // Tela do controle no ritmo do botão: a cada 16 ms
+        // drena o estado novo e redesenha só se mudou. Fora
+        // da página do controle não faz nada. Era o ciclo de
+        // 400 ms que fazia o aperto aparecer atrasado.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(16))
+                .await;
+            if this
+                .update(cx, |app, cx| {
+                    if app.device == Device::Controller && app.drenar_controle() {
+                        cx.notify();
+                    }
+                })
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
         Self {
             page: Page::Inicio,
             device: Device::Mouse,
@@ -782,6 +802,38 @@ impl Perin {
             Some(destino) => self.select_device(*destino),
             None => self.go(Page::Ajustes),
         }
+    }
+
+    /// Drena o estado do controle. Separado do poll geral
+    /// para a tela do controle responder no ritmo do botão,
+    /// sem esperar o ciclo de 400 ms do resto do app.
+    fn drenar_controle(&mut self) -> bool {
+        let mut mudou = false;
+        while let Ok(estado) = self.ctrl_rx.try_recv() {
+            mudou = true;
+            self.ctrl = estado;
+            // Histórico só com percentual real do modo D, nunca
+            // com o nível grosseiro do XInput virando número.
+            if let Some(b) = self.ctrl.battery {
+                record_ctrl_battery(self, b);
+                if self.settings.low_battery_alert && !self.ctrl.charging {
+                    let limite = self.settings.low_battery_threshold.max(5);
+                    if b < limite && !self.ctrl_low_battery_warned {
+                        self.ctrl_low_battery_warned = true;
+                        notify_low_battery(&tf(
+                            "Bateria do 8BitDo Pro 3 em {}%. Hora de carregar.",
+                            &[&b.to_string()],
+                        ));
+                    } else if b >= limite + 5 {
+                        self.ctrl_low_battery_warned = false;
+                    }
+                }
+            }
+            if !self.ctrl.connected {
+                self.ctrl_rumble_until = None;
+            }
+        }
+        mudou
     }
 
     fn poll(&mut self) {
@@ -995,29 +1047,7 @@ impl Perin {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
         }
-        while let Ok(estado) = self.ctrl_rx.try_recv() {
-            self.ctrl = estado;
-            // Histórico só com percentual real do modo D, nunca
-            // com o nível grosseiro do XInput virando número.
-            if let Some(b) = self.ctrl.battery {
-                record_ctrl_battery(self, b);
-                if self.settings.low_battery_alert && !self.ctrl.charging {
-                    let limite = self.settings.low_battery_threshold.max(5);
-                    if b < limite && !self.ctrl_low_battery_warned {
-                        self.ctrl_low_battery_warned = true;
-                        notify_low_battery(&tf(
-                            "Bateria do 8BitDo Pro 3 em {}%. Hora de carregar.",
-                            &[&b.to_string()],
-                        ));
-                    } else if b >= limite + 5 {
-                        self.ctrl_low_battery_warned = false;
-                    }
-                }
-            }
-            if !self.ctrl.connected {
-                self.ctrl_rumble_until = None;
-            }
-        }
+        self.drenar_controle();
         while let Ok(estado) = self.logi_rx.try_recv() {
             self.logi = estado;
             // Histórico só com percentual real declarado, nunca

@@ -199,6 +199,15 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.5.2
+
+Controle sem atraso na tela: leitura do 8BitDo Pro 3 a cada
+8 ms com ele conectado e tela do controle redesenhando a
+cada 16 ms quando o estado muda. Antes o aperto esperava o
+ciclo geral de 400 ms da interface somado aos 120 ms da
+leitura, e aparecia atrasado. A sonda de presença também
+saiu do caminho do botão.
+
 ## Versão 2.5.1
 
 Ajustes sem cartão Logitech: suporte catalogado não aparece

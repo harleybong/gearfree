@@ -951,6 +951,14 @@ mod win {
             }
         }
 
+        fn ler_pad(&mut self) {
+            match self.estado.transport {
+                Transport::CaboD | Transport::BluetoothD | Transport::ModoD => self.ler_modo_d(),
+                Transport::Receptor => self.ler_receptor(),
+                _ => {}
+            }
+        }
+
         fn diagnostico(&self) -> String {
             let mut linhas = vec![format!(
                 "controle: ligado {} transporte {:?} produto {:?} bateria {:?} carregando {} conhecido {} nivel xinput {:?} indice xinput {:?}",
@@ -995,13 +1003,14 @@ mod win {
                 Some(Command::RumbleStop) => self.parar_vibracao(),
                 Some(Command::Refresh) | None => {}
             }
+            // Botão primeiro: a sonda enumera HID e pode demorar,
+            // ela nunca fica entre o aperto e a leitura. Depois
+            // dela lê de novo, para o estado enviado ser o mais
+            // novo, não o de antes da enumeração.
+            self.ler_pad();
             if sondar_agora {
                 self.sondar();
-            }
-            match self.estado.transport {
-                Transport::CaboD | Transport::BluetoothD | Transport::ModoD => self.ler_modo_d(),
-                Transport::Receptor => self.ler_receptor(),
-                _ => {}
+                self.ler_pad();
             }
             if self
                 .rumble_ate
@@ -1019,9 +1028,18 @@ mod win {
         std::thread::spawn(move || {
             let mut thread = Thread::novo();
             let mut enviado: Option<ControllerState> = None;
+            let mut diagnostico = String::new();
             let mut proxima_sonda = Instant::now();
             loop {
-                let comando = match cmd_rx.recv_timeout(Duration::from_millis(120)) {
+                // Conectado, o botão manda: leitura a cada 8 ms,
+                // resposta imediata na tela. Desconectado volta
+                // ao ritmo calmo, sem acordar à toa.
+                let espera = if thread.estado.connected {
+                    Duration::from_millis(8)
+                } else {
+                    Duration::from_millis(120)
+                };
+                let comando = match cmd_rx.recv_timeout(espera) {
                     Ok(comando) => Some(comando),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -1029,6 +1047,7 @@ mod win {
                         return;
                     }
                 };
+                let tinha_comando = comando.is_some();
                 let sondar_agora =
                     Instant::now() >= proxima_sonda || matches!(comando, Some(Command::Refresh));
                 if sondar_agora {
@@ -1046,8 +1065,14 @@ mod win {
                     thread.estado.diagnostic =
                         "controle: leitura falhou e foi contida; sondando de novo".into();
                 }
+                // Diagnóstico só muda com sonda ou comando:
+                // remontar o texto a cada leitura de botão era
+                // trabalho jogado fora no caminho do aperto.
+                if sondar_agora || tinha_comando || diagnostico.is_empty() {
+                    diagnostico = thread.diagnostico();
+                }
                 let mut estado = thread.estado.clone();
-                estado.diagnostic = thread.diagnostico();
+                estado.diagnostic = diagnostico.clone();
                 if enviado.as_ref() != Some(&estado) {
                     if rep_tx.send(estado.clone()).is_err() {
                         thread.parar_vibracao();
