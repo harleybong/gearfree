@@ -3273,7 +3273,13 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
         loop {
             let command = match pending.take() {
                 Some(command) => command,
-                None => match cmd_rx.recv_timeout(Duration::from_millis(400)) {
+                None => match cmd_rx.recv_timeout(Duration::from_millis(
+                    if crate::visibilidade_desejada() {
+                        400
+                    } else {
+                        2000
+                    },
+                )) {
                     Ok(command) => command,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         match sonda_presenca(&mut sonda_api) {

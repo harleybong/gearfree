@@ -1176,8 +1176,8 @@ mod win {
         api: Option<HidApi>,
         estado: LogitechState,
         ctx: Option<Contexto>,
-        assinatura: String,
-        candidata: String,
+        assinatura: u64,
+        candidata: Option<u64>,
         ultima_sonda: Option<Instant>,
         ultima_leve: Option<Instant>,
         notice_seq: u64,
@@ -1189,29 +1189,36 @@ mod win {
                 api: HidApi::new().ok(),
                 estado: LogitechState::default(),
                 ctx: None,
-                assinatura: String::new(),
-                candidata: String::new(),
+                assinatura: 0xcbf29ce484222325,
+                candidata: None,
                 ultima_sonda: None,
                 ultima_leve: None,
                 notice_seq: 0,
             }
         }
 
-        fn assinatura_atual(&mut self) -> String {
+        fn assinatura_atual(&mut self) -> u64 {
             let Some(api) = &mut self.api else {
                 self.api = HidApi::new().ok();
-                return String::new();
+                return 0;
             };
             if api.refresh_devices().is_err() {
                 self.api = HidApi::new().ok();
-                return String::new();
+                return 0;
             }
+            // Hash da enumeração sem montar texto: a assinatura
+            // só precisa dizer se mudou, não ser lida por gente.
             let (colecoes, _) = enumerar(api);
-            colecoes
-                .iter()
-                .map(|c| format!("{:04x}:{}", c.pid, c.caminho))
-                .collect::<Vec<_>>()
-                .join("|")
+            let mut hash = 0xcbf29ce484222325u64;
+            for c in &colecoes {
+                for byte in c.pid.to_le_bytes().iter().chain(c.caminho.as_bytes()) {
+                    hash ^= *byte as u64;
+                    hash = hash.wrapping_mul(0x100000001b3);
+                }
+                hash ^= 0xff;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+            hash
         }
 
         fn sonda_completa(&mut self) {
@@ -1407,16 +1414,16 @@ mod win {
             // piscada de enumeração não troca a tela.
             let atual = self.assinatura_atual();
             if atual != self.assinatura {
-                if atual == self.candidata {
+                if self.candidata == Some(atual) {
                     self.assinatura = atual;
-                    self.candidata.clear();
+                    self.candidata = None;
                     self.sonda_completa();
                     return;
                 }
-                self.candidata = atual;
+                self.candidata = Some(atual);
                 return;
             }
-            self.candidata.clear();
+            self.candidata = None;
             if self.ultima_sonda.is_none() {
                 self.sonda_completa();
                 return;
@@ -1445,7 +1452,12 @@ mod win {
             let mut thread = Thread::novo();
             let mut enviado: Option<LogitechState> = None;
             loop {
-                let comando = match cmd_rx.recv_timeout(Duration::from_millis(700)) {
+                let espera = if crate::visibilidade_desejada() {
+                    700
+                } else {
+                    2000
+                };
+                let comando = match cmd_rx.recv_timeout(Duration::from_millis(espera)) {
                     Ok(comando) => Some(comando),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,

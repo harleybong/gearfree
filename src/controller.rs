@@ -439,6 +439,9 @@ pub enum Command {
     RumbleStop,
     /// Sonda de presença agora, sem esperar o ritmo da thread.
     Refresh,
+    /// Página do controle visível: leitura no ritmo do botão.
+    /// Fora dela, ritmo calmo, o aperto não está na tela.
+    SetFast(bool),
 }
 
 #[cfg(not(windows))]
@@ -1001,7 +1004,7 @@ mod win {
                     }
                 }
                 Some(Command::RumbleStop) => self.parar_vibracao(),
-                Some(Command::Refresh) | None => {}
+                Some(Command::Refresh) | Some(Command::SetFast(_)) | None => {}
             }
             // Botão primeiro: a sonda enumera HID e pode demorar,
             // ela nunca fica entre o aperto e a leitura. Depois
@@ -1030,11 +1033,14 @@ mod win {
             let mut enviado: Option<ControllerState> = None;
             let mut diagnostico = String::new();
             let mut proxima_sonda = Instant::now();
+            let mut rapido = false;
             loop {
-                // Conectado, o botão manda: leitura a cada 8 ms,
-                // resposta imediata na tela. Desconectado volta
-                // ao ritmo calmo, sem acordar à toa.
-                let espera = if thread.estado.connected {
+                // Na página do controle, o botão manda: leitura
+                // a cada 8 ms, resposta imediata na tela. Fora
+                // dela ou desconectado, ritmo calmo: ler botão
+                // 125 vezes por segundo para uma tela que não
+                // está aberta era CPU jogada fora.
+                let espera = if thread.estado.connected && rapido {
                     Duration::from_millis(8)
                 } else {
                     Duration::from_millis(120)
@@ -1048,10 +1054,21 @@ mod win {
                     }
                 };
                 let tinha_comando = comando.is_some();
+                if let Some(Command::SetFast(v)) = comando {
+                    rapido = v;
+                }
                 let sondar_agora =
                     Instant::now() >= proxima_sonda || matches!(comando, Some(Command::Refresh));
                 if sondar_agora {
-                    proxima_sonda = Instant::now() + Duration::from_millis(500);
+                    // Escondido na bandeja a sonda espaça: troca
+                    // de transporte aparece em poucos segundos,
+                    // sem enumerar HID duas vezes por segundo.
+                    let intervalo = if crate::visibilidade_desejada() {
+                        500
+                    } else {
+                        2000
+                    };
+                    proxima_sonda = Instant::now() + Duration::from_millis(intervalo);
                 }
                 // Leitura do controle nunca derruba o app: pânico
                 // aqui é contido, o aparelho é solto e a thread

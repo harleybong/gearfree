@@ -199,6 +199,19 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.5.3
+
+Otimização sem mudar o funcionamento, da verificação semanal
+aprovada por ele: redesenho só quando algo muda, com um de
+segurança a cada 2 s com a janela visível, bandeja remontando
+tooltip e previsão só quando a assinatura muda, controle
+lendo no ritmo do botão só com a página dele na tela e o
+laço da tela dormindo fora dela, sondas de presença espaçadas
+escondido na bandeja, sonda do mouse reaproveitando a
+enumeração HID, assinatura Logitech por hash sem montar
+texto, previsão de bateria com cache por aparelho e minuto e
+tradução com índice em vez de varredura.
+
 ## Versão 2.5.2
 
 Controle sem atraso na tela: leitura do 8BitDo Pro 3 a cada

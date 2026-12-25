@@ -78,12 +78,28 @@ pub fn t(pt: &'static str) -> &'static str {
     if lang() == Lang::Pt {
         return pt;
     }
-    for (chave, en, es) in ENTRIES {
-        if *chave == pt {
-            return if lang() == Lang::En { en } else { es };
+    // Índice montado uma vez: varrer as entradas a cada texto
+    // desenhado era trabalho repetido no caminho da tela.
+    static INDICE: std::sync::OnceLock<std::collections::HashMap<&'static str, usize>> =
+        std::sync::OnceLock::new();
+    let indice = INDICE.get_or_init(|| {
+        ENTRIES
+            .iter()
+            .enumerate()
+            .map(|(i, (chave, _, _))| (*chave, i))
+            .collect()
+    });
+    match indice.get(pt) {
+        Some(&i) => {
+            let (_, en, es) = ENTRIES[i];
+            if lang() == Lang::En {
+                en
+            } else {
+                es
+            }
         }
+        None => pt,
     }
-    pt
 }
 
 /// Traduz um modelo com {} e troca os valores em ordem.

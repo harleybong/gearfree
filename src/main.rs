@@ -525,6 +525,9 @@ struct Perin {
     ctrl_low_battery_warned: bool,
     ctrl_tab: CtrlTab,
     ctrl_rumble_until: Option<Instant>,
+    /// Ritmo rápido do controle já pedido à thread, para só
+    /// mandar comando quando a página ou a visibilidade muda.
+    ctrl_rapido: bool,
     /// Logitech HID++ por descoberta de capacidades, catalogado
     /// e não testado: estado da thread de sonda, histórico
     /// próprio só com percentual real e aviso de escrita
@@ -542,6 +545,13 @@ struct Perin {
     mostrou_sem_bandeja: bool,
     #[cfg(windows)]
     tray_slots: Vec<TraySlot>,
+    /// Assinatura do que a bandeja mostra e quantos ícones
+    /// estavam presentes: sem mudança, o poll não remonta
+    /// tooltips nem previsões a cada 400 ms.
+    #[cfg(windows)]
+    tray_assinatura: String,
+    #[cfg(windows)]
+    tray_criados: usize,
 }
 
 impl Perin {
@@ -585,18 +595,30 @@ impl Perin {
         // Laço de leitura: relatórios dos aparelhos, atualização,
         // vigia de bateria, visibilidade desejada e bandeja, sem
         // travar a interface.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(400))
-                .await;
-            if this
-                .update(cx, |app, cx| {
-                    app.poll();
-                    cx.notify();
-                })
-                .is_err()
-            {
-                break;
+        cx.spawn(async move |this, cx| {
+            let mut ciclos = 0u32;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                ciclos += 1;
+                // Redesenho só com mudança: antes eram dois
+                // redesenhos e meio por segundo para sempre,
+                // mesmo escondido na bandeja. Visível, um
+                // redesenho de segurança a cada 2 s mantém
+                // textos de hora e previsão frescos.
+                let seguranca = ciclos.is_multiple_of(5);
+                if this
+                    .update(cx, |app, cx| {
+                        let mudou = app.poll();
+                        if mudou || (seguranca && visibilidade_desejada()) {
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
             }
         })
         .detach();
@@ -604,19 +626,29 @@ impl Perin {
         // drena o estado novo e redesenha só se mudou. Fora
         // da página do controle não faz nada. Era o ciclo de
         // 400 ms que fazia o aperto aparecer atrasado.
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(Duration::from_millis(16))
-                .await;
-            if this
-                .update(cx, |app, cx| {
-                    if app.device == Device::Controller && app.drenar_controle() {
-                        cx.notify();
+        cx.spawn(async move |this, cx| {
+            // Fora da página do controle o laço dorme: acordar
+            // 62 vezes por segundo só para conferir a página
+            // era desperdício em qualquer outra tela e na
+            // bandeja. Na página, 16 ms como antes.
+            let mut espera = 100u64;
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(espera))
+                    .await;
+                match this.update(cx, |app, cx| {
+                    if app.device == Device::Controller && visibilidade_desejada() {
+                        if app.drenar_controle() {
+                            cx.notify();
+                        }
+                        16
+                    } else {
+                        100
                     }
-                })
-                .is_err()
-            {
-                break;
+                }) {
+                    Ok(proxima) => espera = proxima,
+                    Err(_) => break,
+                }
             }
         })
         .detach();
@@ -700,6 +732,7 @@ impl Perin {
             ctrl_low_battery_warned: false,
             ctrl_tab: CtrlTab::Controle,
             ctrl_rumble_until: None,
+            ctrl_rapido: false,
             logi_cmd_tx,
             logi_rx,
             logi: LogitechState::default(),
@@ -711,6 +744,10 @@ impl Perin {
             mostrou_sem_bandeja: false,
             #[cfg(windows)]
             tray_slots: Vec::new(),
+            #[cfg(windows)]
+            tray_assinatura: String::new(),
+            #[cfg(windows)]
+            tray_criados: 0,
         }
     }
 
@@ -730,6 +767,8 @@ impl Perin {
             self.scroll.set_offset(Point::new(px(0.0), px(0.0)));
         }
         if page == Page::Controle {
+            self.ctrl_rapido = true;
+            let _ = self.ctrl_cmd_tx.send(controller::Command::SetFast(true));
             let _ = self.ctrl_cmd_tx.send(controller::Command::Refresh);
         }
         if page == Page::Logitech {
@@ -836,9 +875,22 @@ impl Perin {
         mudou
     }
 
-    fn poll(&mut self) {
+    fn poll(&mut self) -> bool {
+        let mut mudou = false;
+        let antes = (self.page, self.device);
         self.ajustar_aparelho_selecionado();
+        if (self.page, self.device) != antes {
+            mudou = true;
+        }
+        // Ritmo do controle segue página e visibilidade:
+        // rápido só com a página dele na tela.
+        let rapido = self.device == Device::Controller && visibilidade_desejada();
+        if rapido != self.ctrl_rapido {
+            self.ctrl_rapido = rapido;
+            let _ = self.ctrl_cmd_tx.send(controller::Command::SetFast(rapido));
+        }
         while let Ok(report) = self.rep_rx.try_recv() {
+            mudou = true;
             self.last_refresh = Instant::now();
             if let Some(s) = &report.state.snapshot {
                 // Edição pendente manda: a leitura periódica não
@@ -919,6 +971,7 @@ impl Perin {
             }
         }
         while let Ok(leitura) = self.kb_battery_rx.try_recv() {
+            mudou = true;
             self.kb_battery_online = leitura.online;
             self.kb_battery_receiver = leitura.receiver;
             self.kb_cable_present = leitura.cable_present;
@@ -942,6 +995,7 @@ impl Perin {
             }
         }
         while let Ok(report) = self.kb_rep_rx.try_recv() {
+            mudou = true;
             if report.parcial {
                 // Reconhecimento rápido: conectado e transporte
                 // entram na hora, sem apagar matriz, cores e
@@ -1047,8 +1101,11 @@ impl Perin {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
         }
-        self.drenar_controle();
+        if self.drenar_controle() {
+            mudou = true;
+        }
         while let Ok(estado) = self.logi_rx.try_recv() {
+            mudou = true;
             self.logi = estado;
             // Histórico só com percentual real declarado, nunca
             // com nível grosseiro virando número.
@@ -1104,6 +1161,7 @@ impl Perin {
             .unwrap_or(false)
         {
             self.ctrl_rumble_until = None;
+            mudou = true;
             let _ = self.ctrl_cmd_tx.send(controller::Command::RumbleStop);
         }
         // Progresso do envio de imagem: drena o canal e mostra
@@ -1114,6 +1172,7 @@ impl Perin {
                 ultimo = Some(progresso);
             }
             if let Some(progresso) = ultimo {
+                mudou = true;
                 envio.percentual = progresso.percentual();
                 self.notice = Some((
                     Some(Device::Keyboard),
@@ -1127,6 +1186,7 @@ impl Perin {
         }
         if let Some(rx) = &self.update_rx {
             if let Ok(status) = rx.try_recv() {
+                mudou = true;
                 self.update_status = status;
                 self.update_rx = None;
             }
@@ -1154,6 +1214,7 @@ impl Perin {
                         "sem bandeja por 30s com janela escondida, mostrando a janela",
                     );
                     mostrar_janela(true);
+                    mudou = true;
                     self.notice = Some((None, false,
                         t("Não consegui criar o ícone da bandeja. Fechar pode esconder o Perin sem saída visível.")
                             .into(),
@@ -1201,6 +1262,7 @@ impl Perin {
             // para com aviso uma vez, em vez de erro a cada
             // segundo.
             self.kb_stats_stream = false;
+            mudou = true;
             self.notice = Some((
                 Some(Device::Keyboard),
                 false,
@@ -1229,6 +1291,7 @@ impl Perin {
                 let _ = tx.send(k86::Command::ScreenStats(stats));
             });
         }
+        mudou
     }
 
     /// Carregando por evidência combinada: aparelho cabo presente
@@ -7787,7 +7850,7 @@ fn acao_janela(
     }
 }
 
-fn visibilidade_desejada() -> bool {
+pub(crate) fn visibilidade_desejada() -> bool {
     VISIBILIDADE_DESEJADA.load(std::sync::atomic::Ordering::SeqCst)
 }
 
@@ -9501,6 +9564,56 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
         }));
     });
 
+    // Assinatura barata do que a bandeja mostra: sem mudança
+    // e sem tentativa vencida, não remonta tooltips nem
+    // previsões. O minuto entra porque previsão e hora da
+    // última leitura mudam com o tempo.
+    let assinatura = format!(
+        "{:?}|{:?}|{}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{}",
+        i18n::lang(),
+        app.settings.tray_devices(),
+        app.settings.battery_forecast_enabled,
+        app.mouse_battery_display(),
+        app.charging(),
+        app.mouse.connection,
+        app.mouse_battery_stale,
+        app.mouse_battery_known,
+        app.kb_battery_display(),
+        app.kb.transport,
+        app.kb_charging(),
+        app.kb.connected,
+        app.kb_battery_online,
+        app.kb_battery_known,
+        app.ctrl.battery,
+        app.ctrl.charging,
+        app.ctrl.connected,
+        app.ctrl.transport,
+        app.ctrl.coarse_battery,
+        app.settings.controller_use_dock,
+        app.logi.kind,
+        app.logi.battery_percent(),
+        app.logi.charging(),
+        app.logi.connected,
+        app.logi.display_name(),
+        app.logi_transport_label(),
+        app.battery_history.len(),
+        app.battery_history.last(),
+        app.kb_battery_history.len(),
+        app.kb_battery_history.last(),
+        app.ctrl_battery_history.len(),
+        app.logi_battery_history.len(),
+        app.kb_battery_receiver,
+        app.kb_no_cabo(),
+    );
+    let assinatura = format!("{assinatura}|{}", now_secs() / 60);
+    let tentativa_vencida = app
+        .tray_slots
+        .iter()
+        .any(|slot| Instant::now() >= slot.proxima_tentativa);
+    if assinatura == app.tray_assinatura && !app.tray_slots.is_empty() && !tentativa_vencida {
+        return app.tray_criados;
+    }
+    app.tray_assinatura = assinatura;
     let infos = tray_infos(app);
     // Remove ícones de aparelhos que saíram da escolha ou
     // desconectaram na opção todas.
@@ -9686,6 +9799,7 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
         }
     }
     BANDEJA_PRESENTE.store(criados > 0, std::sync::atomic::Ordering::SeqCst);
+    app.tray_criados = criados;
     criados
 }
 
@@ -10680,24 +10794,7 @@ fn battery_forecast(
         if battery >= 100 {
             return t("carga completa").to_string();
         }
-        let mut weighted_gain = 0.0f64;
-        let mut weighted_hours = 0.0f64;
-        let now = now_secs();
-        for pair in history.windows(2) {
-            let (t1, b1, cable1) = pair[0];
-            let (t2, b2, cable2) = pair[1];
-            if !cable1 || !cable2 || b2 <= b1 {
-                continue;
-            }
-            let hours = (t2.saturating_sub(t1)) as f64 / 3600.0;
-            if !(0.02..=8.0).contains(&hours) {
-                continue;
-            }
-            let age_days = now.saturating_sub(t2) as f64 / 86400.0;
-            let weight = 0.5f64.powf(age_days / 14.0);
-            weighted_gain += (b2 - b1) as f64 * weight;
-            weighted_hours += hours * weight;
-        }
+        let (weighted_gain, weighted_hours) = somas_ponderadas(history, true);
         let remaining = (100 - battery) as f64;
         if weighted_gain >= 3.0 && weighted_hours >= 0.25 {
             let per_hour = weighted_gain / weighted_hours;
@@ -10712,24 +10809,7 @@ fn battery_forecast(
             &[&format_hours(hours)],
         );
     }
-    let mut weighted_drop = 0.0f64;
-    let mut weighted_hours = 0.0f64;
-    let now = now_secs();
-    for pair in history.windows(2) {
-        let (t1, b1, cable1) = pair[0];
-        let (t2, b2, cable2) = pair[1];
-        if cable1 || cable2 || b2 >= b1 {
-            continue;
-        }
-        let hours = (t2.saturating_sub(t1)) as f64 / 3600.0;
-        if !(0.05..=12.0).contains(&hours) {
-            continue;
-        }
-        let age_days = now.saturating_sub(t2) as f64 / 86400.0;
-        let weight = 0.5f64.powf(age_days / 14.0);
-        weighted_drop += (b1 - b2) as f64 * weight;
-        weighted_hours += hours * weight;
-    }
+    let (weighted_drop, weighted_hours) = somas_ponderadas(history, false);
     if weighted_drop >= 3.0 && weighted_hours >= 2.0 {
         let per_hour = weighted_drop / weighted_hours;
         if per_hour > 0.05 {
@@ -10744,6 +10824,79 @@ fn battery_forecast(
         "cerca de {} h, aprendendo seu uso",
         &[&((battery as f64 * fallback_hours_per_percent).round() as u32).to_string()],
     )
+}
+
+/// Somas ponderadas do histórico, com cache por aparelho: a
+/// previsão é pedida a cada desenho e a cada tooltip, e
+/// percorrer até 4000 amostras com potência por par era o
+/// mesmo cálculo repetido. A chave leva o histórico, o
+/// sentido e o minuto, porque o peso de idade muda com o
+/// tempo; amostra nova muda a chave na hora.
+fn somas_ponderadas(history: &[(u64, u8, bool)], charging: bool) -> (f64, f64) {
+    type Chave = (
+        usize,
+        usize,
+        Option<(u64, u8, bool)>,
+        Option<(u64, u8, bool)>,
+        bool,
+        u64,
+    );
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<(Chave, (f64, f64))>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let now = now_secs();
+    let chave: Chave = (
+        history.as_ptr() as usize,
+        history.len(),
+        history.first().copied(),
+        history.last().copied(),
+        charging,
+        now / 60,
+    );
+    if let Some(valor) = CACHE.with(|cache| {
+        cache
+            .borrow()
+            .iter()
+            .find(|(k, _)| *k == chave)
+            .map(|(_, v)| *v)
+    }) {
+        return valor;
+    }
+    let mut weighted_delta = 0.0f64;
+    let mut weighted_hours = 0.0f64;
+    for pair in history.windows(2) {
+        let (t1, b1, cable1) = pair[0];
+        let (t2, b2, cable2) = pair[1];
+        let (delta, faixa) = if charging {
+            if !cable1 || !cable2 || b2 <= b1 {
+                continue;
+            }
+            ((b2 - b1) as f64, 0.02..=8.0)
+        } else {
+            if cable1 || cable2 || b2 >= b1 {
+                continue;
+            }
+            ((b1 - b2) as f64, 0.05..=12.0)
+        };
+        let hours = (t2.saturating_sub(t1)) as f64 / 3600.0;
+        if !faixa.contains(&hours) {
+            continue;
+        }
+        let age_days = now.saturating_sub(t2) as f64 / 86400.0;
+        let weight = 0.5f64.powf(age_days / 14.0);
+        weighted_delta += delta * weight;
+        weighted_hours += hours * weight;
+    }
+    let valor = (weighted_delta, weighted_hours);
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        // Um aparelho por sentido e minuto: cache pequeno,
+        // entrada velha do mesmo histórico sai.
+        cache.retain(|(k, _)| k.0 != chave.0 || k.4 != chave.4);
+        cache.push((chave, valor));
+    });
+    valor
 }
 
 fn format_hours(hours: f64) -> String {
@@ -11793,6 +11946,22 @@ mod tests {
         assert!(settings.controller_use_dock);
         assert!(settings.battery_forecast_enabled);
         assert_eq!(settings.profile_names.len(), 3);
+    }
+
+    #[test]
+    fn previsao_com_cache_repete_e_acompanha_amostra_nova() {
+        let agora = now_secs();
+        let mut historico = vec![
+            (agora - 7200, 90, false),
+            (agora - 3600, 80, false),
+            (agora, 70, false),
+        ];
+        let primeira = somas_ponderadas(&historico, false);
+        assert_eq!(primeira, somas_ponderadas(&historico, false));
+        assert!(primeira.0 > 19.0 && primeira.1 > 1.9);
+        historico.push((agora + 3600, 60, false));
+        let depois = somas_ponderadas(&historico, false);
+        assert!(depois.0 > primeira.0);
     }
 
     #[test]

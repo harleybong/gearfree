@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Harley Nascimento"
             VALUE "FileDescription", "Perin, configurador de perifericos no PC"
-            VALUE "FileVersion", "2.5.2.0"
+            VALUE "FileVersion", "2.5.3.0"
             VALUE "InternalName", "Perin"
             VALUE "OriginalFilename", "Perin.exe"
             VALUE "ProductName", "Perin"
-            VALUE "ProductVersion", "2.5.2.0"
+            VALUE "ProductVersion", "2.5.3.0"
         END
     END
     BLOCK "VarFileInfo"

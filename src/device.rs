@@ -91,8 +91,19 @@ pub struct Report {
 /// Sonda leve de presença do mouse: só enumera o USB, sem abrir
 /// aparelho nem mandar comando. Cabo é qualquer aparelho do
 /// fabricante que não seja o receptor, receptor é FF30 ou FF31.
-fn sonda_presenca() -> Option<(bool, bool)> {
-    let api = HidApi::new().ok()?;
+fn sonda_presenca(api: &mut Option<HidApi>) -> Option<(bool, bool)> {
+    // HidApi reaproveitada com refresh_devices, igual ao
+    // teclado: criar uma nova a cada sonda reenumerava o HID
+    // inteiro do zero.
+    if api.is_none() {
+        *api = HidApi::new().ok();
+    }
+    let refresh_ok = api.as_mut()?.refresh_devices().is_ok();
+    if !refresh_ok {
+        *api = None;
+        return None;
+    }
+    let api = api.as_ref()?;
     let mut cabo = false;
     let mut receptor = false;
     for d in api.device_list().filter(|d| d.vendor_id() == VID) {
@@ -116,13 +127,21 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
         // reabrir o programa. Pílula, menu lateral e bandeja
         // seguem o estado novo no próximo relatório.
         let mut vigia = crate::k86::VigiaTransporte::default();
+        let mut sonda_api: Option<HidApi> = None;
         loop {
-            let first = match cmd_rx.recv_timeout(Duration::from_millis(1500)) {
+            let espera = if crate::visibilidade_desejada() {
+                1500
+            } else {
+                4000
+            };
+            let first = match cmd_rx.recv_timeout(Duration::from_millis(espera)) {
                 Ok(command) => command,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => match sonda_presenca() {
-                    Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
-                    _ => continue,
-                },
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    match sonda_presenca(&mut sonda_api) {
+                        Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
+                        _ => continue,
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             };
             // Drena o que já está pendente e junta Refresh repetidos
@@ -136,7 +155,7 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
             // Assinatura de antes da leitura: troca durante uma
             // leitura longa continua diferente dela e a sonda
             // dispara a leitura nova depois.
-            let assinatura_antes = sonda_presenca();
+            let assinatura_antes = sonda_presenca(&mut sonda_api);
             for command in coalesce_commands(pending) {
                 // Leitura do mouse nunca derruba o app: pânico aqui vira
                 // relatório vazio com diagnóstico e a thread segue viva.

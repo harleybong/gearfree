@@ -1294,3 +1294,16 @@ desinstalador de cada escopo, atualizar dentro do app nos dois
 escopos sem trocar nem duplicar, trocar de escopo na mão, e
 pacote da loja quando existir, conferindo atualização pela loja
 sem download do GitHub.
+
+## Versão 2.5.3, otimização aprovada da verificação semanal
+
+Aplicados P1, P2, P3 e P6 do relatório de código pesado e os
+itens 1, 2, 4 e 3 da verificação, sem mudar funcionamento:
+poll redesenhando só com mudança e segurança de 2 s visível,
+bandeja por assinatura, controle rápido só na página visível
+com laço da tela dormindo fora dela, sondas espaçadas na
+bandeja, sonda do mouse reaproveitando HidApi, assinatura
+Logitech por hash, cache da previsão e índice de tradução.
+Medição local: tradução de 1,1 milhão de buscas de 395 ms
+para 68 ms. Falta teste real dele: bandeja, moldura, voltar
+pelo Nightjar, troca de transporte e atraso do controle.
