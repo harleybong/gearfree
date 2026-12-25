@@ -23,7 +23,7 @@
 
 Unicode True
 Name "Perin"
-OutFile "..\dist\Perin-2.5.3-instalador.exe"
+OutFile "..\dist\Perin-2.5.4-instalador.exe"
 InstallDir "$LOCALAPPDATA\Perin"
 ; Começa sem administrador: só eleva se o escopo escolhido
 ; for todos os usuários. Elevar sempre gravaria o escopo do
@@ -31,13 +31,13 @@ InstallDir "$LOCALAPPDATA\Perin"
 RequestExecutionLevel user
 Icon "..\assets\icon.ico"
 UninstallIcon "..\assets\icon.ico"
-VIProductVersion "2.5.3.0"
+VIProductVersion "2.5.4.0"
 VIAddVersionKey "ProductName" "Perin"
 VIAddVersionKey "FileDescription" "Instalador do Perin, configurador de periféricos no PC"
 VIAddVersionKey "CompanyName" "Harley Nascimento"
-VIAddVersionKey "FileVersion" "2.5.3.0"
+VIAddVersionKey "FileVersion" "2.5.4.0"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Harley Nascimento"
-VIAddVersionKey "OriginalFilename" "Perin-2.5.3-instalador.exe"
+VIAddVersionKey "OriginalFilename" "Perin-2.5.4-instalador.exe"
 
 ; Identidade do app nas notificações e na barra de tarefas.
 ; O programa precisa enviar o toast com este mesmo AUMID.
@@ -589,7 +589,7 @@ Section "Instalar"
   WriteRegStr SHCTX "Software\Classes\AppUserModelId\${AUMID}" "IconUri" "$INSTDIR\Perin.ico"
   WriteUninstaller "$INSTDIR\desinstalar.exe"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayName" "Perin"
-  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "2.5.3"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "2.5.4"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "Publisher" "Harley Nascimento"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Perin.ico"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"

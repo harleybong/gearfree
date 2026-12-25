@@ -1825,6 +1825,12 @@ fn largura_maior_palavra(texto: &str, tamanho: f32) -> f32 {
     maior * tamanho * 0.58
 }
 
+/// Texto solto nunca entra direto numa linha flex_wrap: o
+/// layout encolhe o texto para a largura da maior palavra e
+/// ele vira coluna estreita vazando sobre o cartão seguinte,
+/// como na captura da tela DPI de 2026-12-25. Em linha, o
+/// texto leva flex_1 com min_w de verdade, ou a linha não
+/// quebra e o rótulo tem largura fixa.
 fn texto(t: impl Into<String>, tamanho: f32, cor: u32) -> gpui::Div {
     let t = t.into();
     div()
@@ -3097,15 +3103,19 @@ impl Perin {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_wrap()
+                                    .w_full()
+                                    .items_center()
                                     .justify_between()
                                     .gap(px(8.0))
-                                    .child(texto_forte(t("Ajuste fino do nível ativo"), 15.0, TEXTO))
-                                    .child(texto_forte(
-                                        format!("{fine} DPI"),
-                                        15.0,
-                                        ACENTO_CLARO,
-                                    )),
+                                    .child(
+                                        texto_forte(t("Ajuste fino do nível ativo"), 15.0, TEXTO)
+                                            .flex_1()
+                                            .min_w(px(0.0)),
+                                    )
+                                    .child(
+                                        texto_forte(format!("{fine} DPI"), 15.0, ACENTO_CLARO)
+                                            .flex_shrink_0(),
+                                    ),
                             )
                             .child(barra_rel(
                                 (fine as f32 - 100.0) / 25900.0 * delta,
@@ -3116,7 +3126,7 @@ impl Perin {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
+                    .w_full()
                     .items_center()
                     .gap(px(8.0))
                     .child(
@@ -3155,11 +3165,11 @@ impl Perin {
                                 cx.notify();
                             })),
                     )
-                    .child(texto(
-                        t("de 100 a 26.000, em passos de 50"),
-                        12.0,
-                        SUAVE,
-                    )),
+                    .child(
+                        texto(t("de 100 a 26.000, em passos de 50"), 12.0, SUAVE)
+                            .flex_1()
+                            .min_w(px(180.0)),
+                    ),
             )
             .child(
                 cartao()
@@ -3222,11 +3232,11 @@ impl Perin {
                                 .px(px(18.0))
                                 .py(px(15.0))
                                 .flex()
-                                .flex_wrap()
+                                .items_center()
                                 .justify_between()
                                 .gap(px(10.0))
-                                .child(texto_forte(nome, 14.5, TEXTO))
-                                .child(texto(funcao, 13.5, SUAVE)),
+                                .child(texto_forte(nome, 14.5, TEXTO).flex_1().min_w(px(0.0)))
+                                .child(texto(funcao, 13.5, SUAVE).flex_shrink_0()),
                         )
                 },
             ));
@@ -3823,11 +3833,11 @@ impl Perin {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
+                    .w_full()
                     .justify_between()
                     .items_center()
                     .gap(px(8.0))
-                    .child(texto(rotulo, 12.5, SUAVE))
+                    .child(texto(rotulo, 12.5, SUAVE).flex_1().min_w(px(0.0)))
                     .child(
                         div()
                             .flex()
@@ -4702,10 +4712,9 @@ impl Perin {
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
                             .items_center()
                             .gap(px(8.0))
-                            .child(texto(t("Repetições"), 12.5, SUAVE))
+                            .child(texto(t("Repetições"), 12.5, SUAVE).w(px(110.0)).flex_shrink_0())
                             .child(
                                 botao("-", false)
                                     .id("kb-macro-repetir-menos")
@@ -5585,10 +5594,13 @@ impl Perin {
                             .child(
                                 div()
                                     .flex()
-                                    .flex_wrap()
                                     .items_center()
                                     .gap(px(8.0))
-                                    .child(texto(t("Sono automático"), 13.0, SUAVE))
+                                    .child(
+                                        texto(t("Sono automático"), 13.0, SUAVE)
+                                            .w(px(140.0))
+                                            .flex_shrink_0(),
+                                    )
                                     .child(
                                         botao(t("5 min"), false)
                                             .id("kb-sono-5")
@@ -5800,10 +5812,13 @@ impl Perin {
                 .child(
                     div()
                         .flex()
-                        .flex_wrap()
                         .items_center()
                         .gap(px(8.0))
-                        .child(texto(t("Limite do aviso"), 12.5, SUAVE))
+                        .child(
+                            texto(t("Limite do aviso"), 12.5, SUAVE)
+                                .w(px(130.0))
+                                .flex_shrink_0(),
+                        )
                         .child(
                             botao("-", false)
                                 .id("limite-menos")

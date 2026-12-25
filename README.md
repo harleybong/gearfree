@@ -199,6 +199,18 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.5.4
+
+Correção da tela DPI e taxa quebrada na captura dele: o
+texto da faixa de ajuste fino colapsava em coluna estreita
+dentro da linha de botões e o cartão da taxa sobrepunha os
+botões. A linha não quebra mais, o texto tem largura de
+verdade e o mesmo padrão foi corrigido em Botões, passos do
+K86, repetições de macro, sono automático e limite do
+aviso. Auditoria visual de todas as telas nos três idiomas
+antes da entrega, com capturas de conferência em
+previa/auditoria-2.5.4.
+
 ## Versão 2.5.3
 
 Otimização sem mudar o funcionamento, da verificação semanal

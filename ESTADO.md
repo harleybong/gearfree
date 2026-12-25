@@ -1307,3 +1307,29 @@ Logitech por hash, cache da previsão e índice de tradução.
 Medição local: tradução de 1,1 milhão de buscas de 395 ms
 para 68 ms. Falta teste real dele: bandeja, moldura, voltar
 pelo Nightjar, troca de transporte e atraso do controle.
+
+## Versão 2.5.4, tela DPI quebrada e auditoria visual
+
+Captura dele de 2026-12-25: tela DPI e taxa com botões de
+ajuste fino cortados, texto de 100 a 26.000 vazando em
+coluna estreita e cartão da taxa sobrepondo os botões.
+Causa: texto solto direto em linha flex_wrap encolhe para
+a largura da maior palavra no layout e vira coluna, com a
+altura da linha calculada menor que o texto vazado.
+Correção: linha do ajuste fino sem quebra e texto com
+flex_1 e min_w de 180, cabeçalho do ajuste fino sem
+quebra, e o mesmo padrão corrigido em Botões, passos do
+K86, repetições de macro, sono automático e limite do
+aviso, com aviso permanente no comentário de texto().
+Auditoria visual antes da entrega: 13 telas nos três
+idiomas, 39 reconstruções rotuladas em
+previa/auditoria-2.5.4 com 3.042 textos medidos na fonte
+real e nenhum estouro, corte ou coluna estreita. Não são
+capturas reais do app, a conferência final é o teste dele.
+Verde local sem compilar no PC dele: fmt, clippy alvo
+Windows com -D warnings sem aviso do código do Perin,
+check e build release Windows Perin.exe 16.403.968 bytes
+com 2.5.4.0 dentro, importações só de bibliotecas do
+Windows, instalador NSIS e zip Perin-2.5.4.zip
+13.617.364 bytes SHA-256
+6e65d3ebe74bfbd7fa5780b855a1c1830065ca750749d6bd0d4f21a98b8a11a2.
