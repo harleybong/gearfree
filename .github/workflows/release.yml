@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Etiqueta da versão, por exemplo v2.0.0"
+        description: "Etiqueta da versão, por exemplo v2.5.4"
         required: true
-        default: "v2.0.0"
+        default: "v2.5.4"
 
 permissions:
   contents: write
@@ -46,7 +46,7 @@ jobs:
         run: |
           $versao = $env:TAG_NAME.TrimStart("v")
           $notas = @"
-          Perin $versao, configurador leve e aberto para periféricos no PC: mouse Darmoshark M3 e teclado Attack Shark K86. Antes GearFree.
+          Perin $versao, configurador leve e aberto para periféricos no PC: mouse Darmoshark M3, teclado Attack Shark K86 e controle 8BitDo Pro 3 em fase 1, só leitura. Antes GearFree.
 
           O que funciona nesta versão:
           - Leitura do mouse pelo receptor 2,4 GHz e pelo cabo: bateria, DPI, taxa, conexão, perfil e firmware.
@@ -55,8 +55,22 @@ jobs:
           - Perfis do mouse, exportar e importar perfil, fechar para a bandeja, iniciar minimizado com o Windows e atualização pelo GitHub baixando o instalador.
           - Teclado Attack Shark K86 pelo cabo USB: iluminação, cor por tecla, remapeamento em três perfis e camada Fn, macros e tela TFT.
           - Notificação de bateria com nome e ícone do Perin, atalhos pesquisáveis por função e limpeza do legado GearFree e MouseFree no instalador.
-          - Botões do mouse ainda só leitura dos padrões. Controle 8BitDo Pro 3 em breve.
+          - Correção da moldura transparente ao minimizar: minimizar esconde de verdade para a bandeja, área cliente exata.
+          - Troca de conexão ao vivo nos dois sentidos, receptor 2,4 GHz e cabo, no mouse e no teclado, sem reabrir.
+          - Estatísticas da tela TFT pelo cabo a cada 1 segundo nos modelos com leitura; no YC3121 a opção fica desativada, com o aviso ao passar o mouse. Envio de imagem e GIF sem travar, com progresso e cancelamento.
+          - Teclado carregando também no modo 2,4 GHz com o cabo ligado: presença do cabo em qualquer forma enumerada ou bateria subindo pelo receptor, na visão geral, na pílula, no menu lateral e na bandeja, com previsão de carga aprendida.
+          - Controle 8BitDo Pro 3, fase 1 só leitura: conexão e modo pelo receptor 2,4 GHz em XInput ou pelo cabo em modo D, bateria real no modo D e nível grosseiro do XInput pelo receptor, teste ao vivo de botões, analógicos e gatilhos, vibração de teste pelo receptor, dock sem previsão ou previsão aprendida sem dock e botão para o Ultimate Software V2 oficial. Sem gravar configuração nem firmware no controle.
+          - Tela final do Pro 3 no estilo do Ultimate Software V2: abas Controle, Teste ao vivo e Ajustes, desenho frontal fiel ao modelo conectado com rótulos e linhas-guia, dock com o nome 8BitDo, bateria embaixo do desenho e barra de baixo com ações, nos três idiomas.
+
+          - Logitech na 2.4.0: suporte HID++ por descoberta de capacidades, catalogado e não testado em aparelho real, receptores Unifying, Bolt, Lightspeed e Nano e fallback não catalogado, bateria sem percentual inventado, DPI e taxa com escrita experimental reversível só nos clássicos com lista e leitura de volta, botões listados, iluminação declarada, desenho por família, menu, bandeja, ajustes e diagnóstico sem serial.
 
           Baixe o instalador ou o zip com programa e instalador.
           "@
           gh release create "$env:TAG_NAME" "dist/Perin-$versao-instalador.exe" "dist/Perin-$versao.zip" --title "Perin $env:TAG_NAME" --notes $notas --target $env:GITHUB_SHA --latest
+
+  microsoft-store:
+    needs: windows
+    uses: ./.github/workflows/microsoft-store.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+    secrets: inherit
