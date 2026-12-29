@@ -1,0 +1,177 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Perin, pacote MSIX da versao Windows 2.5.0 (x64).
+
+  Os valores de Name, Publisher e PublisherDisplayName abaixo sao
+  marcadores do pacote de teste. O empacotador os substitui pelos
+  tres valores do Partner Center, em Product identity, copiados
+  exatamente: Package/Identity/Name, Package/Identity/Publisher
+  (formato CN=<guid>) e Package/Properties/PublisherDisplayName.
+  O pacote da Loja vai sem assinatura; quem assina e a propria Loja
+  na submissao.
+
+  Modelo de execucao: aplicativo desktop classico empacotado
+  (packagedClassicApp) em mediumIL, ou seja, full trust, fora do
+  AppContainer. E isso, junto da capacidade restrita runFullTrust,
+  que preserva o acesso Win32 que o Perin ja usa hoje via hidapi
+  (SetupAPI + CreateFile + HidD_SetFeature/GetFeature em colecoes HID
+  vendor). As DeviceCapability humaninterfacedevice abaixo NAO sao o
+  que libera esse caminho: elas declaram, para a API WinRT
+  Windows.Devices.HumanInterfaceDevice, quais aparelhos HID o app
+  acessa. O Perin nao usa essa API; a declaracao fica como sinal
+  honesto para o usuario e para a revisao da Loja, limitada aos
+  VID:PID e usage pages que o codigo realmente abre. Nao ha
+  capacidade usb porque nao ha WinUSB nem Windows.Devices.Usb: tudo
+  e classe HID.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 desktop rescap">
+
+  <Identity
+    Name="HarleyNascimento.Perin"
+    Publisher="CN=Harley Nascimento"
+    Version="2.5.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Perin</DisplayName>
+    <PublisherDisplayName>Harley Nascimento</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <!-- 19041 e o minimo do uap10 (RuntimeBehavior, TrustLevel e
+         Parameters na tarefa de inicio) e ja traz sideload ligado
+         por padrao para o pacote de teste. -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="pt-BR" />
+    <Resource Language="en-US" />
+    <Resource Language="es-ES" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="Perin"
+      Executable="Perin.exe"
+      EntryPoint="Windows.FullTrustApplication"
+      uap10:RuntimeBehavior="packagedClassicApp"
+      uap10:TrustLevel="mediumIL">
+      <uap:VisualElements
+        DisplayName="Perin"
+        Description="Configurador leve e aberto para perifericos do PC: mouse, teclado, controle, headset, webcam e microfone, sem conta e sem nuvem."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile
+          Wide310x150Logo="Assets\Wide310x150Logo.png"
+          Square71x71Logo="Assets\Square71x71Logo.png"
+          Square310x310Logo="Assets\Square310x310Logo.png" />
+      </uap:VisualElements>
+      <Extensions>
+        <!-- Inicio com o Windows pelo mecanismo do pacote, no lugar
+             da chave Run, cujas escritas em HKCU sao virtualizadas
+             num app empacotado e nao chegam ao shell. Enabled=false:
+             quem liga e o usuario, nos Ajustes, via StartupTask API
+             (RequestEnableAsync), ligacao que o codigo ainda nao faz;
+             ate la, da para ligar em Configuracoes, Aplicativos,
+             Inicializacao. Parameters repete o argumento minimized atual. -->
+        <desktop:Extension
+          Category="windows.startupTask"
+          Executable="Perin.exe"
+          EntryPoint="Windows.FullTrustApplication"
+          uap10:Parameters="--minimized">
+          <desktop:StartupTask TaskId="PerinStartup" Enabled="false" DisplayName="Perin" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <!-- Rede: verificacao de atualizacao no GitHub e links externos.
+         Em mediumIL nao e o que libera a rede, e a declaracao
+         honesta do uso. Na versao da Loja, a atualizacao e da Loja e
+         este uso precisa ser revisto junto do atualizador proprio. -->
+    <Capability Name="internetClient" />
+    <!-- Obrigatoria para app desktop mediumIL empacotado. Capacidade
+         restrita: na submissao a Loja pede justificativa em
+         Submission options. -->
+    <rescap:Capability Name="runFullTrust" />
+
+    <!-- Darmoshark M3: cabo 248A:FF12 e receptor 248A:FF30, colecao
+         de configuracao na usage page 0x008C. -->
+    <DeviceCapability Name="humaninterfacedevice">
+      <Device Id="vidpid:248A FF12">
+        <Function Type="usage:008C *" />
+      </Device>
+      <Device Id="vidpid:248A FF30">
+        <Function Type="usage:008C *" />
+      </Device>
+      <!-- Attack Shark K86: cabo 3151:4015 e 3151:5002, receptor
+         3151:4011, colecao vendor FFFF:0002. -->
+      <Device Id="vidpid:3151 4015">
+        <Function Type="usage:FFFF 0002" />
+      </Device>
+      <Device Id="vidpid:3151 5002">
+        <Function Type="usage:FFFF 0002" />
+      </Device>
+      <Device Id="vidpid:3151 4011">
+        <Function Type="usage:FFFF 0002" />
+      </Device>
+      <!-- 8BitDo Pro 3: modo D no cabo 2DC8:6009, leitura passiva da
+         colecao de gamepad 0001:0005. Receptor 3109/310B entra pelo
+         XInput, nao por abertura HID de configuracao. -->
+      <Device Id="vidpid:2DC8 6009">
+        <Function Type="usage:0001 0005" />
+      </Device>
+      <!-- Logitech HID++: receptores catalogados, colecao FF00 usos
+         1 e 2. Modelos com fio e Bluetooth de PID variado nao cabem
+         numa lista fechada; declarar usage FF00 para qualquer
+         aparelho seria amplo demais para a revisao, e nao e esta
+         declaracao que libera o caminho Win32 do hidapi. -->
+      <Device Id="vidpid:046D C52B">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C532">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C548">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C539">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C547">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C54D">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C541">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C52F">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+      <Device Id="vidpid:046D C534">
+        <Function Type="usage:FF00 0001" />
+        <Function Type="usage:FF00 0002" />
+      </Device>
+    </DeviceCapability>
+  </Capabilities>
+</Package>
