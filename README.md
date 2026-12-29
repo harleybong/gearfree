@@ -27,6 +27,14 @@ O Perin, que antes se chamava GearFree, cuida destes aparelhos:
 O menu só mostra aparelho conectado. Marca sem aparelho ligado
 não aparece.
 
+## Download
+
+[<img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Baixar o Perin na Microsoft Store" width="200">](https://apps.microsoft.com/detail/9PH4BJN5HLND)
+
+Baixe o Perin na [Microsoft Store](https://apps.microsoft.com/detail/9PH4BJN5HLND),
+com atualização pela própria loja, ou o instalador e o zip na
+[página de releases do GitHub](https://github.com/harleybong/gearfree/releases).
+
 ## Mouse Darmoshark M3
 
 - Bateria, DPI atual, taxa de resposta e conexão na tela inicial,
