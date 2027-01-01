@@ -64,6 +64,10 @@ jobs:
 
           - Logitech na 2.4.0: suporte HID++ por descoberta de capacidades, catalogado e não testado em aparelho real, receptores Unifying, Bolt, Lightspeed e Nano e fallback não catalogado, bateria sem percentual inventado, DPI e taxa com escrita experimental reversível só nos clássicos com lista e leitura de volta, botões listados, iluminação declarada, desenho por família, menu, bandeja, ajustes e diagnóstico sem serial.
 
+          - Headsets USB e Logitech completa na 2.6.0: reconhecimento por modelo, desenho por família, bateria com leitura real e capacidades catalogadas sem controle fingido, catalogado e não testado.
+          - Sony na 2.7.0: DualSense, DualSense Edge e DualShock 4 catalogados, não testados, leitura de botões, analógicos, gatilhos, touchpad, sensores e bateria, vibração de teste com parada automática, barra de luz e gatilhos adaptativos nos modos oficiais, sem leitura de volta dito na tela.
+          - K86 estável entre cabo, 2,4 GHz e carregando: máquina de estados única separando modo ativo, cabo presente, receptor e carga, sem leitura velha apagar leitura nova.
+          - Ajustes só com aparelho conectado e nome real. Segunda abertura minimizada sem mostrar a janela, autostart sem duplicar e desligando de verdade, atualização com progresso, prazo e hash, e sondas mais leves quando o aparelho está ausente.
           Baixe o instalador ou o zip com programa e instalador.
           "@
           gh release create "$env:TAG_NAME" "dist/Perin-$versao-instalador.exe" "dist/Perin-$versao.zip" --title "Perin $env:TAG_NAME" --notes $notas --target $env:GITHUB_SHA --latest
