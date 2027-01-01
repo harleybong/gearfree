@@ -749,7 +749,7 @@ mod win {
         /// Coleções que podem declarar bateria padrão, página
         /// 0x06 ou 0x85. Só essas são abertas, e só para ler.
         caminhos_bateria: Vec<String>,
-        linhas: Vec<String>,
+        linhas: Vec<(u16, u16, i32)>,
     }
 
     /// Leitura passiva da bateria padrão: abre a coleção que
@@ -788,6 +788,7 @@ mod win {
     fn sondar(
         api: &mut Option<HidApi>,
         baterias: &mut HashMap<(u16, u16), (Option<u8>, Instant)>,
+        diagnosticos: &mut HashMap<(u16, u16), (usize, Option<u8>, String)>,
         forcar_bateria: bool,
     ) -> Semana1State {
         if api.is_none() {
@@ -796,6 +797,7 @@ mod win {
         let Some(api_ref) = api.as_mut() else {
             return Semana1State::default();
         };
+        crate::sonda::registrar_enumeracao();
         if api_ref.refresh_devices().is_err() {
             *api = HidApi::new().ok();
             return Semana1State::default();
@@ -861,14 +863,11 @@ mod win {
                     .caminhos_bateria
                     .push(d.path().to_string_lossy().into_owned());
             }
-            grupo.linhas.push(format!(
-                "{:04X}:{:04X} página {:04X} uso {:04X} interface {}",
-                vid,
-                pid,
-                d.usage_page(),
-                d.usage(),
-                d.interface_number()
-            ));
+            // Sem formatar texto na enumeração: o diagnóstico só
+            // é montado quando a assinatura do aparelho muda.
+            grupo
+                .linhas
+                .push((d.usage_page(), d.usage(), d.interface_number()));
         }
         // Um por família na tela, demais contados. Ordem do
         // catálogo primeiro, genérico depois.
@@ -901,14 +900,31 @@ mod win {
             } else {
                 None
             };
-            let mut diagnostic = format!(
-                "semana1 {} {:04X}:{:04X} coleções {} genérico {} bateria {:?}",
-                grupo.nome, grupo.vid, grupo.pid, grupo.colecoes, grupo.generico, bateria
-            );
-            for linha in &grupo.linhas {
-                diagnostic.push('\n');
-                diagnostic.push_str(linha);
-            }
+            // Diagnóstico em cache por aparelho: sem mudança de
+            // coleções e bateria, o texto anterior é reusado em
+            // vez de remontado a cada sonda.
+            let chave_diag = (grupo.vid, grupo.pid);
+            let diagnostic = match diagnosticos.get(&chave_diag) {
+                Some((colecoes, bateria_cache, texto))
+                    if *colecoes == grupo.colecoes && *bateria_cache == bateria =>
+                {
+                    texto.clone()
+                }
+                _ => {
+                    let mut diagnostic = format!(
+                        "semana1 {} {:04X}:{:04X} coleções {} genérico {} bateria {:?}",
+                        grupo.nome, grupo.vid, grupo.pid, grupo.colecoes, grupo.generico, bateria
+                    );
+                    for (pagina, uso, interface) in &grupo.linhas {
+                        diagnostic.push_str(&format!(
+                            "\n{:04X}:{:04X} página {:04X} uso {:04X} interface {}",
+                            grupo.vid, grupo.pid, pagina, uso, interface
+                        ));
+                    }
+                    diagnosticos.insert(chave_diag, (grupo.colecoes, bateria, diagnostic.clone()));
+                    diagnostic
+                }
+            };
             aparelhos.push(Encontrado {
                 familia: grupo.familia,
                 nome: grupo.nome,
@@ -932,17 +948,35 @@ mod win {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
         let (rep_tx, rep_rx) = std::sync::mpsc::channel::<Semana1State>();
         std::thread::spawn(move || {
+            std::thread::sleep(crate::sonda::deslocamento_inicial(4));
             let mut api: Option<HidApi> = None;
             let mut baterias: HashMap<(u16, u16), (Option<u8>, Instant)> = HashMap::new();
+            let mut diagnosticos: HashMap<(u16, u16), (usize, Option<u8>, String)> = HashMap::new();
             let mut ultimo = Semana1State::default();
             let mut primeiro = true;
+            let mut ausencias = 0u32;
             loop {
-                let forcar = match cmd_rx.recv_timeout(Duration::from_secs(4)) {
+                // Presente, sonda a cada 4 segundos como sempre.
+                // Ausente ou escondido, recuo até 20 segundos.
+                let presente = !ultimo.aparelhos.is_empty();
+                if presente {
+                    ausencias = 0;
+                } else {
+                    ausencias = ausencias.saturating_add(1);
+                }
+                let espera = crate::sonda::intervalo_sonda(
+                    4000,
+                    presente,
+                    crate::visibilidade_desejada(),
+                    ausencias,
+                    20000,
+                );
+                let forcar = match cmd_rx.recv_timeout(Duration::from_millis(espera)) {
                     Ok(Command::Refresh) => true,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => false,
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
                 };
-                let estado = sondar(&mut api, &mut baterias, forcar);
+                let estado = sondar(&mut api, &mut baterias, &mut diagnosticos, forcar);
                 if primeiro || estado != ultimo {
                     primeiro = false;
                     ultimo = estado.clone();

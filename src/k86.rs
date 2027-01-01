@@ -440,6 +440,27 @@ pub struct K86State {
     /// quando a sessão falou pelo receptor: é o sinal fresco de
     /// presença do cabo para inferir carregando na interface.
     pub cable_present: bool,
+    /// Vínculo do receptor com o teclado, byte de vínculo do
+    /// status 0xF7: receptor online com vínculo prova o modo
+    /// 2,4 GHz mesmo com cabo presente e sessão pelo cabo.
+    pub link: bool,
+    /// Receptor 3151:4011 enumerado, mesmo sem responder.
+    pub receptor_presente: bool,
+    /// Sequência da foto, atribuída no início da leitura: foto
+    /// velha que chega depois de leitura leve nova não apaga a
+    /// presença mais fresca na máquina de estados.
+    pub seq: u64,
+    /// Sequência da leitura de bateria dentro da foto.
+    pub bateria_seq: u64,
+    /// Hora da observação em milissegundos unix.
+    pub hora_ms: u64,
+    /// PIDs 3151 enumerados, para o diagnóstico de evidências.
+    pub pids: String,
+    /// Leitura leve fora das telas do teclado: presença, bateria
+    /// e reconhecimento, sem matriz, cores e diagnóstico
+    /// completo. A interface funde sem apagar a foto anterior.
+    #[allow(dead_code)]
+    pub leve: bool,
     /// Diagnóstico da última leitura, para copiar nos Ajustes.
     pub diagnostic: String,
 }
@@ -450,6 +471,16 @@ pub struct K86State {
 /// GIF é a lista de quadros já convertidos.
 pub enum Command {
     Refresh,
+    /// Leitura leve fora das telas do teclado, otimização 2 da
+    /// auditoria: presença, bateria e reconhecimento sem a foto
+    /// completa. Ao entrar na tela do teclado vai Refresh.
+    RefreshLeve,
+    /// Página do teclado visível ou não: a sonda de presença só
+    /// dispara foto completa com a página dele na tela, fora dela
+    /// dispara a leitura leve.
+    Contexto {
+        pagina_teclado: bool,
+    },
     SetLighting(Lighting),
     SetSideLighting(Lighting),
     SetProfile(u8),
@@ -514,6 +545,10 @@ pub struct Report {
     /// A interface funde só esses campos, sem apagar matriz,
     /// cores e bateria que já estavam na tela.
     pub parcial: bool,
+    /// Verdadeiro na leitura leve: a interface funde presença,
+    /// bateria e reconhecimento e mantém matriz, cores e opções
+    /// da foto completa anterior.
+    pub leve: bool,
 }
 
 /// Vigia de troca de transporte ao vivo, lógica pura: observa a
@@ -560,6 +595,323 @@ impl VigiaTransporte {
                 }
             }
         }
+    }
+}
+
+/// Modo ativo provável do K86, separado de cabo presente,
+/// receptor online e carregando. Cabo presente sozinho prova
+/// carga possível, não modo cabo. Receptor online com vínculo
+/// prova 2,4 GHz mesmo com cabo presente e sessão pelo cabo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ModoK86 {
+    Receptor,
+    Cabo,
+    /// Cabo enumerado sem sessão nem vínculo fresco: o modo não
+    /// está confirmado e o rótulo diz isso.
+    CaboSemConfirmar,
+    /// Receptor enumerado sem teclado online: dormindo ou
+    /// desligado, sem fingir ligação.
+    ReceptorDormindo,
+    #[default]
+    SemLigacao,
+}
+
+/// Uma observação de estado com fonte, hora e sequência. Campo
+/// ausente é grupo que esta fonte não observou: a máquina só
+/// atualiza os grupos presentes e só quando a sequência não é
+/// mais velha que a última daquele grupo.
+#[derive(Clone, Debug, Default)]
+pub struct ObservacaoK86 {
+    pub seq: u64,
+    pub fonte: &'static str,
+    pub hora_ms: u64,
+    pub cabo_presente: Option<bool>,
+    pub receptor_presente: Option<bool>,
+    pub receptor_online: Option<bool>,
+    pub link: Option<bool>,
+    pub tem_sessao: bool,
+    pub sessao: Option<Transport>,
+    pub tem_bateria: bool,
+    pub bateria: Option<u8>,
+    pub pids: Option<String>,
+}
+
+/// Máquina de estados única do K86. Antes, thread leve de
+/// bateria, reconhecimento parcial e foto completa escreviam nos
+/// mesmos campos sem hora nem sequência, e leitura velha apagava
+/// a nova. Agora cada grupo de evidência guarda a sequência da
+/// última observação aceita, presença do cabo tem histerese de
+/// duas observações seguidas e o rótulo combinado sai de um
+/// lugar só para pílula, menu, tela e bandeja.
+#[derive(Clone, Debug, Default)]
+pub struct MaquinaK86 {
+    cabo_seq: u64,
+    receptor_seq: u64,
+    sessao_seq: u64,
+    bateria_seq: u64,
+    cabo_confirmado: Option<bool>,
+    cabo_candidato: Option<bool>,
+    receptor_presente: bool,
+    receptor_online: bool,
+    link: bool,
+    link_hora_ms: u64,
+    sessao: Option<Transport>,
+    bateria: Option<u8>,
+    inferido: bool,
+    base_subida: Option<u8>,
+    ultima_bateria_vista: Option<u8>,
+    pids: String,
+    evidencia_cabo: String,
+    evidencia_receptor: String,
+    evidencia_sessao: String,
+    evidencia_bateria: String,
+}
+
+impl MaquinaK86 {
+    pub fn observar(&mut self, obs: ObservacaoK86) {
+        if let Some(cabo) = obs.cabo_presente {
+            if obs.seq >= self.cabo_seq {
+                self.cabo_seq = obs.seq;
+                self.evidencia_cabo = format!(
+                    "cabo presente {cabo} por {} seq {} hora {}",
+                    obs.fonte, obs.seq, obs.hora_ms
+                );
+                self.observar_cabo(cabo);
+            }
+        }
+        if (obs.receptor_presente.is_some() || obs.receptor_online.is_some() || obs.link.is_some())
+            && obs.seq >= self.receptor_seq
+        {
+            self.receptor_seq = obs.seq;
+            if let Some(presente) = obs.receptor_presente {
+                self.receptor_presente = presente;
+            }
+            if let Some(online) = obs.receptor_online {
+                self.receptor_online = online;
+            }
+            if let Some(link) = obs.link {
+                self.link = link;
+                if link {
+                    self.link_hora_ms = obs.hora_ms;
+                }
+            }
+            self.evidencia_receptor = format!(
+                "receptor presente {} online {} vínculo {} por {} seq {} hora {}",
+                self.receptor_presente,
+                self.receptor_online,
+                self.link,
+                obs.fonte,
+                obs.seq,
+                obs.hora_ms
+            );
+        }
+        if obs.tem_sessao && obs.seq >= self.sessao_seq {
+            self.sessao_seq = obs.seq;
+            self.sessao = obs.sessao;
+            self.evidencia_sessao = format!(
+                "sessão {} por {} seq {} hora {}",
+                match obs.sessao {
+                    Some(Transport::Cable) => "cabo USB",
+                    Some(Transport::Receiver) => "receptor 2,4 GHz",
+                    None => "nenhuma",
+                },
+                obs.fonte,
+                obs.seq,
+                obs.hora_ms
+            );
+        }
+        if obs.tem_bateria && obs.seq >= self.bateria_seq {
+            self.bateria_seq = obs.seq;
+            self.bateria = obs.bateria;
+            self.evidencia_bateria = format!(
+                "bateria {} por {} seq {} hora {}",
+                match obs.bateria {
+                    Some(nivel) => format!("{nivel}%"),
+                    None => "sem leitura".into(),
+                },
+                obs.fonte,
+                obs.seq,
+                obs.hora_ms
+            );
+            if let Some(nivel) = obs.bateria {
+                self.observar_subida(nivel);
+            }
+        }
+        if let Some(pids) = obs.pids {
+            if !pids.is_empty() {
+                self.pids = pids;
+            }
+        }
+    }
+
+    /// Histerese de presença e retirada do cabo: a primeira
+    /// observação define direto, para não atrasar a abertura;
+    /// depois, só duas observações seguidas iguais mudam o
+    /// confirmado. Tremida isolada de enumeração não liga nem
+    /// desliga carregando, e retirada confirmada encerra o
+    /// carregando inferido.
+    fn observar_cabo(&mut self, cabo: bool) {
+        match self.cabo_confirmado {
+            None => {
+                self.cabo_confirmado = Some(cabo);
+            }
+            Some(atual) if atual == cabo => {
+                self.cabo_candidato = None;
+            }
+            Some(_) => {
+                if self.cabo_candidato == Some(cabo) {
+                    self.cabo_confirmado = Some(cabo);
+                    self.cabo_candidato = None;
+                    if !cabo {
+                        self.inferido = false;
+                    }
+                } else {
+                    self.cabo_candidato = Some(cabo);
+                }
+            }
+        }
+    }
+
+    /// Carregando inferido por subida sustentada de dois pontos
+    /// desde a menor leitura depois da última queda, para o cabo
+    /// que não enumera. Queda encerra e vira a base nova. Um
+    /// ponto só é tremida de leitura e não liga nada.
+    fn observar_subida(&mut self, nivel: u8) {
+        // Carga completa encerra o inferido: 100 não é
+        // carregando, mesmo com subida sustentada antes.
+        if nivel >= 100 {
+            self.inferido = false;
+            self.base_subida = Some(nivel);
+            self.ultima_bateria_vista = Some(nivel);
+            return;
+        }
+        match self.ultima_bateria_vista {
+            None => {
+                self.base_subida = Some(nivel);
+            }
+            Some(anterior) if nivel < anterior => {
+                self.base_subida = Some(nivel);
+                self.inferido = false;
+            }
+            Some(_) => {
+                let base = *self.base_subida.get_or_insert(nivel);
+                if nivel >= base.saturating_add(2) {
+                    self.inferido = true;
+                }
+            }
+        }
+        self.ultima_bateria_vista = Some(nivel);
+    }
+
+    pub fn cabo_presente(&self) -> bool {
+        self.cabo_confirmado.unwrap_or(false)
+    }
+
+    pub fn receptor_online(&self) -> bool {
+        self.receptor_online
+    }
+
+    pub fn receptor_presente(&self) -> bool {
+        self.receptor_presente
+    }
+
+    #[allow(dead_code)]
+    pub fn bateria(&self) -> Option<u8> {
+        self.bateria
+    }
+
+    /// Modo ativo provável agora. Vínculo fresco do receptor,
+    /// online com link há no máximo 30 segundos, prova 2,4 GHz
+    /// mesmo com cabo presente e sessão pelo cabo: era esse o
+    /// defeito, a sessão cabo apagava o 2,4 GHz da tela.
+    pub fn modo(&self, agora_ms: u64) -> ModoK86 {
+        let link_fresco = self.link
+            && self.receptor_online
+            && agora_ms.saturating_sub(self.link_hora_ms) <= 30_000;
+        if link_fresco {
+            return ModoK86::Receptor;
+        }
+        match self.sessao {
+            Some(Transport::Cable) => ModoK86::Cabo,
+            Some(Transport::Receiver) => ModoK86::Receptor,
+            None => {
+                if self.receptor_online {
+                    ModoK86::Receptor
+                } else if self.cabo_presente() {
+                    ModoK86::CaboSemConfirmar
+                } else if self.receptor_presente {
+                    ModoK86::ReceptorDormindo
+                } else {
+                    ModoK86::SemLigacao
+                }
+            }
+        }
+    }
+
+    pub fn carga_completa(&self) -> bool {
+        self.cabo_presente() && self.bateria == Some(100)
+    }
+
+    pub fn carregando(&self) -> bool {
+        (self.cabo_presente() && self.bateria != Some(100)) || self.inferido
+    }
+
+    #[allow(dead_code)]
+    pub fn inferido(&self) -> bool {
+        self.inferido
+    }
+
+    /// Rótulo combinado único, chave em português para o i18n,
+    /// usado igual em pílula, menu, tela e bandeja.
+    pub fn rotulo(&self, agora_ms: u64) -> &'static str {
+        match self.modo(agora_ms) {
+            ModoK86::Receptor => {
+                if self.carga_completa() {
+                    "receptor 2,4 GHz carga completa pelo cabo"
+                } else if self.carregando() {
+                    "receptor 2,4 GHz carregando pelo cabo"
+                } else {
+                    "receptor 2,4 GHz"
+                }
+            }
+            ModoK86::Cabo => {
+                if self.carga_completa() {
+                    "cabo USB carga completa"
+                } else if self.carregando() {
+                    "cabo USB carregando"
+                } else {
+                    "cabo USB"
+                }
+            }
+            ModoK86::CaboSemConfirmar => "cabo presente, modo não confirmado",
+            ModoK86::ReceptorDormindo => "receptor presente, teclado dormindo",
+            ModoK86::SemLigacao => {
+                if self.inferido {
+                    "carregando, cabo não enumerado"
+                } else {
+                    "sem ligação"
+                }
+            }
+        }
+    }
+
+    /// Diagnóstico copiável com as evidências separadas, cada
+    /// uma com fonte, sequência e hora, e o estado final.
+    pub fn diagnostico(&self, agora_ms: u64) -> String {
+        format!(
+            "K86 máquina de estados: modo {:?}, rótulo {}, cabo confirmado {}, candidato {:?}, carregando {}, inferido {}\nPIDs 3151 enumerados: {}\n{}\n{}\n{}\n{}",
+            self.modo(agora_ms),
+            self.rotulo(agora_ms),
+            self.cabo_presente(),
+            self.cabo_candidato,
+            self.carregando(),
+            self.inferido,
+            if self.pids.is_empty() { "nenhum" } else { &self.pids },
+            self.evidencia_cabo,
+            self.evidencia_receptor,
+            self.evidencia_sessao,
+            self.evidencia_bateria,
+        )
     }
 }
 
@@ -2095,7 +2447,34 @@ pub struct BatteryReading {
     /// inferência de carregando seguir fresca mesmo com a
     /// sessão pelo receptor.
     pub cable_present: bool,
+    /// Vínculo do byte 6 do status 0xF7, 7 com report ID na
+    /// frente: prova o modo 2,4 GHz com o receptor online.
+    pub link: bool,
+    /// Receptor enumerado, mesmo sem responder ao status.
+    pub receptor_presente: bool,
+    /// Sequência e hora da observação, para a máquina de estados
+    /// nunca deixar leitura velha sobrescrever a nova.
+    pub seq: u64,
+    pub hora_ms: u64,
+    /// PIDs 3151 enumerados nesta leitura.
+    pub pids: String,
     pub diagnostic: String,
+}
+
+/// Sequência global das observações do K86, atribuída no início
+/// de cada leitura: foto completa que demora tem sequência menor
+/// que a leitura leve que começou depois dela.
+pub fn proxima_sequencia() -> u64 {
+    static SEQUENCIA: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    SEQUENCIA.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Hora unix em milissegundos, para datar cada evidência.
+pub fn agora_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// Este aparelho enumerado é o cabo do K86? Lógica pura: pid de
@@ -2117,6 +2496,7 @@ pub fn eh_cabo_k86(vendor_id: u16, product_id: u16, produto: Option<&str>) -> bo
 /// Cabo do teclado enumerado no USB agora, sem abrir aparelho
 /// nem mandar comando.
 fn cable_present_usb() -> bool {
+    crate::sonda::registrar_enumeracao();
     HidApi::new()
         .map(|api| {
             api.device_list()
@@ -2184,7 +2564,12 @@ pub fn parse_receiver_status(reply: &[u8]) -> Option<(bool, Option<u8>)> {
 /// 0xF7 na interface 2, coleção FFFF:0002, espera curta e
 /// GetFeature, até três tentativas como na fonte aberta.
 pub fn query_receiver_battery() -> BatteryReading {
-    let mut reading = BatteryReading::default();
+    crate::sonda::registrar_enumeracao();
+    let mut reading = BatteryReading {
+        seq: proxima_sequencia(),
+        hora_ms: agora_ms(),
+        ..BatteryReading::default()
+    };
     let api = match HidApi::new() {
         Ok(api) => api,
         Err(e) => {
@@ -2195,6 +2580,17 @@ pub fn query_receiver_battery() -> BatteryReading {
     reading.cable_present = api
         .device_list()
         .any(|d| eh_cabo_k86(d.vendor_id(), d.product_id(), d.product_string()));
+    let mut pids: Vec<String> = Vec::new();
+    for d in api.device_list().filter(|d| d.vendor_id() == VID) {
+        let pid = format!("{:04X}", d.product_id());
+        if !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    reading.pids = pids.join(" ");
+    reading.receptor_presente = api
+        .device_list()
+        .any(|d| d.vendor_id() == VID && d.product_id() == PID_RECEIVER);
     let mut infos: Vec<_> = api
         .device_list()
         .filter(|d| d.vendor_id() == VID && d.product_id() == PID_RECEIVER)
@@ -2234,6 +2630,12 @@ pub fn query_receiver_battery() -> BatteryReading {
             if let Ok(n) = dev.get_feature_report(&mut buf) {
                 let fim = n.min(buf.len());
                 if let Some((online, level)) = parse_receiver_status(&buf[..fim]) {
+                    // Byte de vínculo do status 0xF7, já lido em
+                    // parse_receiver_bridge_status: com report ID
+                    // na frente ele fica no byte 7 do buffer.
+                    reading.link = parse_receiver_bridge_status(&buf, fim)
+                        .map(|status| status.link_mask != 0)
+                        .unwrap_or(false);
                     reading.online = online;
                     reading.level = level;
                     reading.receiver = true;
@@ -2264,16 +2666,36 @@ pub fn query_receiver_battery() -> BatteryReading {
 /// 2,4 GHz com o cabo ligado, quando o cabo não enumera.
 pub fn spawn_battery() -> Receiver<BatteryReading> {
     let (tx, rx) = std::sync::mpsc::channel::<BatteryReading>();
-    std::thread::spawn(move || loop {
-        let reading =
-            std::panic::catch_unwind(query_receiver_battery).unwrap_or_else(|_| BatteryReading {
-                diagnostic: "bateria do K86: leitura contida depois de falha".into(),
-                ..BatteryReading::default()
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(65));
+        let mut ausencias = 0u32;
+        loop {
+            let reading = std::panic::catch_unwind(query_receiver_battery).unwrap_or_else(|_| {
+                BatteryReading {
+                    diagnostic: "bateria do K86: leitura contida depois de falha".into(),
+                    ..BatteryReading::default()
+                }
             });
-        if tx.send(reading).is_err() {
-            break;
+            let presente = reading.receptor_presente || reading.cable_present;
+            if presente {
+                ausencias = 0;
+            } else {
+                ausencias = ausencias.saturating_add(1);
+            }
+            if tx.send(reading).is_err() {
+                break;
+            }
+            // Presente, o ritmo de 10 segundos de sempre. Ausente
+            // ou janela escondida, recuo até 30 segundos.
+            let intervalo = crate::sonda::intervalo_sonda(
+                10_000,
+                presente,
+                crate::visibilidade_desejada(),
+                ausencias,
+                30_000,
+            );
+            std::thread::sleep(Duration::from_millis(intervalo));
         }
-        std::thread::sleep(Duration::from_secs(10));
     });
     rx
 }
@@ -2290,6 +2712,19 @@ pub fn spawn_battery() -> Receiver<BatteryReading> {
 /// pausas por consulta: segundos de espera ao abrir e ao trocar
 /// de conexão, a demora relatada.
 fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
+    refresh_modo(reconhecimento, false)
+}
+
+/// Leitura leve fora das telas do teclado: sessão, perfil e
+/// iluminação reconhecem o aparelho e a bateria vem do receptor,
+/// sem matriz, cores, opções, sono e debounce da foto completa.
+fn refresh_leve() -> K86State {
+    refresh_modo(None, true)
+}
+
+fn refresh_modo(reconhecimento: Option<&Sender<Report>>, leve: bool) -> K86State {
+    let seq = proxima_sequencia();
+    let hora_ms = agora_ms();
     let cabo_presente = cable_present_usb();
     let session = match open_session() {
         Ok(session) => session,
@@ -2304,6 +2739,7 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
                     manter_estado: false,
                     parcial: true,
                     estatisticas: false,
+                    leve: false,
                 });
             }
             let bateria = query_receiver_battery();
@@ -2313,6 +2749,13 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
                 battery_receiver: bateria.receiver,
                 battery_last_read_secs: bateria.last_read_secs,
                 cable_present: cabo_presente || bateria.cable_present,
+                link: bateria.link,
+                receptor_presente: bateria.receptor_presente,
+                seq,
+                bateria_seq: bateria.seq,
+                hora_ms,
+                pids: bateria.pids,
+                leve,
                 diagnostic: format!("{diagnostic}\n{}", bateria.diagnostic),
                 ..K86State::default()
             };
@@ -2326,6 +2769,9 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
         family: Some(session.family),
         firmware_id: Some(session.firmware_id),
         cable_present: cabo_presente || session.transport == Transport::Cable,
+        seq,
+        hora_ms,
+        leve,
         ..K86State::default()
     };
     if session.check_write_allowed().is_err() {
@@ -2361,7 +2807,25 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
             manter_estado: false,
             parcial: true,
             estatisticas: false,
+            leve: false,
         });
+    }
+    if leve {
+        let bateria = query_receiver_battery();
+        state.cable_present = bateria.cable_present || session.transport == Transport::Cable;
+        state.battery = bateria.level;
+        state.battery_online = bateria.online;
+        state.battery_receiver = bateria.receiver;
+        state.battery_last_read_secs = bateria.last_read_secs;
+        state.link = bateria.link;
+        state.receptor_presente = bateria.receptor_presente;
+        state.bateria_seq = bateria.seq;
+        state.pids = bateria.pids;
+        diagnostic.push(format!("transporte: {}", session.transport.label()));
+        diagnostic.push(bateria.diagnostic);
+        diagnostic.push("leitura leve fora das telas do teclado".into());
+        state.diagnostic = diagnostic.join("\n");
+        return state;
     }
     match read_lighting(&session, true) {
         Ok(lighting) => state.side_lighting = Some(lighting),
@@ -2407,6 +2871,10 @@ fn refresh(reconhecimento: Option<&Sender<Report>>) -> K86State {
     state.battery_online = bateria.online;
     state.battery_receiver = bateria.receiver;
     state.battery_last_read_secs = bateria.last_read_secs;
+    state.link = bateria.link;
+    state.receptor_presente = bateria.receptor_presente;
+    state.bateria_seq = bateria.seq;
+    state.pids = bateria.pids;
     diagnostic.push(format!("transporte: {}", session.transport.label()));
     diagnostic.push(bateria.diagnostic);
     state.diagnostic = diagnostic.join("\n");
@@ -3168,6 +3636,28 @@ fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
                 manter_estado: false,
                 parcial: false,
                 estatisticas: false,
+                leve: false,
+            };
+        }
+        Command::RefreshLeve => {
+            return Report {
+                state: refresh_leve(),
+                notice: None,
+                manter_estado: false,
+                parcial: false,
+                estatisticas: false,
+                leve: true,
+            };
+        }
+        // Contexto é interceptado na thread; aqui só confirma.
+        Command::Contexto { .. } => {
+            return Report {
+                state: K86State::default(),
+                notice: None,
+                manter_estado: true,
+                parcial: false,
+                estatisticas: false,
+                leve: false,
             };
         }
         Command::SetLighting(lighting) => set_lighting(false, lighting),
@@ -3208,6 +3698,7 @@ fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
             manter_estado: true,
             parcial: false,
             estatisticas: false,
+            leve: false,
         };
     }
     let mut state = refresh(None);
@@ -3221,6 +3712,7 @@ fn handle(command: Command, reconhecimento: &Sender<Report>) -> Report {
         manter_estado: false,
         parcial: false,
         estatisticas: false,
+        leve: false,
     }
 }
 
@@ -3239,6 +3731,7 @@ fn sonda_presenca(api: &mut Option<HidApi>) -> Option<(bool, bool)> {
         *api = HidApi::new().ok();
     }
     let api = api.as_mut()?;
+    crate::sonda::registrar_enumeracao();
     api.refresh_devices().ok()?;
     let mut cabo = false;
     let mut receptor = false;
@@ -3267,29 +3760,65 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
     let (rep_tx, rep_rx) = std::sync::mpsc::channel::<Report>();
     std::thread::spawn(move || {
+        // Sonda escalonada em relação às outras threads.
+        std::thread::sleep(crate::sonda::deslocamento_inicial(1));
         let mut pending: Option<Command> = None;
         let mut vigia = VigiaTransporte::default();
         let mut sonda_api: Option<HidApi> = None;
+        let mut pagina_teclado = false;
+        let mut ausencias = 0u32;
+        let mut presente = false;
         loop {
             let command = match pending.take() {
                 Some(command) => command,
                 None => match cmd_rx.recv_timeout(Duration::from_millis(
-                    if crate::visibilidade_desejada() {
-                        400
-                    } else {
-                        2000
-                    },
+                    // Presente e visível, os 400 ms de sempre.
+                    // Ausente ou escondido, recuo até 8 segundos.
+                    crate::sonda::intervalo_sonda(
+                        400,
+                        presente,
+                        crate::visibilidade_desejada(),
+                        ausencias,
+                        8000,
+                    ),
                 )) {
+                    Ok(Command::Contexto { pagina_teclado: v }) => {
+                        pagina_teclado = v;
+                        continue;
+                    }
                     Ok(command) => command,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                         match sonda_presenca(&mut sonda_api) {
-                            Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
-                            _ => continue,
+                            Some(assinatura) => {
+                                presente = assinatura.0 || assinatura.1;
+                                if presente {
+                                    ausencias = 0;
+                                } else {
+                                    ausencias = ausencias.saturating_add(1);
+                                }
+                                if vigia.observar(assinatura) {
+                                    // Foto completa só com a página
+                                    // do teclado na tela; fora dela
+                                    // a leitura leve reconhece.
+                                    if pagina_teclado {
+                                        Command::Refresh
+                                    } else {
+                                        Command::RefreshLeve
+                                    }
+                                } else {
+                                    continue;
+                                }
+                            }
+                            None => continue,
                         }
                     }
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 },
             };
+            if let Command::Contexto { pagina_teclado: v } = command {
+                pagina_teclado = v;
+                continue;
+            }
             if matches!(command, Command::Refresh) {
                 loop {
                     match cmd_rx.try_recv() {
@@ -3321,6 +3850,7 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
                         manter_estado: true,
                         parcial: false,
                         estatisticas: false,
+                        leve: false,
                     });
             report.estatisticas = era_estatisticas;
             if rep_tx.send(report).is_err() {
@@ -4124,5 +4654,176 @@ mod tests {
             passo_imagem(true, Duration::from_secs(99), prazo_imagem(1)),
             PassoImagem::Cancelado
         );
+    }
+
+    fn obs(seq: u64, hora_ms: u64) -> ObservacaoK86 {
+        ObservacaoK86 {
+            seq,
+            fonte: "teste",
+            hora_ms,
+            ..ObservacaoK86::default()
+        }
+    }
+
+    #[test]
+    fn maquina_k86_cenarios_do_estado() {
+        // 2,4 GHz sem cabo.
+        let mut m = MaquinaK86::default();
+        let mut o = obs(1, 1000);
+        o.cabo_presente = Some(false);
+        o.receptor_presente = Some(true);
+        o.receptor_online = Some(true);
+        o.link = Some(true);
+        o.tem_bateria = true;
+        o.bateria = Some(70);
+        m.observar(o);
+        assert_eq!(m.modo(1000), ModoK86::Receptor);
+        assert_eq!(m.rotulo(1000), "receptor 2,4 GHz");
+        assert!(!m.carregando());
+
+        // 2,4 GHz com cabo carregando e sessão pelo cabo: o
+        // vínculo fresco prova o receptor, era o defeito.
+        let mut o = obs(2, 2000);
+        o.cabo_presente = Some(true);
+        m.observar(o.clone());
+        m.observar(obs(3, 3000));
+        let mut o = obs(3, 3000);
+        o.cabo_presente = Some(true);
+        o.receptor_online = Some(true);
+        o.link = Some(true);
+        o.tem_sessao = true;
+        o.sessao = Some(Transport::Cable);
+        o.tem_bateria = true;
+        o.bateria = Some(71);
+        m.observar(o);
+        assert_eq!(m.modo(3000), ModoK86::Receptor);
+        assert_eq!(m.rotulo(3000), "receptor 2,4 GHz carregando pelo cabo");
+
+        // Cabo ativo sem vínculo: modo cabo carregando, e a 100
+        // carga completa.
+        let mut m = MaquinaK86::default();
+        let mut o = obs(1, 1000);
+        o.cabo_presente = Some(true);
+        o.tem_sessao = true;
+        o.sessao = Some(Transport::Cable);
+        o.tem_bateria = true;
+        o.bateria = Some(80);
+        m.observar(o);
+        assert_eq!(m.rotulo(1000), "cabo USB carregando");
+        let mut o = obs(2, 2000);
+        o.tem_bateria = true;
+        o.bateria = Some(100);
+        m.observar(o);
+        assert_eq!(m.rotulo(2000), "cabo USB carga completa");
+        assert!(!m.carregando());
+
+        // Retirada do cabo com histerese: uma ausência isolada
+        // não muda, duas seguidas retiram e encerram inferido.
+        let mut o = obs(3, 3000);
+        o.cabo_presente = Some(false);
+        m.observar(o);
+        assert!(m.cabo_presente());
+        let mut o = obs(4, 4000);
+        o.cabo_presente = Some(false);
+        o.tem_sessao = true;
+        o.sessao = None;
+        m.observar(o);
+        assert!(!m.cabo_presente());
+        assert_eq!(m.modo(4000), ModoK86::SemLigacao);
+
+        // Receptor dormindo com cabo e sessão cabo: cabo manda.
+        let mut m = MaquinaK86::default();
+        let mut o = obs(1, 1000);
+        o.cabo_presente = Some(true);
+        o.receptor_presente = Some(true);
+        o.receptor_online = Some(false);
+        o.link = Some(false);
+        o.tem_sessao = true;
+        o.sessao = Some(Transport::Cable);
+        o.tem_bateria = true;
+        o.bateria = Some(60);
+        m.observar(o);
+        assert_eq!(m.rotulo(1000), "cabo USB carregando");
+
+        // Receptor presente sem online e sem cabo: dormindo.
+        let mut m = MaquinaK86::default();
+        let mut o = obs(1, 1000);
+        o.cabo_presente = Some(false);
+        o.receptor_presente = Some(true);
+        o.receptor_online = Some(false);
+        m.observar(o);
+        assert_eq!(m.rotulo(1000), "receptor presente, teclado dormindo");
+
+        // Cabo sozinho sem sessão: modo não confirmado.
+        let mut m = MaquinaK86::default();
+        let mut o = obs(1, 1000);
+        o.cabo_presente = Some(true);
+        m.observar(o);
+        assert_eq!(m.rotulo(1000), "cabo presente, modo não confirmado");
+    }
+
+    #[test]
+    fn maquina_k86_fora_de_ordem_e_tremida() {
+        // Leitura velha não sobrescreve a nova, grupo a grupo:
+        // foto velha ainda traz a sessão que a leve não tinha.
+        let mut m = MaquinaK86::default();
+        let mut o = obs(10, 10000);
+        o.cabo_presente = Some(true);
+        o.receptor_online = Some(true);
+        o.link = Some(true);
+        o.tem_bateria = true;
+        o.bateria = Some(75);
+        m.observar(o);
+        let mut velha = obs(5, 5000);
+        velha.cabo_presente = Some(false);
+        velha.receptor_online = Some(false);
+        velha.link = Some(false);
+        velha.tem_sessao = true;
+        velha.sessao = Some(Transport::Cable);
+        velha.tem_bateria = true;
+        velha.bateria = Some(70);
+        m.observar(velha);
+        assert!(m.cabo_presente());
+        assert!(m.receptor_online());
+        assert_eq!(m.bateria(), Some(75));
+        assert_eq!(m.modo(10000), ModoK86::Receptor);
+
+        // Tremida de enumeração: ausência isolada entre
+        // presenças não desliga o carregando.
+        let mut o = obs(11, 11000);
+        o.cabo_presente = Some(false);
+        m.observar(o);
+        let mut o = obs(12, 12000);
+        o.cabo_presente = Some(true);
+        m.observar(o);
+        assert!(m.cabo_presente());
+        assert!(m.carregando());
+    }
+
+    #[test]
+    fn maquina_k86_subida_sem_cabo_enumerado() {
+        let mut m = MaquinaK86::default();
+        for (seq, nivel) in [(1, 50), (2, 51), (3, 52)] {
+            let mut o = obs(seq, seq * 1000);
+            o.cabo_presente = Some(false);
+            o.receptor_presente = Some(true);
+            o.receptor_online = Some(true);
+            o.link = Some(true);
+            o.tem_bateria = true;
+            o.bateria = Some(nivel);
+            m.observar(o);
+        }
+        // Subiu dois pontos desde a base: carregando inferido,
+        // sem cabo enumerado, e o modo segue receptor.
+        assert!(m.inferido());
+        assert!(m.carregando());
+        assert_eq!(m.modo(3000), ModoK86::Receptor);
+        // Queda encerra a inferência.
+        let mut o = obs(4, 4000);
+        o.tem_bateria = true;
+        o.bateria = Some(51);
+        m.observar(o);
+        assert!(!m.inferido());
+        assert!(m.diagnostico(4000).contains("máquina de estados"));
     }
 }

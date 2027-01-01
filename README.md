@@ -218,6 +218,31 @@ O Perin é gratuito e aberto. Se ele te ajudou, um café no
 [Ko-fi](https://ko-fi.com/harleynascimento) ajuda a manter o
 projeto.
 
+## Versão 2.7.0
+
+Semana 2 de marcas, Sony PlayStation: DualSense, DualSense
+Edge e DualShock 4 v1 e v2 entram catalogados, não testados
+em aparelho real, e a tela diz isso. Menu e bandeja só com
+conectado, desenho fiel por modelo, bateria com previsão
+aprendida do histórico próprio, teste ao vivo de botões,
+analógicos, gatilhos, touchpad, giroscópio e acelerômetro,
+vibração curta com parada automática, lightbar e gatilho
+adaptativo sem leitura de volta ditos na tela, com apagar e
+liberar, e firmware só pelo programa oficial PlayStation
+Accessories. Headset INZONE já estava catalogado da semana 1.
+
+Junto vem o pacote fechado da sexta: Ajustes só com aparelho
+conectado, máquina de estados única do K86 com rótulo
+combinado igual em pílula, menu, tela e bandeja, segunda
+abertura minimizada saindo em silêncio, autostart com fonte
+única por escopo e tarefa PerinStartup da loja ligada e
+desligada nos Ajustes, atualização com progresso, prazo,
+temporário único e conferência de tamanho e hash, loja
+abrindo a página do produto, e as otimizações de sondas
+escalonadas com recuo, leitura leve fora da tela do aparelho,
+assinatura da bandeja por hash e histórico de bateria
+unificado com escrita atômica fora da interface.
+
 ## Versão 2.6.0
 
 Semana 1 de marcas, headsets USB e Logitech completa, junto da

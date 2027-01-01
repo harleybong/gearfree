@@ -1442,3 +1442,348 @@ medidos e 0 problemas. Teste real pendente: conectar headset
 catalogado e genérico, Brio ou C920, Yeti X e Powerplay e
 conferir menu só conectado, bateria, bandeja e três idiomas.
 Release é passo seguinte pelo navegador, etiqueta v2.6.0.
+
+## Sexta, pacote semanal: Ajustes só com conectado
+
+Captura dele em 2026-12-29: Ajustes mostrando Controle
+8BitDo Pro 3, Logitech HID++ catalogado e Headset USB
+catalogado com interruptores da bandeja, sem conectar e com
+nome genérico. Ele mandou lançar na atualização de sexta.
+
+Correção preparada no código, verde local, sem release agora:
+interruptores da bandeja nos Ajustes só para aparelho
+conectado de verdade, mesma regra do menu lateral, com nome
+real do aparelho. Logitech mostra o nome lido do aparelho e
+headset o nome do modelo conectado, nunca marca nem
+genérico. Atalho Todas marca só os conectados. Entra no
+pacote semanal de sexta, junto da semana de marcas, com
+auditoria visual nos três idiomas antes da release.
+
+## Sexta 2027-01-01: K86 instável entre carregando, cabo e 2,4 GHz
+
+Relato dele em 2026-12-29 às 23h14: o teclado tem muita
+instabilidade entre o modo carregando, cabo e 2,4 GHz e às vezes
+não diferencia qual é qual. Ele mandou conferir no código agora,
+avisar o diagnóstico e aplicar na sexta, sem release imediata.
+
+Diagnóstico provado no código atual, sem mexer ainda:
+
+1. Não existe um estado único do K86. Três caminhos escrevem nos
+mesmos campos sem hora nem sequência: a thread leve de bateria a
+cada 10 segundos grava presença do cabo, online e receptor; o
+reconhecimento parcial grava transporte e presença do cabo; a foto
+completa, que pode levar segundos, grava transporte, presença,
+online e receptor por cima. A interface drena primeiro a bateria e
+depois os relatórios do teclado, então um relatório velho já na
+fila pode apagar uma leitura mais nova. É uma fonte direta de
+oscilação entre cabo, receptor e carregando.
+2. `Transport` guarda só a sessão que o Perin conseguiu abrir, não
+o modo físico ativo do teclado. `open_session` tenta sempre o cabo
+primeiro e só depois o receptor. Com a chave em 2,4 GHz, receptor
+online e cabo ligado para carregar, se a interface do cabo
+enumerar e responder, a sessão vira cabo e a tela perde o 2,4 GHz.
+Se essa tentativa falhar numa rodada e passar na seguinte, o
+rótulo alterna sem o teclado ter trocado de modo.
+3. `kb_no_cabo` mistura três sinais com OU: transporte da sessão,
+presença na foto e presença da thread de bateria. Uma cópia velha
+verdadeira segura o cabo presente, e `kb_observar_cabo` usa esse
+mesmo OU para detectar retirada, então a retirada pode nunca ser
+vista enquanto o transporte velho continuar cabo. Carregando é
+outro OU por cima, com inferência pela bateria, e a interface dá
+prioridade ao carregando sobre o transporte no menu e na pílula.
+Os três conceitos, modo ativo, cabo presente e carregando, estão
+colapsados num rótulo só.
+4. A sonda de presença exige duas observações estáveis para
+disparar leitura nova, mas a tela aceita presença crua de cada
+leitura sem confirmação equivalente. Uma enumeração ausente por
+instante encerra o carregando inferido na hora e uma presente liga
+carregando na hora. Não há histerese no estado mostrado.
+5. A presença do cabo aceita qualquer aparelho do VID 3151 que não
+seja receptor nem Bluetooth, com PID de família, PID extra ou nome
+contendo K86, sem exigir interface ou uso. Isso foi feito para não
+perder o cabo no modo 2,4 GHz, mas é evidência fraca para decidir
+sozinha o modo ativo.
+6. Limite do aparelho continua: não há campo confiável de
+carregando nem do modo físico em fonte aberta. Bateria vem do
+receptor e carregando sem cabo enumerado continua inferência por
+subida sustentada de dois pontos. A correção não deve inventar
+certeza que o hardware não entrega.
+
+Correção para aplicar na sexta 2027-01-01, junto do pacote semanal
+e da correção dos Ajustes só com conectado:
+
+- Separar no estado e na tela modo ativo provável, cabo presente,
+receptor online e carregando, com rótulos combinados honestos,
+por exemplo receptor 2,4 GHz carregando pelo cabo, cabo USB
+carregando e cabo USB carga completa, sem um apagar o outro.
+- Uma máquina de estados única para o K86, com fonte, hora e
+sequência de cada observação. Leitura velha nunca sobrescreve
+leitura nova, e foto completa não apaga presença mais fresca da
+thread leve nem da sonda.
+- Arbitragem explícita: receptor online com link prova atividade
+2,4 GHz mesmo com cabo presente; sessão pelo cabo só vira modo
+cabo quando não houver prova fresca de receptor ativo ou quando a
+troca estiver confirmada. Cabo presente sozinho prova carga
+possível, não prova modo cabo.
+- Confirmação com histerese para presença e retirada do cabo no
+estado mostrado, sem atrasar a troca real além de observações
+curtas já usadas pela sonda, e sem uma leitura isolada ligar ou
+desligar carregando.
+- Diagnóstico copiável com as evidências separadas e a hora de
+cada uma: PIDs enumerados, receptor online, sessão usada, cabo
+presente, inferência de carga e estado final escolhido.
+- Testes puros da máquina de estados cobrindo 2,4 GHz sem cabo,
+2,4 GHz com cabo carregando, cabo ativo, cabo a 100, retirada do
+cabo, receptor dormindo com cabo, leituras fora de ordem, tremida
+de enumeração e bateria subindo sem cabo enumerado. Auditoria
+visual nos três idiomas, verde local, GitHub com release e
+Microsoft Store atualizada na mesma versão, sem perguntar. Teste
+real dele plugando, desplugando e trocando a chave nos dois
+sentidos continua sendo a prova final.
+
+## Sexta 2027-01-01: auditoria aprovada A, B e itens 1 a 4
+
+Auditoria somente leitura entregue em 2026-12-30 e aprovação dele no
+mesmo dia: aplicar na sexta, 2027-01-01, junto dos Ajustes só com
+conectado, da máquina de estados do K86 e da semana Sony, sem
+duplicar release. Itens 5 e 6 não aprovados nesta rodada: fontes
+menores e perfil de release medido ficam fora até aprovação nova.
+
+A, abertura, autostart e instalador:
+
+- Segunda abertura com `--minimized` sai em silêncio e nunca sinaliza
+  mostrar nem força primeiro plano. Segunda abertura normal continua
+  trazendo a janela existente para frente. Ler a intenção minimizada
+  antes da instância única e da autocura.
+- Autostart com uma fonte só por usuário. Instalador não grava HKCU e
+  HKLM ao mesmo tempo, não grava no perfil errado em elevação com
+  outro administrador e preserva estado desativado no Windows.
+  Desligar nos Ajustes remove também entrada HKLM legada do Perin,
+  com leitura de volta, e a autocura limpa duplicidade sem reativar
+  o que o usuário desativou no Windows.
+- Versão da Microsoft Store usa a StartupTask API para ler, ligar e
+  desligar a tarefa `PerinStartup`, mantendo `--minimized`. O
+  interruptor reflete o estado real da loja, sem só devolver erro.
+- Atualização preserva o estado: se o Perin estava na bandeja, o
+  instalador relança com `--minimized`. Instalação manual continua
+  abrindo a janela. Não abrir segunda instância só porque a janela
+  existente demorou mais de 3 segundos para aparecer.
+
+B, atualização:
+
+- Download do GitHub com progresso visível, prazo máximo, tentativa
+  de novo pelo mesmo botão, arquivo temporário único e conferência
+  de tamanho e hash quando a release publicar o hash.
+- Versão da Microsoft Store abre a página do Perin na loja, produto
+  `9PH4BJN5HLND`, não a página inicial genérica.
+
+Otimizações aprovadas, sem mudar funcionamento direto:
+
+1. Presença HID compartilhada ou sondas escalonadas com recuo quando
+   o aparelho estiver ausente e a janela escondida. Medição da
+   auditoria: cerca de 6,85 enumerações por segundo com janela
+   visível e 2 por segundo na bandeja. Conferir enumerações por
+   minuto e tempo de reconhecimento de troca antes e depois.
+2. Leitura completa e diagnóstico só quando precisar. Mouse fora da
+   página dele mantém presença e bateria, sem vínculo e diagnóstico
+   completo a cada 10 segundos. K86 fora das telas dele mantém
+   presença, bateria e estado leve, sem foto completa a cada 20
+   segundos em qualquer página. Headset não remonta diagnóstico a
+   cada 4 segundos sem mudança. Foto completa ao entrar na tela e
+   diagnóstico ao copiar ou quando o estado mudar.
+3. Assinatura da bandeja sem montar três textos e uma lista a cada
+   400 ms. Estado do controle comparado sem clonar estado e
+   diagnóstico a cada passo, inclusive no ritmo rápido de 125 vezes
+   por segundo na página dele.
+4. Histórico de bateria unificado para mouse, K86, controle,
+   Logitech e headset, com gravações próximas juntadas e escrita
+   atômica fora da thread da interface. Sem perder amostra nem
+   mudar previsão aprendida. Medição da auditoria: cinco cópias da
+   lógica e reescrita de até 4.000 amostras, cerca de 88 KB, por
+   amostra aceita.
+
+Prova antes da release de sexta: testes puros de segunda abertura
+normal e minimizada, autostart ligado, desligado, duplicado e
+desativado no Windows, StartupTask da loja, atualização preservando
+bandeja, progresso e hash do download, enumerações HID antes e
+depois, auditoria visual nos três idiomas, verde local, GitHub com
+release e Microsoft Store atualizada manualmente na mesma versão.
+Teste real dele continua sendo a prova final de abertura, autostart
+reiniciando o Windows e atualização com o app na bandeja.
+
+## Recursos novos aprovados em 2026-12-31, itens 1 a 3
+
+Lista de 10 recursos apresentada em 2026-12-31, sem repetir Sony de
+sexta, botões e macros do M3 da semana Darmoshark, controles de
+headset, webcam e microfone do calendário nem otimizações já
+aprovadas. Ele aprovou os itens 1, 2 e 3. Itens 4 a 10 não aprovados
+nesta rodada. Não misturar com o pacote já fechado de sexta,
+2027-01-01. Entram na rodada seguinte do Perin, com prévia aprovada
+antes de mudança visual e implementação idêntica à prévia.
+
+1. Perfis automáticos por jogo e aplicativo. Lista local escolhida
+   por ele, pausa rápida na bandeja e retorno ao perfil padrão ao
+   fechar. Começar por perfil e DPI do mouse e perfil e iluminação
+   do K86 onde houver leitura e escrita provadas. Nunca trocar no
+   meio de gravação sem regra dele. Detecção só do aplicativo em
+   primeiro plano necessário para a regra, sem enviar nada para fora.
+2. Desfazer última alteração e restaurar por aparelho. Foto da
+   configuração conhecida antes de gravar DPI, iluminação,
+   remapeamento ou macro, prévia do que volta e confirmação antes
+   de restaurar. Estado que o aparelho não deixa ler fica fora do
+   desfazer, dito na tela.
+3. Saúde da bateria com gráfico. Histórico visual de carga e
+   descarga, tempo médio de uso, velocidade de carga, estimativa de
+   desgaste e aviso de queda rápida demais, mantendo a previsão
+   aprendida atual. Ciclos e desgaste só como estimativa rotulada
+   quando o aparelho não entregar leitura própria.
+
+Prova da rodada: testes puros das regras por aplicativo, do desfazer
+e das contas de saúde, auditoria visual nos três idiomas, verde
+local, GitHub com release e Microsoft Store atualizada manualmente
+na mesma versão. Teste real dele com jogo, aplicativo de trabalho e
+gravação continua sendo a prova final dos perfis automáticos.
+
+## Fechamento 2.7.0, pacote de sexta 2027-01-01
+
+Implementado localmente em 2027-01-01, sem commit, push, tag nem
+release nesta rodada, por ordem do pai. Release GitHub e submissão
+Microsoft Store na mesma versão ficam com o pai depois da
+conferência. Itens 5 e 6 da auditoria e recursos novos 1 a 3 de
+2026-12-31 fora, como fechado.
+
+1. Ajustes só com conectado: já estava no código e foi mantido,
+   agora também com Sony. Interruptor da bandeja e cartão só para
+   conectado de verdade, nome real do modelo, atalho Todas
+   filtrado. Teste puro da regra com Sony no menu e na escolha
+   padrão da bandeja.
+2. K86 máquina de estados única em src/k86.rs: modo ativo
+   provável, cabo presente com histerese de duas observações,
+   receptor presente, online e vínculo do byte do status 0xF7
+   carregado no BatteryReading, carregando e inferido separados.
+   Fonte, hora e sequência por grupo de evidência, leitura velha
+   não sobrescreve nova, vínculo fresco de 30 s prova receptor
+   2,4 GHz mesmo com cabo e sessão cabo, cabo sozinho não prova
+   modo cabo, retirada confirmada e bateria 100 encerram o
+   inferido, subida sustentada de dois pontos sem cabo enumerado
+   é inferência rotulada. Rótulo combinado único em pílula, menu,
+   tela geral e bandeja, nos três idiomas. Diagnóstico copiável
+   com evidências separadas, fonte, sequência, hora e PIDs 3151.
+   Testes puros de todos os cenários, executados no harness.
+3. Auditoria A: --minimized lido antes de configuração e
+   autocura, segunda abertura minimizada sai em silêncio sem
+   sinalizar mostrar, segunda normal sinaliza repetindo por até
+   60 s e sai sem abrir outra instância por demora. Autostart com
+   fonte única por escopo, usuário atual HKCU e todos HKLM,
+   desligar remove HKCU e HKLM legado com leitura de volta e erro
+   dito sem permissão, autocura não reativa StartupApproved
+   desativado pelo usuário e limpa duplicidade, interruptor
+   reflete o estado real lido do registro. Instalador NSIS grava
+   só na fonte do escopo, preserva aprovado existente inclusive
+   desativado, não grava HKCU em elevação, leva Run do usuário,
+   aprovado e /PERINMINIMIZED=1 no relançamento elevado, e relança
+   minimizado nos dois escopos inclusive silencioso, manual sem
+   flag abre janela. StartupTask PerinStartup da loja lida,
+   ligada e desligada nos Ajustes por carregamento dinâmico da
+   combase.dll, sem dependência nova, interruptor refletindo o
+   estado real e DisabledByUser e DisabledByPolicy ditos na tela
+   com orientação. Atualização na bandeja passa /PERINMINIMIZED=1
+   ao instalador.
+4. Auditoria B: download GitHub com progresso visível e barra nos
+   Ajustes, prazo total de 180 s e prazos de conexão e leitura no
+   agente ureq, tentar de novo pelo mesmo botão, temporário único
+   por hora e processo, conferência de tamanho e de hash sha256
+   quando o asset publica digest, divergência apaga o temporário
+   e recusa abrir. Loja abre a página do produto
+   ms-windows-store://pdp/?ProductId=9PH4BJN5HLND. Origem
+   desconhecida e escopo duplicado não baixam nada.
+5. Otimizações 1 a 4 sem mudar funcionamento. Sondas HID
+   escalonadas por deslocamento inicial e recuo quando ausente ou
+   escondido, presente e visível nos mesmos intervalos, contador
+   de enumerações por minuto no diagnóstico copiável. Medição
+   teórica pelos intervalos: presente e visível cerca de 425 por
+   minuto antes e depois, só escalonado; ausente e escondido
+   cerca de 132 por minuto antes e cerca de 32 nos tetos de
+   recuo depois. Contador ao vivo é a prova no teste real, número
+   de hardware não fingido. Mouse e K86 leves fora das próprias
+   telas, foto completa ao entrar, headset sem remontar
+   diagnóstico sem mudança. Assinatura da bandeja por hash campo
+   a campo sem montar textos nem lista a cada 400 ms, estado do
+   controle comparado sem clonar a cada passo. Histórico de
+   bateria unificado nos seis aparelhos, gravações juntadas em
+   janela de 250 ms, escrita atômica temporário mais rename fora
+   da interface, mesma regra de amostra e mesma previsão.
+6. Semana Sony fechada neste corte: DualSense, DualSense Edge e
+   DualShock 4 v1 e v2 catalogados, não testados, tela dizendo
+   isso. Parser puro com CRC válido e inválido, bateria em erro
+   sem percentual, toque inativo, botões, analógicos, gatilhos,
+   touchpad 1920x1080 e 1920x942, giroscópio e acelerômetro.
+   Saída DualSense USB no comprimento das capacidades HID do
+   descritor, com reserva de 48 bytes dita no diagnóstico quando
+   o descritor não declara saída legível, Bluetooth com CRC,
+   DS4 USB e Bluetooth com CRC, lightbar, gatilho adaptativo nos
+   modos oficiais com limites, sem leitura de volta dito na tela
+   e sem restauração do anterior, apagar e liberar. Vibração
+   curta com parada automática na thread. Firmware só botão
+   oficial PlayStation Accessories. Desenho fiel por modelo,
+   menu e bandeja só com conectado, bateria com previsão
+   aprendida e histórico próprio, três idiomas com paridade.
+   Headset INZONE já catalogado da semana 1, sem duplicar.
+   LED de jogador fora deste corte.
+7. Prévia Sony gerada antes da tela em
+   previa/previa-semana2-sony.html e
+   previa/relatorio-semana2-sony.md, tela implementada idêntica à
+   prévia gerada. Em 2027-01-01 às 17h34 ele autorizou seguir sem
+   esperar aprovação separada da prévia, registrado em
+   previa/APROVACAO-SONY-2027-01-01.md, sem aprovação visual
+   fingida da prévia em si.
+8. Versão 2.7.0 em Cargo.toml, Cargo.lock no pacote perin,
+   manifest.rc com FILEVERSION e PRODUCTVERSION 2,7,0,0,
+   instalador, workflows locais, README, MARCAS.md fechando a
+   semana 2 e msix/AppxManifest.xml 2.7.0.0 com aparelhos Sony
+   declarados no uso gamepad e comentário da StartupTask
+   atualizado. Textos visíveis sem travessão longo, 91 chaves
+   novas nos três idiomas.
+
+Verde local na máquina do assistente, sem compilar no PC dele:
+cargo fmt e fmt --check limpos, clippy alvo Windows com
+-D warnings sem aviso do código do Perin, 2 avisos do GPUI
+vendorizado em vendor/gpui/src/taffy.rs ditos, testes compilando
+no alvo Windows com --all-targets, lógica pura executada em
+harness local incluindo os módulos reais por caminho, 48 testes
+passando e 0 falhando, cobrindo K86, Sony, sonda, bateria,
+atualização e hash, StartupTask pelos códigos e paridade de
+idiomas. Testes do main compilam no alvo Windows e não executam
+aqui, porque o binário é Windows. Build release Windows
+dist/Perin.exe com 16.774.656 bytes e 2.7.0 dentro, importações
+só de bibliotecas do Windows e iguais às da 2.6.0 conferidas por
+objdump, StartupTask por carregamento dinâmico sem importação
+nova. Instalador NSIS dist/Perin-2.7.0-instalador.exe com
+7.086.254 bytes. Zip dist/Perin-2.7.0.zip com exe e instalador
+conferido por listagem, SHA-256
+2b8e32c38276d54a86341eebc6281ea6826d6d0eba9acfe47833665f81d6bb8d.
+Auditoria visual em previa/auditoria-2.7.0, reconstruções
+rotuladas nos três idiomas das telas Sony nos três modelos,
+Ajustes com Sony e atualização com progresso e K86 geral com
+rótulo combinado, 534 textos medidos, sem estouro e sem chave
+faltando. Subtítulo do menu quebra de linha no app e foi medido
+como quebra, não como linha única.
+
+Limites honestos e deslizados: nenhum aparelho Sony, Logitech ou
+headset catalogado foi testado em hardware nesta rodada, e K86,
+mouse e Pro 3 têm teste real pendente das mudanças novas.
+StartupTask só prova em pacote instalado da loja ou MSIX com
+identidade, build gnu prova compilação e não a chamada WinRT em
+pacote. Instalador NSIS compilado aqui não prova instalação,
+elevação, troca de escopo nem relançamento minimizado no Windows
+real, e no escopo de todos o relançamento minimizado pelo
+Explorer com argumento pede conferência no Windows real, assim
+como a entrada HKCU do usuário original não alcançável elevado
+com outro administrador, limpa pela autocura na abertura
+seguinte. Enumerações por minuto depois da otimização são
+teóricas pelos intervalos até o contador no diagnóstico mostrar
+no teste real. LED de jogador do DualSense deslizou fora deste
+corte. Prévia Sony sem aprovação visual separada, com autorização dele de seguir sem esperar. Falta para release:
+conferência do pai, commit, push, tag v2.7.0, release GitHub com
+o zip e o instalador, e submissão Microsoft Store atualizada na
+mesma versão, manual como sempre.

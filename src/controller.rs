@@ -830,6 +830,7 @@ mod win {
                 self.api = HidApi::new().ok();
                 return;
             };
+            crate::sonda::registrar_enumeracao();
             if api.refresh_devices().is_err() {
                 self.api = HidApi::new().ok();
                 return;
@@ -1029,11 +1030,13 @@ mod win {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
         let (rep_tx, rep_rx) = std::sync::mpsc::channel::<ControllerState>();
         std::thread::spawn(move || {
+            std::thread::sleep(crate::sonda::deslocamento_inicial(2));
             let mut thread = Thread::novo();
             let mut enviado: Option<ControllerState> = None;
             let mut diagnostico = String::new();
             let mut proxima_sonda = Instant::now();
             let mut rapido = false;
+            let mut ausencias = 0u32;
             loop {
                 // Na página do controle, o botão manda: leitura
                 // a cada 8 ms, resposta imediata na tela. Fora
@@ -1060,14 +1063,23 @@ mod win {
                 let sondar_agora =
                     Instant::now() >= proxima_sonda || matches!(comando, Some(Command::Refresh));
                 if sondar_agora {
-                    // Escondido na bandeja a sonda espaça: troca
-                    // de transporte aparece em poucos segundos,
-                    // sem enumerar HID duas vezes por segundo.
-                    let intervalo = if crate::visibilidade_desejada() {
-                        500
+                    // Presente e visível, 500 ms como sempre.
+                    // Ausente ou escondido, recuo até 8 segundos:
+                    // troca de transporte aparece em poucos
+                    // segundos sem enumerar HID sem parar.
+                    let presente = thread.estado.connected || thread.receiver_present;
+                    if presente {
+                        ausencias = 0;
                     } else {
-                        2000
-                    };
+                        ausencias = ausencias.saturating_add(1);
+                    }
+                    let intervalo = crate::sonda::intervalo_sonda(
+                        500,
+                        presente,
+                        crate::visibilidade_desejada(),
+                        ausencias,
+                        8000,
+                    );
                     proxima_sonda = Instant::now() + Duration::from_millis(intervalo);
                 }
                 // Leitura do controle nunca derruba o app: pânico
@@ -1088,9 +1100,14 @@ mod win {
                 if sondar_agora || tinha_comando || diagnostico.is_empty() {
                     diagnostico = thread.diagnostico();
                 }
-                let mut estado = thread.estado.clone();
-                estado.diagnostic = diagnostico.clone();
-                if enviado.as_ref() != Some(&estado) {
+                // Comparação por referência, sem clonar estado e
+                // diagnóstico a cada passo de 8 ms: clona só
+                // quando mudou e vai enviar.
+                if thread.estado.diagnostic != diagnostico {
+                    thread.estado.diagnostic = diagnostico.clone();
+                }
+                if enviado.as_ref() != Some(&thread.estado) {
+                    let estado = thread.estado.clone();
                     if rep_tx.send(estado.clone()).is_err() {
                         thread.parar_vibracao();
                         return;

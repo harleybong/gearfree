@@ -69,6 +69,16 @@ impl Default for MouseState {
 
 pub enum Command {
     Refresh,
+    /// Leitura leve fora das páginas do mouse, otimização 2 da
+    /// auditoria: presença e bateria sem vínculo, sem foto de
+    /// configuração e sem diagnóstico completo. Ao entrar numa
+    /// página do mouse vai Refresh completo.
+    RefreshLeve,
+    /// Página do mouse visível ou não, para a sonda de presença
+    /// disparar leitura completa só com a página dele na tela.
+    Contexto {
+        pagina_mouse: bool,
+    },
     SaveDpi {
         levels: [u16; DPI_LEVELS],
         active: usize,
@@ -86,6 +96,9 @@ pub struct Report {
     pub state: MouseState,
     /// Aviso para mostrar na tela: (deu certo, texto).
     pub notice: Option<(bool, String)>,
+    /// Leitura leve: a interface mantém foto e firmware da
+    /// leitura completa anterior.
+    pub leve: bool,
 }
 
 /// Sonda leve de presença do mouse: só enumera o USB, sem abrir
@@ -98,6 +111,7 @@ fn sonda_presenca(api: &mut Option<HidApi>) -> Option<(bool, bool)> {
     if api.is_none() {
         *api = HidApi::new().ok();
     }
+    crate::sonda::registrar_enumeracao();
     let refresh_ok = api.as_mut()?.refresh_devices().is_ok();
     if !refresh_ok {
         *api = None;
@@ -128,18 +142,41 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
         // seguem o estado novo no próximo relatório.
         let mut vigia = crate::k86::VigiaTransporte::default();
         let mut sonda_api: Option<HidApi> = None;
+        let mut pagina_mouse = false;
+        let mut ausencias = 0u32;
+        let mut presente = false;
         loop {
-            let espera = if crate::visibilidade_desejada() {
-                1500
-            } else {
-                4000
-            };
+            // Presente e visível, um segundo e meio como sempre.
+            // Ausente ou escondido, recuo até 12 segundos.
+            let espera = crate::sonda::intervalo_sonda(
+                1500,
+                presente,
+                crate::visibilidade_desejada(),
+                ausencias,
+                12000,
+            );
             let first = match cmd_rx.recv_timeout(Duration::from_millis(espera)) {
                 Ok(command) => command,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                     match sonda_presenca(&mut sonda_api) {
-                        Some(assinatura) if vigia.observar(assinatura) => Command::Refresh,
-                        _ => continue,
+                        Some(assinatura) => {
+                            presente = assinatura.0 || assinatura.1;
+                            if presente {
+                                ausencias = 0;
+                            } else {
+                                ausencias = ausencias.saturating_add(1);
+                            }
+                            if vigia.observar(assinatura) {
+                                if pagina_mouse {
+                                    Command::Refresh
+                                } else {
+                                    Command::RefreshLeve
+                                }
+                            } else {
+                                continue;
+                            }
+                        }
+                        None => continue,
                     }
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -151,6 +188,16 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
             let mut pending = vec![first];
             while let Ok(command) = cmd_rx.try_recv() {
                 pending.push(command);
+            }
+            pending.retain(|command| match command {
+                Command::Contexto { pagina_mouse: v } => {
+                    pagina_mouse = *v;
+                    false
+                }
+                _ => true,
+            });
+            if pending.is_empty() {
+                continue;
             }
             // Assinatura de antes da leitura: troca durante uma
             // leitura longa continua diferente dela e a sonda
@@ -167,6 +214,7 @@ pub fn spawn() -> (Sender<Command>, Receiver<Report>) {
                                 ..Default::default()
                             },
                             notice: None,
+                            leve: false,
                         });
                 if rep_tx.send(report).is_err() {
                     return;
@@ -196,8 +244,12 @@ fn coalesce_commands(commands: Vec<Command>) -> Vec<Command> {
 }
 
 fn handle(command: Command) -> Report {
+    let leve = matches!(command, Command::RefreshLeve);
     let (notice, state) = match command {
         Command::Refresh => (None, refresh()),
+        Command::RefreshLeve => (None, refresh_modo(false)),
+        // Contexto é interceptado na thread; aqui só confirma.
+        Command::Contexto { .. } => (None, refresh_modo(false)),
         Command::SaveDpi {
             levels,
             active,
@@ -219,7 +271,11 @@ fn handle(command: Command) -> Report {
             (Some(result), refresh())
         }
     };
-    Report { state, notice }
+    Report {
+        state,
+        notice,
+        leve,
+    }
 }
 
 /// Todas as interfaces candidatas de um produto, a esperada primeiro.
@@ -612,6 +668,11 @@ fn read_cable_identity(api: &HidApi, diag: &mut Vec<String>) -> Option<(u8, Stri
 }
 
 fn refresh() -> MouseState {
+    refresh_modo(true)
+}
+
+fn refresh_modo(completo: bool) -> MouseState {
+    crate::sonda::registrar_enumeracao();
     let Ok(api) = HidApi::new() else {
         return MouseState {
             diagnostic: "hidapi não iniciou; bateria devolvida vazia, manter a última conhecida com marca de leitura antiga".into(),
@@ -619,7 +680,13 @@ fn refresh() -> MouseState {
         };
     };
     let mut diag: Vec<String> = Vec::new();
-    for d in api.device_list().filter(|d| d.vendor_id() == VID) {
+    if !completo {
+        diag.push("leitura leve fora das páginas do mouse".into());
+    }
+    for d in api
+        .device_list()
+        .filter(|d| completo && d.vendor_id() == VID)
+    {
         diag.push(format!(
             "aparelho pid {:04X} uso {:04X}:{:04X} interface {} {}",
             d.product_id(),
@@ -647,7 +714,13 @@ fn refresh() -> MouseState {
         diag.push(receiver_wake(dev));
         // A foto da configuração prova a ligação sozinha; o vínculo
         // é só uma leitura a mais e não trava as outras.
-        let snapshot = receiver_query(dev, OP_SNAPSHOT);
+        // Leve fora das páginas do mouse: sem foto de
+        // configuração e sem vínculo, só identidade e bateria.
+        let snapshot = if completo {
+            receiver_query(dev, OP_SNAPSHOT)
+        } else {
+            Err(QueryError::Timeout)
+        };
         diag.push(match &snapshot {
             Ok(p) => format!("foto: {}", hex(p)),
             Err(e) => format!("foto falhou: {e:?}"),
@@ -657,7 +730,11 @@ fn refresh() -> MouseState {
             Ok(p) => format!("identidade: {}", hex(p)),
             Err(e) => format!("identidade falhou: {e:?}"),
         });
-        let bond = receiver_query(dev, OP_BOND);
+        let bond = if completo {
+            receiver_query(dev, OP_BOND)
+        } else {
+            Err(QueryError::Timeout)
+        };
         diag.push(match &bond {
             Ok(p) => format!("vínculo: {}", hex(p)),
             Err(e) => format!("vínculo falhou: {e:?}"),
@@ -1041,6 +1118,8 @@ mod tests {
             .iter()
             .map(|c| match c {
                 Command::Refresh => "refresh".to_string(),
+                Command::RefreshLeve => "refresh-leve".to_string(),
+                Command::Contexto { .. } => "contexto".to_string(),
                 Command::SwitchProfile(i) => format!("perfil {i}"),
                 Command::SaveDpi { .. } => "dpi".to_string(),
                 Command::SaveSettings { .. } => "ajustes".to_string(),

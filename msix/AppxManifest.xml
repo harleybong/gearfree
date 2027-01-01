@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Perin, pacote MSIX da versao Windows 2.5.0 (x64).
+  Perin, pacote MSIX da versao Windows 2.7.0 (x64).
 
   Os valores de Name, Publisher e PublisherDisplayName abaixo sao
   marcadores do pacote de teste. O empacotador os substitui pelos
@@ -35,7 +35,7 @@
   <Identity
     Name="HarleyNascimento.Perin"
     Publisher="CN=Harley Nascimento"
-    Version="2.5.0.0"
+    Version="2.7.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>
@@ -80,9 +80,12 @@
              da chave Run, cujas escritas em HKCU sao virtualizadas
              num app empacotado e nao chegam ao shell. Enabled=false:
              quem liga e o usuario, nos Ajustes, via StartupTask API
-             (RequestEnableAsync), ligacao que o codigo ainda nao faz;
-             ate la, da para ligar em Configuracoes, Aplicativos,
-             Inicializacao. Parameters repete o argumento minimized atual. -->
+             (RequestEnableAsync), ligacao feita pelo codigo na 2.7.0
+             com carregamento dinamico da combase.dll, interruptor
+             refletindo o estado real e estados desativado pelo usuario
+             ou por politica ditos na tela. Tambem da para ligar em
+             Configuracoes, Aplicativos, Inicializacao. Parameters
+             repete o argumento minimized atual. -->
         <desktop:Extension
           Category="windows.startupTask"
           Executable="Perin.exe"
@@ -171,6 +174,21 @@
       <Device Id="vidpid:046D C534">
         <Function Type="usage:FF00 0001" />
         <Function Type="usage:FF00 0002" />
+      </Device>
+      <!-- Sony semana 2: DualSense 054C:0CE6, Edge 054C:0DF2,
+         DualShock 4 v1 054C:05C4 e v2 054C:09CC, colecao de
+         gamepad 0001:0005, catalogado, nao testado. -->
+      <Device Id="vidpid:054C 0CE6">
+        <Function Type="usage:0001 0005" />
+      </Device>
+      <Device Id="vidpid:054C 0DF2">
+        <Function Type="usage:0001 0005" />
+      </Device>
+      <Device Id="vidpid:054C 05C4">
+        <Function Type="usage:0001 0005" />
+      </Device>
+      <Device Id="vidpid:054C 09CC">
+        <Function Type="usage:0001 0005" />
       </Device>
     </DeviceCapability>
   </Capabilities>

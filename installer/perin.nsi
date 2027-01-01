@@ -23,7 +23,7 @@
 
 Unicode True
 Name "Perin"
-OutFile "..\dist\Perin-2.6.0-instalador.exe"
+OutFile "..\dist\Perin-2.7.0-instalador.exe"
 InstallDir "$LOCALAPPDATA\Perin"
 ; Começa sem administrador: só eleva se o escopo escolhido
 ; for todos os usuários. Elevar sempre gravaria o escopo do
@@ -31,13 +31,13 @@ InstallDir "$LOCALAPPDATA\Perin"
 RequestExecutionLevel user
 Icon "..\assets\icon.ico"
 UninstallIcon "..\assets\icon.ico"
-VIProductVersion "2.6.0.0"
+VIProductVersion "2.7.0.0"
 VIAddVersionKey "ProductName" "Perin"
 VIAddVersionKey "FileDescription" "Instalador do Perin, configurador de periféricos no PC"
 VIAddVersionKey "CompanyName" "Harley Nascimento"
-VIAddVersionKey "FileVersion" "2.6.0.0"
+VIAddVersionKey "FileVersion" "2.7.0.0"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 Harley Nascimento"
-VIAddVersionKey "OriginalFilename" "Perin-2.6.0-instalador.exe"
+VIAddVersionKey "OriginalFilename" "Perin-2.7.0-instalador.exe"
 
 ; Identidade do app nas notificações e na barra de tarefas.
 ; O programa precisa enviar o toast com este mesmo AUMID.
@@ -57,6 +57,9 @@ Var ExisteUsuario
 Var ExisteTodos
 Var RunUsuarioExistia
 Var RunTodosExistia
+Var AprovadoUsuarioExistia
+Var AprovadoTodosExistia
+Var Minimizado
 Var DesktopUsuario
 Var StartMenuUsuario
 Var RadioUsuario
@@ -156,6 +159,18 @@ Function DetectarExistentes
   ${OrIf} $2 != ""
     StrCpy $RunUsuarioExistia 1
   ${EndIf}
+  ; Aprovado existente é preservado: desativado pelo usuário
+  ; no Gerenciador de Tarefas não volta a ligado na instalação.
+  StrCpy $AprovadoUsuarioExistia 0
+  ReadRegStr $0 HKCU "${APPROVED_KEY}" "Perin"
+  ${If} $0 != ""
+    StrCpy $AprovadoUsuarioExistia 1
+  ${EndIf}
+  StrCpy $AprovadoTodosExistia 0
+  ReadRegStr $0 HKLM "${APPROVED_KEY}" "Perin"
+  ${If} $0 != ""
+    StrCpy $AprovadoTodosExistia 1
+  ${EndIf}
   StrCpy $RunTodosExistia 0
   ReadRegStr $0 HKLM "${RUN_KEY}" "Perin"
   ReadRegStr $1 HKLM "${RUN_KEY}" "GearFree"
@@ -212,6 +227,12 @@ Function RelancarElevadoTodos
   ${EndIf}
   ${If} $RunUsuarioExistia == 1
     StrCpy $5 "$5 /PERINRUNUSER=1"
+  ${EndIf}
+  ${If} $AprovadoUsuarioExistia == 1
+    StrCpy $5 "$5 /PERINAPROVADOUSER=1"
+  ${EndIf}
+  ${If} $Minimizado == 1
+    StrCpy $5 "$5 /PERINMINIMIZED=1"
   ${EndIf}
   IfSilent 0 +2
     StrCpy $5 "$5 /S"
@@ -276,6 +297,18 @@ Function .onInit
   ${GetOptions} $R0 "/PERINRUNUSER=" $R1
   IfErrors +2 0
     StrCpy $RunUsuarioExistia 1
+  ClearErrors
+  ${GetOptions} $R0 "/PERINAPROVADOUSER=" $R1
+  IfErrors +2 0
+    StrCpy $AprovadoUsuarioExistia 1
+  ClearErrors
+  ; Atualização vinda da bandeja: relançar minimizado no fim,
+  ; nos dois escopos. Instalação manual sem a flag abre a
+  ; janela no fim, como sempre.
+  StrCpy $Minimizado 0
+  ${GetOptions} $R0 "/PERINMINIMIZED=" $R1
+  IfErrors +2 0
+    StrCpy $Minimizado 1
   ClearErrors
   ; Escopo padrão: o já instalado, para atualizar não trocar
   ; de escopo; sem instalação, só usuário atual.
@@ -469,15 +502,28 @@ Function LimparLegado
   ${EndIf}
   ${If} $RunUsuarioExistia == 1
   ${OrIf} $RunTodosExistia == 1
-    WriteRegStr HKCU "${RUN_KEY}" "Perin" '"$INSTDIR\Perin.exe" --minimized'
-    ; Estado aprovado ligado, igual ao Gerenciador de Tarefas:
-    ; 02 no primeiro byte. Sem isto o Windows segura o início
-    ; mesmo com a entrada na chave Run.
-    WriteRegBin HKCU "${APPROVED_KEY}" "Perin" 020000000000000000000000
+    ; Fonte única por escopo, auditoria A: usuário atual só
+    ; HKCU, todos só HKLM, nunca HKCU gravado em elevação com
+    ; outro administrador. Aprovado existente é preservado,
+    ; inclusive desativado pelo usuário; sem aprovado, grava
+    ; ligado igual ao Gerenciador de Tarefas.
     ${If} $Escopo == "AllUsers"
-    ${AndIf} $RunTodosExistia == 1
-    ${AndIf} $AdminAtual == 1
       WriteRegStr HKLM "${RUN_KEY}" "Perin" '"$INSTDIR\Perin.exe" --minimized'
+      ${If} $AprovadoTodosExistia == 0
+        WriteRegBin HKLM "${APPROVED_KEY}" "Perin" 020000000000000000000000
+      ${EndIf}
+      ; A entrada HKCU do usuário original não é alcançável
+      ; elevado com outro administrador; a autocura do app
+      ; limpa a duplicidade na abertura seguinte, fonte única.
+    ${Else}
+      WriteRegStr HKCU "${RUN_KEY}" "Perin" '"$INSTDIR\Perin.exe" --minimized'
+      ${If} $AprovadoUsuarioExistia == 0
+        WriteRegBin HKCU "${APPROVED_KEY}" "Perin" 020000000000000000000000
+      ${EndIf}
+      ${If} $AdminAtual == 1
+        DeleteRegValue HKLM "${RUN_KEY}" "Perin"
+        DeleteRegValue HKLM "${APPROVED_KEY}" "Perin"
+      ${EndIf}
     ${EndIf}
   ${EndIf}
   ; Atalhos e desinstaladores dos nomes antigos nos dois
@@ -589,7 +635,7 @@ Section "Instalar"
   WriteRegStr SHCTX "Software\Classes\AppUserModelId\${AUMID}" "IconUri" "$INSTDIR\Perin.ico"
   WriteUninstaller "$INSTDIR\desinstalar.exe"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayName" "Perin"
-  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "2.6.0"
+  WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayVersion" "2.7.0"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "Publisher" "Harley Nascimento"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "DisplayIcon" "$INSTDIR\Perin.ico"
   WriteRegStr SHCTX "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
@@ -602,12 +648,33 @@ Section "Instalar"
   ; Abrir no fim sem elevar junto: no escopo de todos o
   ; instalador está elevado e o app precisa nascer como o
   ; usuário da área de trabalho, pelo Explorer.
-  IfSilent fim_instalar 0
+  ; Fim da instalação: atualização da bandeja e modo
+  ; silencioso relançam minimizado nos dois escopos, para a
+  ; bandeja continuar bandeja; instalação manual sem a flag
+  ; abre a janela. No escopo de todos, pelo Explorer, para o
+  ; app nascer como o usuário da área de trabalho e não
+  ; elevado junto do instalador.
+  ${If} $Minimizado == 1
     ${If} $Escopo == "AllUsers"
-      Exec 'explorer.exe "$INSTDIR\Perin.exe"'
+      Exec 'explorer.exe "$INSTDIR\Perin.exe" --minimized'
     ${Else}
-      Exec '"$INSTDIR\Perin.exe"'
+      Exec '"$INSTDIR\Perin.exe" --minimized'
     ${EndIf}
+  ${Else}
+    IfSilent relancar_minimizado 0
+      ${If} $Escopo == "AllUsers"
+        Exec 'explorer.exe "$INSTDIR\Perin.exe"'
+      ${Else}
+        Exec '"$INSTDIR\Perin.exe"'
+      ${EndIf}
+      Goto fim_instalar
+    relancar_minimizado:
+      ${If} $Escopo == "AllUsers"
+        Exec 'explorer.exe "$INSTDIR\Perin.exe" --minimized'
+      ${Else}
+        Exec '"$INSTDIR\Perin.exe" --minimized'
+      ${EndIf}
+  ${EndIf}
   fim_instalar:
 SectionEnd
 

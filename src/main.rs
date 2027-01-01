@@ -26,6 +26,8 @@
 //! reabre o instalador no mesmo escopo já instalado, sem trocar
 //! de escopo em silêncio nem duplicar a instalação.
 
+mod atualizacao;
+mod bateria;
 mod controller;
 mod device;
 mod headset;
@@ -34,6 +36,9 @@ use i18n::{apply_preference, t, tf};
 mod k86;
 mod logitech;
 mod protocol;
+mod sonda;
+mod sony;
+mod startup_task;
 
 use controller::{CoarseBattery, ControllerState, Transport as CtrlTransport};
 use device::{Command, Connection, MouseState};
@@ -102,6 +107,7 @@ enum Device {
     Webcam,
     Microfone,
     Powerplay,
+    Sony,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -123,6 +129,7 @@ enum Page {
     Webcam,
     Microfone,
     Powerplay,
+    Sony,
 }
 
 impl Page {
@@ -141,6 +148,7 @@ impl Page {
             Page::Webcam => Device::Webcam,
             Page::Microfone => Device::Microfone,
             Page::Powerplay => Device::Powerplay,
+            Page::Sony => Device::Sony,
             // Ajustes é compartilhado e segue o aparelho escolhido.
             Page::Ajustes => Device::Mouse,
         }
@@ -152,7 +160,7 @@ impl Page {
 /// Catalogado ausente some e marca sem aparelho, como
 /// Logitech sem ligação, nunca aparece. Receptor sozinho
 /// não é aparelho conectado.
-fn aparelhos_no_menu(conectados: [(bool, Device); 8]) -> Vec<Device> {
+fn aparelhos_no_menu(conectados: [(bool, Device); 9]) -> Vec<Device> {
     conectados
         .into_iter()
         .filter(|(ligado, _)| *ligado)
@@ -273,7 +281,7 @@ impl Settings {
 
     /// Pasta nova do Perin. É aqui que tudo é gravado daqui em
     /// diante.
-    fn dir() -> std::path::PathBuf {
+    pub(crate) fn dir() -> std::path::PathBuf {
         Self::base_dir().join("Perin")
     }
 
@@ -308,6 +316,7 @@ impl Settings {
                                     "controller".into(),
                                     "logitech".into(),
                                     "headset".into(),
+                                    "sony".into(),
                                 ]
                             } else {
                                 vec![settings.tray_device.clone()]
@@ -322,6 +331,16 @@ impl Settings {
                                 .all(|d| lista.iter().any(|x| x == d));
                             if todas_antigas && !lista.iter().any(|x| x == "headset") {
                                 lista.push("headset".into());
+                            }
+                            // Semana 2 Sony: quem tinha todas as
+                            // baterias ganha o controle Sony sem
+                            // caçar o interruptor novo.
+                            let todas_semana1 =
+                                ["mouse", "keyboard", "controller", "logitech", "headset"]
+                                    .iter()
+                                    .all(|d| lista.iter().any(|x| x == d));
+                            if todas_semana1 && !lista.iter().any(|x| x == "sony") {
+                                lista.push("sony".into());
                             }
                         }
                         return (settings, true, false);
@@ -376,6 +395,7 @@ impl Settings {
                 "controller".into(),
                 "logitech".into(),
                 "headset".into(),
+                "sony".into(),
             ]
         })
     }
@@ -429,6 +449,17 @@ struct EnvioImagem {
     cancelado: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Mensagens da atualização para a interface: progresso do
+/// download com percentual e o fim, com o status final. O mesmo
+/// botão Verificar tenta de novo depois de qualquer fim.
+enum AtualizacaoMsg {
+    Progresso {
+        percentual: Option<u8>,
+        texto: String,
+    },
+    Fim(String),
+}
+
 struct Perin {
     page: Page,
     device: Device,
@@ -447,28 +478,11 @@ struct Perin {
     kb_rep_rx: Receiver<k86::Report>,
     kb_battery_rx: Receiver<k86::BatteryReading>,
     kb_battery_known: Option<(u8, u64)>,
-    kb_battery_online: bool,
-    kb_battery_receiver: bool,
-    /// Presença fresca do cabo do K86 vinda da thread leve de
-    /// bateria, para inferir carregando mesmo com a sessão
-    /// pelo receptor.
-    kb_cable_present: bool,
-    /// Carregando inferido pela bateria do teclado subindo entre
-    /// leituras pelo receptor: no modo 2,4 GHz com o cabo ligado
-    /// só para carregar, o cabo pode não enumerar no USB e não
-    /// há campo de carregando no aparelho, então a subida do
-    /// nível é a evidência. Queda do nível encerra.
-    kb_charging_inferred: bool,
-    /// Cabo do K86 estava presente na última observação: a
-    /// transição presente para ausente é retirada do cabo e
-    /// encerra o carregando inferido na hora, sem esperar a
-    /// bateria cair. Sem essa transição, a inferência pela
-    /// bateria subindo seguia ligada depois de desplugar.
-    kb_cable_was_present: bool,
-    kb_last_battery_seen: Option<u8>,
-    /// Menor nível desde a última queda, base da subida
-    /// confirmada: um ponto só é tremida da leitura.
-    kb_battery_base: Option<u8>,
+    /// Máquina de estados única do K86: modo ativo provável,
+    /// cabo presente, receptor online e vínculo, carregando e
+    /// inferido, cada evidência com fonte, hora e sequência.
+    /// Leitura velha nunca sobrescreve a nova.
+    kb_maquina: k86::MaquinaK86,
     kb_stats_stream: bool,
     /// Próximo envio de estatísticas, um por segundo com a
     /// fase mantida entre os tiques da interface.
@@ -489,7 +503,10 @@ struct Perin {
     /// na tela do mouse, e vice-versa. `None` é aviso geral.
     notice: Option<(Option<Device>, bool, String)>,
     update_status: String,
-    update_rx: Option<Receiver<String>>,
+    update_rx: Option<Receiver<AtualizacaoMsg>>,
+    /// Percentual do download da atualização, para a barra de
+    /// progresso dos Ajustes. Sem download, nada.
+    update_progresso: Option<u8>,
     last_refresh: Instant,
     kb_last_refresh: Instant,
     low_battery_warned: bool,
@@ -564,7 +581,26 @@ struct Perin {
     s1: Semana1State,
     s1_battery_history: Vec<(u64, u8, bool)>,
     s1_low_battery_warned: bool,
+    /// Semana 2 Sony: DualSense, Edge e DualShock 4 catalogados,
+    /// não testados, com histórico próprio de bateria.
+    sony_cmd_tx: Sender<sony::Command>,
+    sony_rx: Receiver<sony::SonyState>,
+    sony: sony::SonyState,
+    sony_battery_history: Vec<(u64, u8, bool)>,
+    sony_low_battery_warned: bool,
+    sony_notice_seq: u64,
+    sony_rapido: bool,
+    /// Contextos já pedidos às threads do mouse e do teclado,
+    /// para só mandar comando quando a página muda.
+    mouse_pagina: bool,
+    kb_pagina: bool,
     autostart_status: String,
+    /// Estado real do início com o Windows quando conhecido:
+    /// registro conferido ou tarefa da loja lida. O interruptor
+    /// reflete o real, não só a opção salva.
+    autostart_real: Option<bool>,
+    /// Consulta e troca da StartupTask da loja fora da interface.
+    autostart_rx: Option<Receiver<(Result<bool, String>, String)>>,
     /// Desde quando a janela está escondida sem bandeja, para
     /// mostrar a janela uma vez em vez de ficar invisível.
     sem_bandeja_desde: Option<Instant>,
@@ -575,7 +611,7 @@ struct Perin {
     /// estavam presentes: sem mudança, o poll não remonta
     /// tooltips nem previsões a cada 400 ms.
     #[cfg(windows)]
-    tray_assinatura: String,
+    tray_assinatura: Option<u64>,
     #[cfg(windows)]
     tray_criados: usize,
 }
@@ -590,7 +626,20 @@ impl Perin {
         let (ctrl_cmd_tx, ctrl_rx) = controller::spawn();
         let (logi_cmd_tx, logi_rx) = logitech::spawn();
         let (s1_cmd_tx, s1_rx) = headset::spawn();
+        let (sony_cmd_tx, sony_rx) = sony::spawn();
         let _ = kb_cmd_tx.send(k86::Command::Refresh);
+        // Instalado pela loja, o estado real da StartupTask é
+        // lido fora da interface e o interruptor passa a refletir
+        // a tarefa, não só a opção salva.
+        let autostart_rx = if instalado_pela_loja() {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(ler_startup_task());
+            });
+            Some(rx)
+        } else {
+            None
+        };
         // Captura de macro pelo teclado do PC, só enquanto a
         // gravação está ligada na tela de macros do K86.
         cx.observe_keystrokes(|app: &mut Perin, event, _window, cx| {
@@ -669,6 +718,11 @@ impl Perin {
                             cx.notify();
                         }
                         16
+                    } else if app.device == Device::Sony && visibilidade_desejada() {
+                        if app.drenar_sony() {
+                            cx.notify();
+                        }
+                        16
                     } else {
                         100
                     }
@@ -692,13 +746,7 @@ impl Perin {
             kb_rep_rx,
             kb_battery_rx,
             kb_battery_known: None,
-            kb_battery_online: false,
-            kb_battery_receiver: false,
-            kb_cable_present: false,
-            kb_charging_inferred: false,
-            kb_cable_was_present: false,
-            kb_last_battery_seen: None,
-            kb_battery_base: None,
+            kb_maquina: k86::MaquinaK86::default(),
             kb_stats_stream: false,
             kb_stats_next: Instant::now(),
             kb_stats_inflight: false,
@@ -722,6 +770,7 @@ impl Perin {
                 tf("versão {}", &[VERSION])
             },
             update_rx: None,
+            update_progresso: None,
             last_refresh: Instant::now(),
             kb_last_refresh: Instant::now(),
             low_battery_warned: false,
@@ -771,13 +820,24 @@ impl Perin {
             s1: Semana1State::default(),
             s1_battery_history: load_battery_history("battery-history-headset.json"),
             s1_low_battery_warned: false,
+            sony_cmd_tx,
+            sony_rx,
+            sony: sony::SonyState::default(),
+            sony_battery_history: load_battery_history("battery-history-sony.json"),
+            sony_low_battery_warned: false,
+            sony_notice_seq: 0,
+            sony_rapido: false,
+            mouse_pagina: true,
+            kb_pagina: false,
             autostart_status,
+            autostart_real: autostart_real_registro(),
+            autostart_rx,
             sem_bandeja_desde: None,
             mostrou_sem_bandeja: false,
             #[cfg(windows)]
             tray_slots: Vec::new(),
             #[cfg(windows)]
-            tray_assinatura: String::new(),
+            tray_assinatura: None,
             #[cfg(windows)]
             tray_criados: 0,
         }
@@ -789,6 +849,9 @@ impl Perin {
         if page != Page::Controle && self.ctrl_rumble_until.is_some() {
             self.ctrl_rumble_until = None;
             let _ = self.ctrl_cmd_tx.send(controller::Command::RumbleStop);
+        }
+        if page != Page::Sony && self.sony.rumble_active {
+            let _ = self.sony_cmd_tx.send(sony::Command::RumbleStop);
         }
         if page != Page::Ajustes {
             self.device = page.device();
@@ -806,6 +869,19 @@ impl Perin {
         if page == Page::Logitech {
             let _ = self.logi_cmd_tx.send(logitech::Command::Refresh);
         }
+        if page == Page::Sony {
+            self.sony_rapido = true;
+            let _ = self.sony_cmd_tx.send(sony::Command::SetFast(true));
+            let _ = self.sony_cmd_tx.send(sony::Command::Refresh);
+        }
+        // Foto completa ao entrar na tela do aparelho: mouse e
+        // teclado leem leve fora das próprias telas e completo
+        // ao entrar, otimização 2 da auditoria.
+        if page.device() == Device::Mouse && page != Page::Ajustes {
+            self.last_refresh = Instant::now();
+            let _ = self.cmd_tx.send(Command::Refresh);
+        }
+        self.atualizar_contextos();
         if matches!(
             page,
             Page::Headset | Page::Webcam | Page::Microfone | Page::Powerplay
@@ -814,10 +890,32 @@ impl Perin {
             let _ = self.logi_cmd_tx.send(logitech::Command::Refresh);
         }
         if self.device == Device::Keyboard
+            && page != Page::Ajustes
             && self.kb_last_refresh.elapsed() > Duration::from_secs(5)
         {
             self.kb_last_refresh = Instant::now();
             let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
+        }
+    }
+
+    /// Contexto das threads do mouse e do teclado: página do
+    /// aparelho na tela ou não. A sonda de presença só dispara
+    /// foto completa com a página dele visível; fora dela, a
+    /// leitura leve reconhece sem pesar.
+    fn atualizar_contextos(&mut self) {
+        let mouse_pagina = self.device == Device::Mouse && self.page != Page::Ajustes;
+        if mouse_pagina != self.mouse_pagina {
+            self.mouse_pagina = mouse_pagina;
+            let _ = self.cmd_tx.send(Command::Contexto {
+                pagina_mouse: mouse_pagina,
+            });
+        }
+        let kb_pagina = self.device == Device::Keyboard && self.page != Page::Ajustes;
+        if kb_pagina != self.kb_pagina {
+            self.kb_pagina = kb_pagina;
+            let _ = self.kb_cmd_tx.send(k86::Command::Contexto {
+                pagina_teclado: kb_pagina,
+            });
         }
     }
 
@@ -832,6 +930,7 @@ impl Perin {
             Device::Webcam => Page::Webcam,
             Device::Microfone => Page::Microfone,
             Device::Powerplay => Page::Powerplay,
+            Device::Sony => Page::Sony,
         };
         self.go(page);
         self.device = device;
@@ -850,7 +949,10 @@ impl Perin {
                     Connection::Receiver | Connection::Cable
                 ) || self.mouse.cable_present
             }
-            Device::Keyboard => self.kb.connected || self.kb_battery_online || self.kb_no_cabo(),
+            Device::Keyboard => {
+                self.kb.connected || self.kb_maquina.receptor_online() || self.kb_no_cabo()
+            }
+            Device::Sony => self.sony.connected,
             Device::Controller => self.ctrl.connected,
             // Headset ou Powerplay Logitech aparece na tela da
             // família dele, sem duplicar a entrada Logitech.
@@ -889,6 +991,7 @@ impl Perin {
             (self.device_connected(Device::Webcam), Device::Webcam),
             (self.device_connected(Device::Microfone), Device::Microfone),
             (self.device_connected(Device::Powerplay), Device::Powerplay),
+            (self.device_connected(Device::Sony), Device::Sony),
         ])
     }
 
@@ -945,6 +1048,73 @@ impl Perin {
         mudou
     }
 
+    /// Drena o estado Sony, igual ao controle: histórico só com
+    /// percentual lido, aviso de escrita uma vez por sequência e
+    /// bateria fraca com a identidade do Perin.
+    fn drenar_sony(&mut self) -> bool {
+        let mut mudou = false;
+        while let Ok(estado) = self.sony_rx.try_recv() {
+            mudou = true;
+            self.sony = estado;
+            if let Some(b) = self.sony.bateria {
+                record_sony_battery(self, b);
+                if self.settings.low_battery_alert && !self.sony.carregando {
+                    let limite = self.settings.low_battery_threshold.max(5);
+                    if b < limite && !self.sony_low_battery_warned {
+                        self.sony_low_battery_warned = true;
+                        let nome = self.sony.modelo.map(|m| m.nome()).unwrap_or("Sony");
+                        notify_low_battery(&tf(
+                            "Bateria do {} em {}%. Hora de carregar.",
+                            &[nome, &b.to_string()],
+                        ));
+                    } else if b >= limite + 5 {
+                        self.sony_low_battery_warned = false;
+                    }
+                }
+            }
+            if let Some((seq, ok, chave, detalhe)) = &self.sony.aviso {
+                if *seq != self.sony_notice_seq {
+                    self.sony_notice_seq = *seq;
+                    let texto = if detalhe.is_empty() {
+                        t(chave).to_string()
+                    } else {
+                        tf(chave, &[detalhe])
+                    };
+                    self.notice = Some((Some(Device::Sony), *ok, texto));
+                }
+            }
+        }
+        mudou
+    }
+
+    fn sony_forecast(&self, battery: u8) -> String {
+        if !self.settings.battery_forecast_enabled {
+            return t("previsão desligada nos Ajustes").into();
+        }
+        battery_forecast(
+            &self.sony_battery_history,
+            self.sony.carregando,
+            battery,
+            0.30,
+        )
+    }
+
+    fn sony_menu_sub(&self) -> String {
+        let transporte = match self.sony.transporte {
+            sony::Transporte::Usb => t("USB"),
+            sony::Transporte::Bluetooth => t("Bluetooth"),
+            sony::Transporte::Nenhum => t("sem ligação"),
+        };
+        match self.sony.bateria {
+            Some(b) if self.sony.carregando => tf(
+                "Controle Sony · {} · carregando · {}%",
+                &[transporte, &b.to_string()],
+            ),
+            Some(b) => tf("Controle Sony · {} · {}%", &[transporte, &b.to_string()]),
+            None => tf("Controle Sony · {}", &[transporte]),
+        }
+    }
+
     fn poll(&mut self) -> bool {
         let mut mudou = false;
         let antes = (self.page, self.device);
@@ -958,6 +1128,14 @@ impl Perin {
         if rapido != self.ctrl_rapido {
             self.ctrl_rapido = rapido;
             let _ = self.ctrl_cmd_tx.send(controller::Command::SetFast(rapido));
+        }
+        let rapido_sony = self.device == Device::Sony && visibilidade_desejada();
+        if rapido_sony != self.sony_rapido {
+            self.sony_rapido = rapido_sony;
+            let _ = self.sony_cmd_tx.send(sony::Command::SetFast(rapido_sony));
+        }
+        if self.drenar_sony() {
+            mudou = true;
         }
         while let Ok(report) = self.rep_rx.try_recv() {
             mudou = true;
@@ -1020,7 +1198,21 @@ impl Perin {
             if cabo_retirado(self.mouse.cable_present, report.state.cable_present) {
                 self.charging_inferred = false;
             }
-            self.mouse = report.state;
+            let mut estado_mouse = report.state;
+            if report.leve {
+                // Leitura leve fora das páginas do mouse mantém
+                // foto, firmware e diagnóstico da completa.
+                if estado_mouse.snapshot.is_none() {
+                    estado_mouse.snapshot = self.mouse.snapshot.clone();
+                }
+                if estado_mouse.firmware.is_none() {
+                    estado_mouse.firmware = self.mouse.firmware.clone();
+                }
+                if !self.mouse.diagnostic.is_empty() {
+                    estado_mouse.diagnostic = self.mouse.diagnostic.clone();
+                }
+            }
+            self.mouse = estado_mouse;
             record_battery(self);
             if let Some((ok, texto)) = report.notice {
                 self.notice = Some((Some(Device::Mouse), ok, texto));
@@ -1042,14 +1234,23 @@ impl Perin {
         }
         while let Ok(leitura) = self.kb_battery_rx.try_recv() {
             mudou = true;
-            self.kb_battery_online = leitura.online;
-            self.kb_battery_receiver = leitura.receiver;
-            self.kb_cable_present = leitura.cable_present;
-            // Presença fresca manda nas duas cópias: somar a
-            // fresca com a velha da foto completa mantinha o
-            // cabo presente para sempre depois da retirada.
-            self.kb.cable_present = leitura.cable_present;
-            self.kb_observar_cabo();
+            // Thread leve alimenta a máquina de estados com
+            // fonte, hora e sequência: leitura velha não apaga
+            // a nova e o vínculo prova o 2,4 GHz.
+            self.kb_maquina.observar(k86::ObservacaoK86 {
+                seq: leitura.seq,
+                fonte: "bateria leve",
+                hora_ms: leitura.hora_ms,
+                cabo_presente: Some(leitura.cable_present),
+                receptor_presente: Some(leitura.receptor_presente),
+                receptor_online: Some(leitura.online),
+                link: Some(leitura.link),
+                tem_sessao: false,
+                sessao: None,
+                tem_bateria: true,
+                bateria: leitura.level,
+                pids: Some(leitura.pids.clone()),
+            });
             if let Some(b) = leitura.level {
                 let hora = if leitura.last_read_secs > 0 {
                     leitura.last_read_secs
@@ -1057,11 +1258,7 @@ impl Perin {
                     now_secs()
                 };
                 self.kb_battery_known = Some((b, hora));
-                self.kb_observar_bateria(b);
                 record_kb_battery(self, b);
-            }
-            if !leitura.online && !self.kb_no_cabo() {
-                self.kb_charging_inferred = false;
             }
         }
         while let Ok(report) = self.kb_rep_rx.try_recv() {
@@ -1074,8 +1271,20 @@ impl Perin {
                 self.kb.connected = report.state.connected;
                 self.kb.transport = report.state.transport;
                 self.kb.cable_present = report.state.cable_present;
-                self.kb_cable_present = report.state.cable_present;
-                self.kb_observar_cabo();
+                self.kb_maquina.observar(k86::ObservacaoK86 {
+                    seq: report.state.seq,
+                    fonte: "reconhecimento",
+                    hora_ms: report.state.hora_ms,
+                    cabo_presente: Some(report.state.cable_present),
+                    receptor_presente: None,
+                    receptor_online: None,
+                    link: None,
+                    tem_sessao: true,
+                    sessao: report.state.transport,
+                    tem_bateria: false,
+                    bateria: None,
+                    pids: None,
+                });
                 self.kb.family = report.state.family;
                 self.kb.firmware_id = report.state.firmware_id;
                 self.kb.firmware_version = report.state.firmware_version;
@@ -1148,7 +1357,61 @@ impl Perin {
                     self.kb_macro_repeat = macro_lida.repeat.max(1);
                 }
             }
-            self.kb = report.state;
+            let mut estado_kb = report.state;
+            if report.leve {
+                // Leitura leve mantém matriz, cores, opções e o
+                // resto da foto completa anterior.
+                estado_kb.side_lighting = self.kb.side_lighting;
+                estado_kb.options = self.kb.options;
+                estado_kb.sleep = self.kb.sleep;
+                estado_kb.debounce = self.kb.debounce;
+                estado_kb.per_key_colors = std::mem::take(&mut self.kb.per_key_colors);
+                estado_kb.keys = std::mem::take(&mut self.kb.keys);
+                estado_kb.fn_keys = std::mem::take(&mut self.kb.fn_keys);
+                if estado_kb.lighting.is_none() {
+                    estado_kb.lighting = self.kb.lighting;
+                }
+                if estado_kb.profile.is_none() {
+                    estado_kb.profile = self.kb.profile;
+                }
+            }
+            self.kb = estado_kb;
+            // Foto alimenta a máquina com a sequência do início
+            // da leitura: foto velha não apaga presença fresca
+            // da thread leve, e a bateria entra com a sequência
+            // própria dela.
+            self.kb_maquina.observar(k86::ObservacaoK86 {
+                seq: self.kb.seq,
+                fonte: if report.leve {
+                    "leitura leve"
+                } else {
+                    "foto completa"
+                },
+                hora_ms: self.kb.hora_ms,
+                cabo_presente: Some(self.kb.cable_present),
+                receptor_presente: None,
+                receptor_online: None,
+                link: None,
+                tem_sessao: true,
+                sessao: self.kb.transport,
+                tem_bateria: false,
+                bateria: None,
+                pids: None,
+            });
+            self.kb_maquina.observar(k86::ObservacaoK86 {
+                seq: self.kb.bateria_seq,
+                fonte: "bateria da foto",
+                hora_ms: self.kb.hora_ms,
+                cabo_presente: None,
+                receptor_presente: Some(self.kb.receptor_presente),
+                receptor_online: Some(self.kb.battery_online),
+                link: Some(self.kb.link),
+                tem_sessao: false,
+                sessao: None,
+                tem_bateria: true,
+                bateria: self.kb.battery,
+                pids: Some(self.kb.pids.clone()),
+            });
             if let Some(b) = self.kb.battery {
                 let hora = if self.kb.battery_last_read_secs > 0 {
                     self.kb.battery_last_read_secs
@@ -1156,17 +1419,8 @@ impl Perin {
                     now_secs()
                 };
                 self.kb_battery_known = Some((b, hora));
-                self.kb_observar_bateria(b);
                 record_kb_battery(self, b);
             }
-            // Sem somar com o valor velho: receptor que sumiu ou
-            // teclado que trocou para o cabo precisa apagar a
-            // marca antiga, senão a bandeja mostra receptor para
-            // sempre depois da troca ao vivo.
-            self.kb_battery_online = self.kb.battery_online;
-            self.kb_battery_receiver = self.kb.battery_receiver;
-            self.kb_cable_present = self.kb.cable_present;
-            self.kb_observar_cabo();
             if let Some((ok, texto)) = report.notice {
                 self.notice = Some((Some(Device::Keyboard), ok, texto));
             }
@@ -1283,10 +1537,37 @@ impl Perin {
             }
         }
         if let Some(rx) = &self.update_rx {
-            if let Ok(status) = rx.try_recv() {
+            loop {
+                match rx.try_recv() {
+                    Ok(AtualizacaoMsg::Progresso { percentual, texto }) => {
+                        mudou = true;
+                        self.update_progresso = percentual;
+                        self.update_status = texto;
+                    }
+                    Ok(AtualizacaoMsg::Fim(status)) => {
+                        mudou = true;
+                        self.update_status = status;
+                        self.update_progresso = None;
+                        self.update_rx = None;
+                        break;
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+        if let Some(rx) = &self.autostart_rx {
+            if let Ok((resultado, status)) = rx.try_recv() {
                 mudou = true;
-                self.update_status = status;
-                self.update_rx = None;
+                self.autostart_rx = None;
+                match resultado {
+                    Ok(real) => {
+                        self.autostart_real = Some(real);
+                        self.autostart_status = status;
+                    }
+                    Err(erro) => {
+                        self.autostart_status = erro;
+                    }
+                }
             }
         }
         #[cfg(windows)]
@@ -1322,9 +1603,22 @@ impl Perin {
                 self.sem_bandeja_desde = None;
             }
         }
-        if self.last_refresh.elapsed() > Duration::from_secs(10) {
+        // Mouse: foto completa a cada 10 s na página dele,
+        // leitura leve a cada 15 s fora e 30 s escondido.
+        let mouse_intervalo = if self.mouse_pagina && visibilidade_desejada() {
+            10
+        } else if visibilidade_desejada() {
+            15
+        } else {
+            30
+        };
+        if self.last_refresh.elapsed() > Duration::from_secs(mouse_intervalo) {
             self.last_refresh = Instant::now();
-            let _ = self.cmd_tx.send(Command::Refresh);
+            let _ = self.cmd_tx.send(if self.mouse_pagina {
+                Command::Refresh
+            } else {
+                Command::RefreshLeve
+            });
         }
         // Leitura do teclado é mais pesada, matriz e cores: 20 s,
         // e só com a janela visível ou o teclado selecionado, para
@@ -1338,7 +1632,13 @@ impl Perin {
             && (self.device == Device::Keyboard || visibilidade_desejada())
         {
             self.kb_last_refresh = Instant::now();
-            let _ = self.kb_cmd_tx.send(k86::Command::Refresh);
+            // Foto completa só na página do teclado; fora dela,
+            // leitura leve mantém presença e bateria.
+            let _ = self.kb_cmd_tx.send(if self.kb_pagina {
+                k86::Command::Refresh
+            } else {
+                k86::Command::RefreshLeve
+            });
         }
         // Estatísticas na tela TFT: a fonte aberta envia uma
         // vez por segundo e o fabricante no máximo a cada
@@ -1419,50 +1719,24 @@ impl Perin {
             .or_else(|| self.kb_battery_known.map(|(b, _)| b))
     }
 
-    /// Cabo do K86 presente: transporte cabo ou presença fresca
-    /// do cabo enumerado, mesmo com a sessão pelo receptor.
+    /// Cabo do K86 presente confirmado pela máquina de estados,
+    /// com histerese: tremida isolada não muda o estado.
     fn kb_no_cabo(&self) -> bool {
-        self.kb.transport == Some(k86::Transport::Cable)
-            || self.kb.cable_present
-            || self.kb_cable_present
+        self.kb_maquina.cabo_presente()
     }
 
-    /// Carregando do K86 por inferência honesta: sem campo
-    /// confiável no aparelho, vale cabo presente com bateria
-    /// conhecida abaixo de 100. Com 100 é carga completa no
-    /// cabo e sem leitura não há percentual inventado.
+    /// Carregando do K86 pela máquina: cabo confirmado com
+    /// bateria abaixo de 100, ou inferido por subida sustentada
+    /// sem cabo enumerado. Sem campo confiável no aparelho,
+    /// nada aqui inventa certeza.
     fn kb_charging(&self) -> bool {
-        kb_carregando(
-            self.kb_no_cabo() || self.kb_charging_inferred,
-            self.kb_battery_display(),
-        )
+        self.kb_maquina.carregando()
     }
 
-    /// Registra uma leitura nova de bateria do teclado para a
-    /// inferência de carregando: nível subindo é carga, nível
-    /// caindo encerra. Igual mantém o estado, porque percentual
-    /// parado carregando é comum neste aparelho.
-    fn kb_observar_bateria(&mut self, nivel: u8) {
-        if let Some(estado) =
-            observar_subida(&mut self.kb_battery_base, self.kb_last_battery_seen, nivel)
-        {
-            self.kb_charging_inferred = estado;
-        }
-        self.kb_last_battery_seen = Some(nivel);
-    }
-
-    /// Observa a presença atual do cabo do K86: se estava
-    /// presente e sumiu, o cabo foi retirado e o carregando
-    /// inferido encerra na hora, nos dois transportes, sem
-    /// esperar a bateria cair. Cabo que nunca enumerou não
-    /// gera transição, então a inferência pela bateria subindo
-    /// continua valendo nesse caso.
-    fn kb_observar_cabo(&mut self) {
-        let agora = self.kb_no_cabo();
-        if cabo_retirado(self.kb_cable_was_present, agora) {
-            self.kb_charging_inferred = false;
-        }
-        self.kb_cable_was_present = agora;
+    /// Rótulo combinado único do K86, o mesmo em pílula, menu,
+    /// tela e bandeja, traduzido da chave da máquina.
+    fn kb_rotulo(&self) -> &'static str {
+        t(self.kb_maquina.rotulo(k86::agora_ms()))
     }
 
     fn kb_forecast(&self, battery: u8) -> String {
@@ -1473,12 +1747,7 @@ impl Perin {
         // completa com 100. Fora do cabo, previsão de uso.
         // Reserva de 0,5 h por ponto rotulada aprendendo,
         // bateria de 4000 mAh.
-        battery_forecast(
-            &self.kb_battery_history,
-            self.kb_no_cabo() || self.kb_charging_inferred,
-            battery,
-            0.50,
-        )
+        battery_forecast(&self.kb_battery_history, self.kb_charging(), battery, 0.50)
     }
 
     /// Transporte do controle em texto curto, para menu, pílula,
@@ -2335,22 +2604,28 @@ impl Render for Perin {
                 )
             }
             Device::Keyboard => {
-                if self.kb_charging() {
-                    (t("Carregando pelo cabo USB"), true)
-                } else if self.kb_no_cabo() && self.kb_battery_display() == Some(100) {
-                    (t("No cabo USB, carga completa"), true)
-                } else if self.kb.connected {
+                // Rótulo combinado único da máquina de estados,
+                // o mesmo do menu, da tela e da bandeja.
+                let ligado = self.device_connected(Device::Keyboard);
+                if ligado {
+                    (self.kb_rotulo(), true)
+                } else {
+                    (t("Teclado não encontrado"), false)
+                }
+            }
+            Device::Sony => {
+                if self.sony.connected && self.sony.carregando {
+                    (t("Carregando"), true)
+                } else if self.sony.connected {
                     (
-                        match self.kb.transport {
-                            Some(k86::Transport::Receiver) => t("Receptor 2,4 GHz ligado"),
+                        match self.sony.transporte {
+                            sony::Transporte::Bluetooth => t("Bluetooth ligado"),
                             _ => t("Cabo USB ligado"),
                         },
                         true,
                     )
-                } else if self.kb_no_cabo() {
-                    (t("No cabo USB"), true)
                 } else {
-                    (t("Teclado não encontrado"), false)
+                    (t("Controle Sony não encontrado"), false)
                 }
             }
             Device::Controller => {
@@ -2434,6 +2709,14 @@ impl Render for Perin {
                         .into(),
                 )
             }
+            Page::Sony => (
+                self.sony
+                    .modelo
+                    .map(|m| m.nome().to_string())
+                    .unwrap_or_else(|| t("Controle Sony").into()),
+                t("Suporte catalogado, não testado em aparelho real. Leitura, teste ao vivo e controles sem leitura de volta, ditos na tela.")
+                    .into(),
+            ),
             Page::Controle => (
                 "8BitDo Pro 3".into(),
                 t("Fase 1, só leitura: conexão, bateria e teste ao vivo. Firmware e perfis só pelo programa oficial.")
@@ -2472,6 +2755,7 @@ impl Render for Perin {
             Page::Webcam => self.tela_semana1(Familia::Webcam, cx),
             Page::Microfone => self.tela_semana1(Familia::Microfone, cx),
             Page::Powerplay => self.tela_semana1(Familia::Powerplay, cx),
+            Page::Sony => self.tela_sony(cx),
         };
         // Animação de troca de aba da prévia: sobe 10 px e entra
         // em 380 ms, reiniciando a cada troca pelo page_seq.
@@ -2658,29 +2942,9 @@ impl Perin {
                 Connection::None => t("Mouse · sem ligação").into(),
             },
         };
-        let kb_sub = if self.kb_charging() {
-            match self.kb_battery_display() {
-                Some(b) => tf("Teclado · carregando · {}%", &[&b.to_string()]),
-                None => t("Teclado · carregando").into(),
-            }
-        } else if self.kb_no_cabo() {
-            match self.kb_battery_display() {
-                Some(b) => tf("Teclado · cabo USB · {}%", &[&b.to_string()]),
-                None => t("Teclado · no cabo USB").into(),
-            }
-        } else if self.kb.connected {
-            let transporte = match self.kb.transport {
-                Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
-                _ => t("cabo USB"),
-            };
-            match self.kb.family {
-                Some(familia) => tf("Teclado · {} · {}", &[transporte, familia.label()]),
-                None => tf("Teclado · {}", &[transporte]),
-            }
-        } else if self.kb_battery_online {
-            t("Teclado · receptor 2,4 GHz").into()
-        } else {
-            t("Teclado · sem ligação").into()
+        let kb_sub = match self.kb_battery_display() {
+            Some(b) => tf("Teclado · {} · {}%", &[self.kb_rotulo(), &b.to_string()]),
+            None => tf("Teclado · {}", &[self.kb_rotulo()]),
         };
 
         let aparelho =
@@ -2757,6 +3021,7 @@ impl Perin {
                 Device::Webcam => &[("Webcam", Page::Webcam), ("Ajustes", Page::Ajustes)],
                 Device::Microfone => &[("Microfone", Page::Microfone), ("Ajustes", Page::Ajustes)],
                 Device::Powerplay => &[("Powerplay", Page::Powerplay), ("Ajustes", Page::Ajustes)],
+                Device::Sony => &[("Controle Sony", Page::Sony), ("Ajustes", Page::Ajustes)],
             }
         };
         for (rotulo_pt, destino) in abas {
@@ -2921,6 +3186,16 @@ impl Perin {
                             self.s1_menu_sub(Familia::Powerplay),
                             true,
                             Device::Powerplay,
+                            cx,
+                        ),
+                        Device::Sony => aparelho(
+                            self.sony
+                                .modelo
+                                .map(|m| m.nome().to_string())
+                                .unwrap_or_else(|| "Sony".into()),
+                            self.sony_menu_sub(),
+                            true,
+                            Device::Sony,
                             cx,
                         ),
                     });
@@ -3970,7 +4245,7 @@ impl Perin {
                             None if self.kb_no_cabo() => {
                                 t("No cabo USB, sem leitura de bateria ainda. O percentual vem pelo receptor 2,4 GHz.").into()
                             }
-                            None if self.kb_battery_receiver && !self.kb_battery_online => {
+                            None if self.kb_maquina.receptor_presente() && !self.kb_maquina.receptor_online() => {
                                 t("Teclado dormindo ou desligado no receptor. Acorde ele para ler a bateria.").into()
                             }
                             None => t("Sem leitura ainda. A bateria vem pelo receptor 2,4 GHz, confira se ele está no USB e o teclado em 2,4 GHz.").into(),
@@ -4006,31 +4281,7 @@ impl Perin {
                     .flex_col()
                     .gap(px(9.0))
                     .child(titulo_cartao(t("Conexão e modo")))
-                    .child(item_linha(
-                        t("Conexão"),
-                        if self.kb_charging()
-                            && self.kb.transport == Some(k86::Transport::Receiver)
-                        {
-                            t("receptor 2,4 GHz, carregando pelo cabo")
-                        } else if self.kb_charging() {
-                            t("Cabo USB, carregando")
-                        } else if self.kb_no_cabo() && self.kb_battery_display() == Some(100) {
-                            t("Cabo USB, carga completa")
-                        } else if self.kb.connected {
-                            match self.kb.transport {
-                                Some(k86::Transport::Receiver) => {
-                                    t("Receptor 2,4 GHz")
-                                }
-                                _ => t("Cabo USB"),
-                            }
-                        } else if self.kb_no_cabo() {
-                            t("Cabo USB")
-                        } else if self.kb_battery_online {
-                            t("Receptor 2,4 GHz")
-                        } else {
-                            t("sem ligação")
-                        },
-                    ))
+                    .child(item_linha(t("Conexão"), self.kb_rotulo()))
                     .child(item_linha(t("Família do aparelho"), familia))
                     .child(item_linha("Firmware", firmware))
                     .child(item_linha(t("Perfil ativo"), perfil)),
@@ -5920,6 +6171,33 @@ impl Perin {
                         .child(item_linha(t("Bateria"), self.logi_battery_text())),
                 );
             }
+            Device::Sony => {
+                let nome = self
+                    .sony
+                    .modelo
+                    .map(|m| m.nome().to_string())
+                    .unwrap_or_else(|| t("Controle Sony").into());
+                tela = tela.child(
+                    cartao()
+                        .p(px(18.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(titulo_cartao(nome))
+                        .child(texto(
+                            t("Suporte catalogado, não testado em aparelho real. Leitura, teste ao vivo, lightbar e gatilho adaptativo sem leitura de volta, ditos na tela do aparelho. Firmware só pelo programa oficial PlayStation Accessories."),
+                            12.5,
+                            SUAVE,
+                        ))
+                        .child(item_linha(
+                            t("Bateria"),
+                            match self.sony.bateria {
+                                Some(b) => format!("{b}%"),
+                                None => t("sem leitura").into(),
+                            },
+                        )),
+                );
+            }
             Device::Headset | Device::Webcam | Device::Microfone | Device::Powerplay => {
                 let familia = match self.device {
                     Device::Headset => Familia::Headset,
@@ -5963,20 +6241,49 @@ impl Perin {
             }
         }
 
-        // Bandeja: um interruptor por aparelho, com atalhos para
-        // todas e nenhuma. Compacto, sem vão embaixo.
+        // Bandeja: um interruptor por aparelho conectado de
+        // verdade, com nome real, nunca marca nem genérico.
+        // Pedido dele em 2026-12-29 com captura dos Ajustes
+        // mostrando Controle, Logitech e Headset sem ligação.
+        // Catalogado ausente some, igual ao menu lateral.
         let escolhidos = self.settings.tray_devices();
         let mut bandeja_linhas = div().flex().flex_col().gap(px(2.0)).w_full();
-        for (indice, (valor, rotulo, sub)) in [
-            ("mouse", "Mouse", "Darmoshark M3"),
-            ("keyboard", "Teclado", "Attack Shark K86"),
-            ("controller", "Controle", "8BitDo Pro 3"),
-            ("logitech", "Logitech", "HID++ catalogado"),
-            ("headset", "Headset", "headset USB catalogado"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let mut bandeja_aparelhos: Vec<(&str, String, String)> = Vec::new();
+        if self.device_connected(Device::Mouse) {
+            bandeja_aparelhos.push(("mouse", t("Mouse").into(), "Darmoshark M3".into()));
+        }
+        if self.device_connected(Device::Keyboard) {
+            bandeja_aparelhos.push(("keyboard", t("Teclado").into(), "Attack Shark K86".into()));
+        }
+        if self.device_connected(Device::Controller) {
+            bandeja_aparelhos.push(("controller", t("Controle").into(), "8BitDo Pro 3".into()));
+        }
+        if self.device_connected(Device::Logitech) {
+            bandeja_aparelhos.push((
+                "logitech",
+                self.logi.display_name().to_string(),
+                t("HID++ catalogado").into(),
+            ));
+        }
+        if self.device_connected(Device::Headset) {
+            if let Some(a) = self.s1.da_familia(Familia::Headset) {
+                bandeja_aparelhos.push((
+                    "headset",
+                    a.nome.clone(),
+                    t("headset USB catalogado").into(),
+                ));
+            }
+        }
+        if self.device_connected(Device::Sony) {
+            if let Some(modelo) = self.sony.modelo {
+                bandeja_aparelhos.push((
+                    "sony",
+                    modelo.nome().to_string(),
+                    t("controle Sony catalogado").into(),
+                ));
+            }
+        }
+        for (indice, (valor, rotulo, sub)) in bandeja_aparelhos.into_iter().enumerate() {
             let ligado = escolhidos.iter().any(|d| d == valor);
             bandeja_linhas = bandeja_linhas.child(
                 div()
@@ -5992,8 +6299,8 @@ impl Perin {
                             .min_w(px(0.0))
                             .flex()
                             .flex_col()
-                            .child(texto_forte(t(rotulo), 13.5, TEXTO))
-                            .child(texto(t(sub), 11.5, SUAVE)),
+                            .child(texto_forte(rotulo, 13.5, TEXTO))
+                            .child(texto(sub, 11.5, SUAVE)),
                     )
                     .child(
                         interruptor(ligado)
@@ -6018,23 +6325,30 @@ impl Perin {
                     ),
             );
         }
+        let bandeja_todos: Vec<String> = [
+            (Device::Mouse, "mouse"),
+            (Device::Keyboard, "keyboard"),
+            (Device::Controller, "controller"),
+            (Device::Logitech, "logitech"),
+            (Device::Headset, "headset"),
+            (Device::Sony, "sony"),
+        ]
+        .into_iter()
+        .filter(|(d, _)| self.device_connected(*d))
+        .map(|(_, v)| v.to_string())
+        .collect();
         let mut bandeja_atalhos = linha_chips();
         for (indice, (rotulo, todos)) in [("Todas", true), ("Nenhuma", false)]
             .into_iter()
             .enumerate()
         {
+            let bandeja_todos = bandeja_todos.clone();
             bandeja_atalhos = bandeja_atalhos.child(
                 chip(t(rotulo), false)
                     .id(("bandeja-atalho", indice))
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.settings.tray_devices = Some(if todos {
-                            vec![
-                                "mouse".into(),
-                                "keyboard".into(),
-                                "controller".into(),
-                                "logitech".into(),
-                                "headset".into(),
-                            ]
+                            bandeja_todos.clone()
                         } else {
                             Vec::new()
                         });
@@ -6192,9 +6506,26 @@ impl Perin {
                     cx,
                     t("Iniciar minimizado com o Windows"),
                     t("direto na bandeja, sem abrir janela"),
-                    self.settings.start_with_windows,
+                    self.autostart_real
+                        .unwrap_or(self.settings.start_with_windows),
                     "op-iniciar",
                     |app, v| {
+                        if instalado_pela_loja() {
+                            // Loja: a tarefa PerinStartup manda,
+                            // lida e alterada fora da interface.
+                            // O interruptor só muda quando o
+                            // estado real voltar.
+                            if app.autostart_rx.is_none() {
+                                app.autostart_status =
+                                    t("consultando a tarefa de inicialização da loja…").into();
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                app.autostart_rx = Some(rx);
+                                std::thread::spawn(move || {
+                                    let _ = tx.send(definir_startup_task(v));
+                                });
+                            }
+                            return;
+                        }
                         // Registro primeiro, config depois: se o
                         // registro falhar, o interruptor não muda
                         // e config e Windows nunca divergem em
@@ -6211,6 +6542,7 @@ impl Perin {
                                     let _ = set_start_with_windows(anterior);
                                     app.notice = notice;
                                 } else {
+                                    app.autostart_real = Some(v);
                                     app.autostart_status = status;
                                     app.notice = Some((None, true,
                                         if v {
@@ -6323,16 +6655,23 @@ impl Perin {
                         .gap(px(8.0))
                         .child(texto_forte(t("Atualização"), 15.0, TEXTO))
                         .child(texto(self.update_status.clone(), 12.5, SUAVE))
+                        .children(self.update_progresso.map(|percentual| {
+                            barra_rel(percentual as f32 / 100.0, 7.0)
+                        }))
                         .child(
                             div().flex().flex_wrap().gap(px(8.0)).child(
                                 botao(t("Verificar"), false).id("atualizar").on_click(
                                     cx.listener(|app, _, _, cx| {
                                         if app.update_rx.is_none() {
                                             app.update_status = t("verificando…").into();
+                                            app.update_progresso = None;
                                             let (tx, rx) = std::sync::mpsc::channel();
                                             app.update_rx = Some(rx);
+                                            // Na bandeja, a atualização
+                                            // relança minimizada.
+                                            let minimizado = !visibilidade_desejada();
                                             std::thread::spawn(move || {
-                                                let _ = tx.send(update_flow());
+                                                update_flow(tx, minimizado);
                                             });
                                         }
                                         cx.notify();
@@ -6357,15 +6696,18 @@ impl Perin {
                                     cx.listener(|app, _, _, cx| {
                                         if let Ok(mut clip) = arboard::Clipboard::new() {
                                             let _ = clip.set_text(format!(
-                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n\n{}\n\n{}\n\n{}\n\n{}",
+                                                "mouse: conexao {:?}, cabo {}, receptor {}\n{}\n\nteclado: transporte {:?}\n{}\n{}\n\n{}\n\n{}\n\nsony: {}\n\n{}\n\n{}\n\n{}",
                                                 app.mouse.connection,
                                                 app.mouse.cable_present,
                                                 app.mouse.receiver_present,
                                                 app.mouse.diagnostic,
                                                 app.kb.transport,
                                                 app.kb.diagnostic,
+                                                app.kb_maquina.diagnostico(k86::agora_ms()),
                                                 app.ctrl.diagnostic,
                                                 app.logi.diagnostic,
+                                                app.sony.diagnostic,
+                                                sonda::diagnostico(),
                                                 diagnostico_autostart(
                                                     app.settings.start_with_windows
                                                 ),
@@ -7919,6 +8261,488 @@ impl Perin {
         tela.child(botoes)
     }
 
+    /// Desenho fiel por modelo Sony, 320x220 como na prévia da
+    /// semana 2: DualSense branco e preto com lightbar lateral,
+    /// Edge preto com Fn e pás, DualShock 4 com lightbar
+    /// superior e furos de alto-falante. Sem copiar arte oficial.
+    fn desenho_sony(&self, modelo: sony::Modelo) -> gpui::Div {
+        let peca = |x: f32, y: f32, w: f32, h: f32, raio: f32, cor: u32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(w))
+                .h(px(h))
+                .rounded(px(raio))
+                .bg(rgb(cor))
+                .border_1()
+                .border_color(rgb(0x3a4f68))
+        };
+        let circulo = |x: f32, y: f32, d: f32, cor: u32| {
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(d))
+                .h(px(d))
+                .rounded_full()
+                .bg(rgb(cor))
+                .border_1()
+                .border_color(rgb(0x3a4f68))
+        };
+        let lightbar_cor = self
+            .sony
+            .lightbar
+            .map(|[r, g, b]| cor_rgb((r, g, b)))
+            .unwrap_or(0x4da3ff);
+        let corpo = match modelo {
+            sony::Modelo::DualSense => 0xe8ecf4,
+            sony::Modelo::DualSenseEdge => 0x14181f,
+            _ => 0x1d2531,
+        };
+        let mut desenho = div()
+            .relative()
+            .w(px(320.0))
+            .h(px(220.0))
+            .flex_shrink_0()
+            // Corpo e empunhaduras.
+            .child(peca(28.0, 52.0, 264.0, 96.0, 42.0, corpo))
+            .child(peca(34.0, 118.0, 62.0, 76.0, 26.0, corpo))
+            .child(peca(224.0, 118.0, 62.0, 76.0, 26.0, corpo))
+            // Centro preto e touchpad.
+            .child(peca(98.0, 58.0, 124.0, 92.0, 18.0, 0x14181f))
+            .child(peca(118.0, 66.0, 84.0, 36.0, 8.0, 0x1d2531))
+            // Analógicos simétricos.
+            .child(circulo(109.0, 123.0, 34.0, 0x1d2531))
+            .child(circulo(177.0, 123.0, 34.0, 0x1d2531))
+            // Direcional em cruz.
+            .child(peca(72.0, 82.0, 12.0, 34.0, 3.0, 0x24344a))
+            .child(peca(61.0, 93.0, 34.0, 12.0, 3.0, 0x24344a))
+            // Botões de face com as cores dos símbolos.
+            .child(circulo(243.0, 75.0, 18.0, 0x0b1524))
+            .child(circulo(261.0, 93.0, 18.0, 0x0b1524))
+            .child(circulo(243.0, 111.0, 18.0, 0x0b1524))
+            .child(circulo(225.0, 93.0, 18.0, 0x0b1524))
+            .child(circulo(249.0, 81.0, 6.0, 0x35e0b0))
+            .child(circulo(267.0, 99.0, 6.0, 0xff5c5c))
+            .child(circulo(249.0, 117.0, 6.0, 0x4da3ff))
+            .child(circulo(231.0, 99.0, 6.0, 0xf472b6))
+            // Botão PS.
+            .child(circulo(153.0, 118.0, 14.0, 0x24344a));
+        if modelo.dualsense() {
+            // Lightbar lateral dos dois lados do touchpad.
+            desenho = desenho
+                .child(peca(112.0, 62.0, 4.0, 44.0, 2.0, lightbar_cor))
+                .child(peca(204.0, 62.0, 4.0, 44.0, 2.0, lightbar_cor));
+        } else {
+            // Lightbar superior do DualShock 4 e furos de
+            // alto-falante abaixo do botão PS.
+            desenho = desenho.child(peca(122.0, 40.0, 76.0, 7.0, 3.0, lightbar_cor));
+            for x in [146.0, 154.0, 162.0, 170.0] {
+                desenho = desenho.child(circulo(x, 138.0, 4.0, 0x3a4f68));
+            }
+        }
+        if modelo.edge() {
+            // Fn e pás traseiras do Edge.
+            desenho = desenho
+                .child(peca(104.0, 164.0, 26.0, 10.0, 5.0, 0x24344a))
+                .child(peca(190.0, 164.0, 26.0, 10.0, 5.0, 0x24344a))
+                .child(
+                    texto("Fn", 9.0, SUAVE)
+                        .absolute()
+                        .left(px(110.0))
+                        .top(px(150.0)),
+                )
+                .child(
+                    texto("Fn", 9.0, SUAVE)
+                        .absolute()
+                        .left(px(196.0))
+                        .top(px(150.0)),
+                );
+        }
+        desenho
+    }
+
+    /// Tela Sony idêntica à prévia da semana 2 gerada nesta
+    /// rodada, ainda aguardando aprovação: nota catalogado,
+    /// palco com desenho fiel, painel do aparelho, bateria e
+    /// previsão, teste ao vivo, controles sem leitura de volta
+    /// e firmware oficial. A aprovação da prévia pelo usuário
+    /// ainda é o passo que falta antes de ele testar.
+    fn tela_sony(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut tela = div().flex().flex_col().gap(px(12.0)).w_full();
+        tela = tela.child(nota(t(
+            "Catalogado, não testado: nenhum controle Sony passou por aparelho real nesta rodada. Lightbar e gatilho adaptativo alteram o estado do controle sem leitura de volta e o Perin não restaura o anterior. Firmware sempre pelo programa oficial PlayStation Accessories.",
+        )));
+        let Some(modelo) = self.sony.modelo.filter(|_| self.sony.connected) else {
+            tela = tela.child(
+                cartao()
+                    .p(px(18.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(titulo_cartao(t("Nenhum aparelho encontrado")))
+                    .child(texto(
+                        t("Conecte o DualSense, o Edge ou o DualShock 4 por USB ou Bluetooth e leia de novo. Sem aparelho conectado, ele some do menu."),
+                        12.5,
+                        SUAVE,
+                    ))
+                    .child(
+                        div().flex().flex_wrap().gap(px(8.0)).child(
+                            botao(t("Ler de novo"), true)
+                                .id("sony-ler-vazio")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    let _ = app.sony_cmd_tx.send(sony::Command::Refresh);
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+            );
+            return tela;
+        };
+
+        let transporte = match self.sony.transporte {
+            sony::Transporte::Usb => t("USB"),
+            sony::Transporte::Bluetooth => t("Bluetooth"),
+            sony::Transporte::Nenhum => t("sem ligação"),
+        };
+        let bateria_texto = match (self.sony.bateria, self.sony.bateria_estado) {
+            (Some(b), _) if self.sony.carregando => tf("{}% · carregando", &[&b.to_string()]),
+            (Some(b), sony::BateriaEstado::Completa) => {
+                tf("{}% · carga completa", &[&b.to_string()])
+            }
+            (Some(b), _) => format!("{b}%"),
+            (None, sony::BateriaEstado::Erro) => {
+                t("erro de bateria dito pelo aparelho, sem percentual").into()
+            }
+            (None, _) => t("sem leitura de bateria ainda").into(),
+        };
+        let palco = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .child(self.desenho_sony(modelo))
+            .child(texto_forte(modelo.nome(), 16.0, TEXTO))
+            .child(texto(
+                tf(
+                    "Catalogado, não testado · {} · bateria do controle",
+                    &[transporte],
+                ),
+                12.0,
+                SUAVE,
+            ))
+            .child(barra_rel(
+                self.sony.bateria.unwrap_or(0) as f32 / 100.0,
+                7.0,
+            ))
+            .child(texto(bateria_texto.clone(), 12.5, SUAVE));
+        let mut painel = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(titulo_cartao(t("Aparelho")))
+            .child(item_linha(t("Modelo"), modelo.nome()))
+            .child(item_linha(t("Conexão"), transporte))
+            .child(item_linha(t("Bateria"), bateria_texto));
+        if !self.sony.produto.is_empty() {
+            painel = painel.child(item_linha(
+                t("Produto declarado"),
+                self.sony.produto.clone(),
+            ));
+        }
+        if self.sony.outros_enumerados > 0 {
+            painel = painel.child(item_linha(
+                t("Outros enumerados"),
+                self.sony.outros_enumerados.to_string(),
+            ));
+        }
+        tela = tela.child(grade2(palco, painel));
+
+        // Bateria e previsão aprendida do histórico próprio.
+        let mut cartao_bateria = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(titulo_cartao(t("Bateria e previsão")));
+        cartao_bateria = match self.sony.bateria {
+            Some(b) => cartao_bateria
+                .child(item_linha(t("Agora"), format!("{b}%")))
+                .child(item_linha(t("Previsão"), self.sony_forecast(b))),
+            None => cartao_bateria.child(texto(
+                t("Sem percentual lido ainda: previsão só com leitura real, nunca fator fixo fingindo leitura."),
+                12.5,
+                SUAVE,
+            )),
+        };
+        tela = tela.child(cartao_bateria);
+
+        // Teste ao vivo: botões acendendo, analógicos, gatilhos,
+        // touchpad e sensores, igual à prévia.
+        let pad = self.sony.pad.unwrap_or_default();
+        let mut botoes = linha_chips();
+        let lista_botoes: [(u32, &'static str); 18] = [
+            (sony::BTN_TRIANGULO, "Triângulo"),
+            (sony::BTN_CIRCULO, "Círculo"),
+            (sony::BTN_CRUZ, "Cruz"),
+            (sony::BTN_QUADRADO, "Quadrado"),
+            (sony::BTN_L1, "L1"),
+            (sony::BTN_R1, "R1"),
+            (sony::BTN_L2, "L2"),
+            (sony::BTN_R2, "R2"),
+            (
+                sony::BTN_CRIAR,
+                if modelo.dualsense() { "Criar" } else { "Share" },
+            ),
+            (sony::BTN_OPCOES, "Opções"),
+            (sony::BTN_L3, "L3"),
+            (sony::BTN_R3, "R3"),
+            (sony::BTN_PS, "PS"),
+            (sony::BTN_TOUCHPAD, "Touchpad"),
+            (sony::BTN_MUDO, "Mudo"),
+            (sony::BTN_FN_ESQ, "Fn esquerdo"),
+            (sony::BTN_FN_DIR, "Fn direito"),
+            (sony::BTN_PA_ESQ, "Pá esquerda"),
+        ];
+        for (indice, (bit, nome)) in lista_botoes.iter().enumerate() {
+            if !modelo.dualsense() && *bit == sony::BTN_MUDO {
+                continue;
+            }
+            if !modelo.edge()
+                && matches!(*bit, sony::BTN_FN_ESQ | sony::BTN_FN_DIR | sony::BTN_PA_ESQ)
+            {
+                continue;
+            }
+            botoes = botoes.child(chip(t(nome), pad.pressionado(*bit)).id(("sony-botao", indice)));
+        }
+        if modelo.edge() {
+            botoes = botoes.child(
+                chip(t("Pá direita"), pad.pressionado(sony::BTN_PA_DIR)).id("sony-botao-pa-dir"),
+            );
+        }
+        let direcional = match pad.chapeu {
+            0 => "↑",
+            1 => "↗",
+            2 => "→",
+            3 => "↘",
+            4 => "↓",
+            5 => "↙",
+            6 => "←",
+            7 => "↖",
+            _ => "·",
+        };
+        let toque_texto = if pad.toque0.ativo {
+            tf(
+                "toque em {} por {}",
+                &[&pad.toque0.x.to_string(), &pad.toque0.y.to_string()],
+            )
+        } else {
+            t("sem toque").into()
+        };
+        tela = tela.child(
+            cartao()
+                .p(px(17.0))
+                .flex()
+                .flex_col()
+                .gap(px(9.0))
+                .child(titulo_cartao(t("Teste ao vivo")))
+                .child(botoes)
+                .child(item_linha(t("Direcional"), direcional.to_string()))
+                .child(item_linha(
+                    t("Analógicos"),
+                    format!("E {} {} · D {} {}", pad.lx, pad.ly, pad.rx, pad.ry),
+                ))
+                .child(item_linha(
+                    t("Gatilhos"),
+                    format!("L2 {} · R2 {}", pad.l2, pad.r2),
+                ))
+                .child(item_linha("Touchpad", toque_texto))
+                .child(item_linha(
+                    t("Giroscópio"),
+                    format!(
+                        "{} {} {}",
+                        pad.giroscopio[0], pad.giroscopio[1], pad.giroscopio[2]
+                    ),
+                ))
+                .child(item_linha(
+                    t("Acelerômetro"),
+                    format!(
+                        "{} {} {}",
+                        pad.acelerometro[0], pad.acelerometro[1], pad.acelerometro[2]
+                    ),
+                )),
+        );
+
+        // Controles sem leitura de volta, ditos na tela.
+        let mut controles = cartao()
+            .p(px(17.0))
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(titulo_cartao(t("Controles do aparelho")))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .child(
+                        botao(t("Testar vibração"), true)
+                            .id("sony-vibrar")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let _ = app.sony_cmd_tx.send(sony::Command::RumbleStart);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        botao(t("Parar"), false)
+                            .id("sony-parar")
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                let _ = app.sony_cmd_tx.send(sony::Command::RumbleStop);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(texto(
+                t("Vibração curta de teste, com parada automática garantida na própria thread, mesmo fechando a tela."),
+                12.0,
+                SUAVE,
+            ))
+            .child(item_linha(t("Lightbar"), t("cores e apagar")));
+        let mut cores = linha_chips();
+        for (indice, (nome, cor)) in [
+            ("Azul", [0u8, 80, 255]),
+            ("Verde", [0, 220, 120]),
+            ("Vermelho", [255, 40, 40]),
+            ("Roxo", [160, 60, 255]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            cores = cores.child(
+                chip(t(nome), self.sony.lightbar == Some(cor))
+                    .id(("sony-cor", indice))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        let _ = app.sony_cmd_tx.send(sony::Command::Lightbar(Some(cor)));
+                        cx.notify();
+                    })),
+            );
+        }
+        cores = cores.child(
+            chip(t("Apagar"), self.sony.lightbar.is_none())
+                .id("sony-cor-apagar")
+                .on_click(cx.listener(|app, _, _, cx| {
+                    let _ = app.sony_cmd_tx.send(sony::Command::Lightbar(None));
+                    cx.notify();
+                })),
+        );
+        controles = controles.child(cores);
+        if modelo.dualsense() {
+            let mut gatilhos = linha_chips();
+            for (indice, (nome, efeito)) in [
+                (
+                    "Resistência",
+                    sony::EfeitoGatilho::Resistencia {
+                        posicao: 2,
+                        forca: 6,
+                    },
+                ),
+                (
+                    "Arma",
+                    sony::EfeitoGatilho::Arma {
+                        inicio: 3,
+                        fim: 7,
+                        forca: 8,
+                    },
+                ),
+                (
+                    "Vibração",
+                    sony::EfeitoGatilho::Vibracao {
+                        posicao: 2,
+                        forca: 6,
+                        frequencia: 30,
+                    },
+                ),
+                ("Liberar", sony::EfeitoGatilho::Liberado),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                gatilhos = gatilhos.child(
+                    chip(t(nome), self.sony.gatilho == efeito)
+                        .id(("sony-gatilho", indice))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            let _ = app.sony_cmd_tx.send(sony::Command::Gatilho(efeito));
+                            cx.notify();
+                        })),
+                );
+            }
+            controles = controles
+                .child(item_linha(
+                    t("Gatilhos adaptativos"),
+                    t("só DualSense e Edge"),
+                ))
+                .child(gatilhos);
+        }
+        controles = controles.child(texto(
+            t("Sem leitura de volta: lightbar e gatilho alteram o estado do controle e o Perin não restaura o anterior. Apagar e liberar voltam ao repouso."),
+            12.0,
+            SUAVE,
+        ));
+        tela = tela.child(controles);
+
+        let diagnostico = self.sony.diagnostic.clone();
+        tela.child(
+            cartao()
+                .p(px(17.0))
+                .flex()
+                .flex_col()
+                .gap(px(9.0))
+                .child(titulo_cartao(t("Firmware e diagnóstico")))
+                .child(texto(
+                    t("Firmware só pelo PlayStation Accessories oficial. O Perin nunca grava firmware."),
+                    12.5,
+                    SUAVE,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(8.0))
+                        .child(
+                            botao(t("Ler de novo"), true)
+                                .id("sony-ler")
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    let _ = app.sony_cmd_tx.send(sony::Command::Refresh);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            botao(t("Copiar diagnóstico"), false)
+                                .id("sony-diagnostico")
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    if let Ok(mut clip) = arboard::Clipboard::new() {
+                                        let _ = clip.set_text(diagnostico.clone());
+                                        app.notice = Some((
+                                            Some(Device::Sony),
+                                            true,
+                                            t("Diagnóstico copiado.").into(),
+                                        ));
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            botao(t("Programa oficial"), false)
+                                .id("sony-oficial")
+                                .on_click(|_, _, _| open_url(sony::URL_OFICIAL)),
+                        ),
+                ),
+        )
+    }
+
     fn linha_plana(rotulo: impl Into<String>, valor: impl Into<String>) -> gpui::Div {
         div()
             .w_full()
@@ -8860,12 +9684,14 @@ const REG_BINARY: u32 = 3;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn reg_open(subkey: &str, criar: bool) -> Result<isize, String> {
     reg_open_codigo(subkey, criar)
         .map_err(|resultado| format!("registro {subkey}: erro {resultado}"))
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn reg_open_codigo(subkey: &str, criar: bool) -> Result<isize, i32> {
     reg_open_codigo_raiz(HKEY_CURRENT_USER, subkey, criar)
 }
@@ -8902,7 +9728,13 @@ fn reg_open_codigo_raiz(raiz: isize, subkey: &str, criar: bool) -> Result<isize,
 
 #[cfg(windows)]
 fn reg_set_string(subkey: &str, nome: &str, valor: &str) -> Result<(), String> {
-    let chave = reg_open(subkey, true)?;
+    reg_set_string_raiz(HKEY_CURRENT_USER, subkey, nome, valor)
+}
+
+#[cfg(windows)]
+fn reg_set_string_raiz(raiz: isize, subkey: &str, nome: &str, valor: &str) -> Result<(), String> {
+    let chave = reg_open_codigo_raiz(raiz, subkey, true)
+        .map_err(|resultado| format!("registro {subkey}: erro {resultado}"))?;
     let nome_w = wide(nome);
     let dados = wide(valor);
     let resultado = unsafe {
@@ -8920,7 +9752,7 @@ fn reg_set_string(subkey: &str, nome: &str, valor: &str) -> Result<(), String> {
         return Err(format!("gravar {nome} em {subkey}: erro {resultado}"));
     }
     // Conferência de leitura de volta, sempre.
-    match reg_get_string(subkey, nome) {
+    match reg_get_string_raiz(raiz, subkey, nome) {
         Some(lido) if lido == valor => Ok(()),
         Some(lido) => Err(format!(
             "conferência de {nome} falhou: gravei {valor:?} e li {lido:?}"
@@ -9041,8 +9873,15 @@ fn reg_get_string_raiz(raiz: isize, subkey: &str, nome: &str) -> Option<String> 
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn reg_set_binary(subkey: &str, nome: &str, valor: &[u8]) -> Result<(), String> {
-    let chave = reg_open(subkey, true)?;
+    reg_set_binary_raiz(HKEY_CURRENT_USER, subkey, nome, valor)
+}
+
+#[cfg(windows)]
+fn reg_set_binary_raiz(raiz: isize, subkey: &str, nome: &str, valor: &[u8]) -> Result<(), String> {
+    let chave = reg_open_codigo_raiz(raiz, subkey, true)
+        .map_err(|resultado| format!("registro {subkey}: erro {resultado}"))?;
     let nome_w = wide(nome);
     let resultado = unsafe {
         win::RegSetValueExW(
@@ -9058,7 +9897,7 @@ fn reg_set_binary(subkey: &str, nome: &str, valor: &[u8]) -> Result<(), String> 
     if resultado != 0 {
         return Err(format!("gravar {nome} em {subkey}: erro {resultado}"));
     }
-    match reg_get_raw(subkey, nome)? {
+    match reg_get_raw_raiz(raiz, subkey, nome)? {
         Some((REG_BINARY, lido)) if lido == valor => Ok(()),
         Some((kind, lido)) => Err(format!(
             "conferência de {nome} falhou: tipo {kind}, {} byte(s) lidos",
@@ -9069,8 +9908,14 @@ fn reg_set_binary(subkey: &str, nome: &str, valor: &[u8]) -> Result<(), String> 
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn reg_delete_value(subkey: &str, nome: &str) -> Result<(), String> {
-    let chave = match reg_open_codigo(subkey, false) {
+    reg_delete_value_raiz(HKEY_CURRENT_USER, subkey, nome)
+}
+
+#[cfg(windows)]
+fn reg_delete_value_raiz(raiz: isize, subkey: &str, nome: &str) -> Result<(), String> {
+    let chave = match reg_open_codigo_raiz(raiz, subkey, false) {
         Ok(chave) => chave,
         // Só chave inexistente é estado já limpo. Acesso
         // recusado precisa aparecer, senão o StartupApproved
@@ -9089,7 +9934,7 @@ fn reg_delete_value(subkey: &str, nome: &str) -> Result<(), String> {
         return Err(format!("apagar {nome} em {subkey}: erro {resultado}"));
     }
     // Leitura de volta do apagamento, sempre.
-    match reg_get_raw(subkey, nome)? {
+    match reg_get_raw_raiz(raiz, subkey, nome)? {
         None => Ok(()),
         Some(_) => Err(format!(
             "conferência de {nome} falhou: valor continua em {subkey}"
@@ -9098,9 +9943,15 @@ fn reg_delete_value(subkey: &str, nome: &str) -> Result<(), String> {
 }
 
 #[cfg(windows)]
+#[allow(dead_code)]
 fn reg_list_values(subkey: &str) -> Vec<(String, String)> {
+    reg_list_values_raiz(HKEY_CURRENT_USER, subkey)
+}
+
+#[cfg(windows)]
+fn reg_list_values_raiz(raiz: isize, subkey: &str) -> Vec<(String, String)> {
     let mut valores = Vec::new();
-    let Ok(chave) = reg_open(subkey, false) else {
+    let Ok(chave) = reg_open_codigo_raiz(raiz, subkey, false) else {
         return valores;
     };
     for indice in 0..512u32 {
@@ -9430,8 +10281,8 @@ fn exe_instalado() -> Option<std::path::PathBuf> {
 /// StartupApproved ligado. Sem as duas, o Windows não abre,
 /// mesmo com a opção ligada na tela.
 #[cfg(windows)]
-fn conferir_autostart_ligado(valor: &str) -> Result<(), String> {
-    match reg_get_string(RUN_KEY, "Perin") {
+fn conferir_autostart_ligado(raiz: isize, valor: &str) -> Result<(), String> {
+    match reg_get_string_raiz(raiz, RUN_KEY, "Perin") {
         Some(lido) if lido == valor => {}
         Some(lido) => {
             return Err(format!(
@@ -9442,7 +10293,7 @@ fn conferir_autostart_ligado(valor: &str) -> Result<(), String> {
             return Err("conferência do início com o Windows falhou: Run sem Perin".into());
         }
     }
-    let aprovado = reg_get_raw(STARTUP_APPROVED_RUN_KEY, "Perin")?;
+    let aprovado = reg_get_raw_raiz(raiz, STARTUP_APPROVED_RUN_KEY, "Perin")?;
     let dados = aprovado.as_ref().map(|(_kind, dados)| dados.as_slice());
     if startup_approved_ligado(dados) {
         Ok(())
@@ -9490,8 +10341,10 @@ fn diagnostico_autostart(opcao_ligada: bool) -> String {
             ResolucaoEscopo::Desconhecido => "escopo desconhecido".to_string(),
             ResolucaoEscopo::Duplicado => "instalado nos dois escopos".to_string(),
         };
+        let run_todos = reg_get_string_raiz(HKEY_LOCAL_MACHINE, RUN_KEY, "Perin")
+            .unwrap_or_else(|| "(sem entrada)".into());
         format!(
-            "autostart: opção {}, Run Perin {run:?}, StartupApproved {aprovado}, executável instalado {exe}, executável atual {atual}, origem {origem}, escopo {escopo}",
+            "autostart: opção {}, Run HKCU Perin {run:?}, Run HKLM Perin {run_todos:?}, StartupApproved {aprovado}, executável instalado {exe}, executável atual {atual}, origem {origem}, escopo {escopo}",
             if opcao_ligada { "ligada" } else { "desligada" }
         )
     }
@@ -9502,20 +10355,40 @@ fn diagnostico_autostart(opcao_ligada: bool) -> String {
     }
 }
 
-/// Liga ou desliga o início com o Windows com conferência:
-/// valor Perin na chave Run apontando para o executável
-/// instalado, estado aprovado gravado como ligado, legado
-/// MouseFree e GearFree removido e leitura de volta das duas
-/// chaves antes de dizer que deu certo.
+/// Raiz da fonte única do autostart pelo escopo: usuário
+/// atual grava HKCU, todos os usuários grava HKLM. Escopo
+/// desconhecido ou duplicado cai em HKCU com a duplicidade
+/// limpa na autocura, nunca nas duas fontes.
+#[cfg(windows)]
+fn raiz_autostart() -> isize {
+    match resolver_escopo() {
+        ResolucaoEscopo::Conhecido(EscopoInstalacao::TodosUsuarios) => HKEY_LOCAL_MACHINE,
+        _ => HKEY_CURRENT_USER,
+    }
+}
+
+/// Apaga as entradas nossas de uma raiz, Run e
+/// StartupApproved, com leitura de volta em cada apagamento.
+#[cfg(windows)]
+fn apagar_autostart_raiz(raiz: isize, nomes: &[&str]) -> Result<(), String> {
+    for nome in nomes {
+        reg_delete_value_raiz(raiz, RUN_KEY, nome)?;
+        reg_delete_value_raiz(raiz, STARTUP_APPROVED_RUN_KEY, nome)?;
+    }
+    Ok(())
+}
+
+/// Liga ou desliga o início com o Windows com conferência e
+/// fonte única por escopo, auditoria A: ligar explícito grava
+/// só na fonte do escopo, estado aprovado ligado e leitura de
+/// volta; desligar remove HKCU e HKLM legado, com erro dito se
+/// faltar permissão, nunca sucesso fingido. Na loja quem manda
+/// é a tarefa PerinStartup, pelos botões dos Ajustes.
 fn set_start_with_windows(enabled: bool) -> Result<String, String> {
     #[cfg(windows)]
     {
         if instalado_pela_loja() {
-            // Pacote da loja: início com o Windows é tarefa de
-            // inicialização gerenciada pelo Windows. Gravar a
-            // chave Run apontando para dentro do pacote brigaria
-            // com a loja e duplicaria o início.
-            return Err(t("Instalado pela Microsoft Store: o início com o Windows é gerenciado pelo Windows, em Configurações, Aplicativos, Inicialização. O Perin não grava a chave Run neste modo.").into());
+            return Err(t("Instalado pela Microsoft Store: o início com o Windows é a tarefa PerinStartup, ligada e desligada aqui nos Ajustes e também em Configurações, Aplicativos, Inicialização. O Perin não grava a chave Run neste modo.").into());
         }
         limpar_legado_autostart();
         if enabled {
@@ -9524,38 +10397,69 @@ fn set_start_with_windows(enabled: bool) -> Result<String, String> {
                     .to_string()
             })?;
             let valor = comando_autostart(&exe);
-            reg_set_string(RUN_KEY, "Perin", &valor)?;
-            // Sem isto, desativar no Gerenciador de Tarefas
-            // continuava valendo mesmo ligando a opção no app.
-            // Estado explícito ligado, com leitura de volta,
-            // em vez de só apagar e torcer.
-            reg_set_binary(
+            let raiz = raiz_autostart();
+            reg_set_string_raiz(raiz, RUN_KEY, "Perin", &valor).map_err(|erro| {
+                if raiz == HKEY_LOCAL_MACHINE {
+                    tf(
+                        "Sem permissão para gravar o início com o Windows para todos os usuários: {}. Abra o Perin como administrador uma vez ou reinstale só para o usuário atual.",
+                        &[&erro],
+                    )
+                } else {
+                    erro
+                }
+            })?;
+            // Ligar explícito no app também liga o aprovado:
+            // desativar no Gerenciador de Tarefas não pode
+            // continuar valendo depois de ligar aqui. A
+            // autocura, ao contrário, nunca reativa aprovado
+            // desativado, porque abrir o app não é ligar.
+            reg_set_binary_raiz(
+                raiz,
                 STARTUP_APPROVED_RUN_KEY,
                 "Perin",
                 &startup_approved_blob(true),
             )?;
-            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "GearFree")?;
-            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "MouseFree")?;
-            // Entrada antiga do GearFree sai depois que a do
-            // Perin está gravada e conferida, e erro aqui
-            // aparece: entrada velha viva abre o app antigo no
-            // logon e segura a instância única.
-            reg_delete_value(RUN_KEY, "GearFree")?;
-            reg_delete_value(RUN_KEY, "MouseFree")?;
-            conferir_autostart_ligado(&valor)?;
+            apagar_autostart_raiz(raiz, &["GearFree", "MouseFree"])?;
+            // Fonte única: a outra raiz não guarda entrada
+            // nossa viva. Sem permissão para apagar o legado
+            // de todos os usuários, o erro aparece dito.
+            let outra = if raiz == HKEY_LOCAL_MACHINE {
+                HKEY_CURRENT_USER
+            } else {
+                HKEY_LOCAL_MACHINE
+            };
+            if reg_get_string_raiz(outra, RUN_KEY, "Perin").is_some()
+                || reg_get_string_raiz(outra, RUN_KEY, "GearFree").is_some()
+                || reg_get_string_raiz(outra, RUN_KEY, "MouseFree").is_some()
+            {
+                apagar_autostart_raiz(outra, &["Perin", "GearFree", "MouseFree"]).map_err(
+                    |erro| {
+                        tf(
+                            "Início com o Windows gravado, mas a entrada antiga da outra fonte não saiu sem permissão: {}",
+                            &[&erro],
+                        )
+                    },
+                )?;
+            }
+            conferir_autostart_ligado(raiz, &valor)?;
             registrar_abertura(&format!("autostart ligado e conferido: {valor}"));
             Ok(tf(
                 "Início com o Windows conferido: {}",
                 &[&exe.to_string_lossy()],
             ))
         } else {
-            reg_delete_value(RUN_KEY, "Perin")?;
-            reg_delete_value(RUN_KEY, "GearFree")?;
-            reg_delete_value(RUN_KEY, "MouseFree")?;
-            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "Perin")?;
-            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "GearFree")?;
-            reg_delete_value(STARTUP_APPROVED_RUN_KEY, "MouseFree")?;
-            registrar_abertura("autostart desligado e conferido");
+            // Desligar remove as duas fontes: HKLM legado
+            // continuava abrindo o app no logon mesmo com a
+            // opção desligada. Erro de permissão é dito.
+            apagar_autostart_raiz(HKEY_CURRENT_USER, &["Perin", "GearFree", "MouseFree"])?;
+            apagar_autostart_raiz(HKEY_LOCAL_MACHINE, &["Perin", "GearFree", "MouseFree"])
+                .map_err(|erro| {
+                    tf(
+                        "Desliguei o início com o Windows do usuário atual, mas a entrada de todos os usuários não saiu sem permissão: {}. Abra o Perin como administrador uma vez para remover.",
+                        &[&erro],
+                    )
+                })?;
+            registrar_abertura("autostart desligado nas duas fontes e conferido");
             Ok(t("Início com o Windows desligado e conferido.").into())
         }
     }
@@ -9566,23 +10470,127 @@ fn set_start_with_windows(enabled: bool) -> Result<String, String> {
     }
 }
 
+/// Estado real do autostart fora da loja, para o interruptor
+/// refletir o Windows e não só a escolha salva: entrada Run
+/// na fonte do escopo com aprovado ligado.
+fn autostart_real_registro() -> Option<bool> {
+    #[cfg(windows)]
+    {
+        if instalado_pela_loja() {
+            return None;
+        }
+        let raiz = raiz_autostart();
+        let tem_run = reg_get_string_raiz(raiz, RUN_KEY, "Perin").is_some();
+        let aprovado = reg_get_raw_raiz(raiz, STARTUP_APPROVED_RUN_KEY, "Perin")
+            .ok()
+            .flatten()
+            .map(|(_kind, dados)| startup_approved_ligado(Some(&dados)))
+            .unwrap_or(true);
+        Some(tem_run && aprovado)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Texto do estado da tarefa da loja, com DisabledByUser e
+/// DisabledByPolicy ditos e orientação, nunca sucesso fingido.
+fn texto_estado_startup_task(estado: startup_task::EstadoStartupTask) -> String {
+    use startup_task::EstadoStartupTask;
+    match estado {
+        EstadoStartupTask::Ligada => {
+            t("Tarefa PerinStartup da loja ligada: o Windows abre o Perin minimizado no logon.")
+                .into()
+        }
+        EstadoStartupTask::Desligada => {
+            t("Tarefa PerinStartup da loja desligada.").into()
+        }
+        EstadoStartupTask::DesligadaPeloUsuario => t(
+            "Tarefa PerinStartup desativada por você em Configurações, Aplicativos, Inicialização. Ligue lá ou aqui nos Ajustes para voltar.",
+        )
+        .into(),
+        EstadoStartupTask::DesligadaPorPolitica => t(
+            "Tarefa PerinStartup desativada por política do computador. Só quem administra o PC pode liberar.",
+        )
+        .into(),
+        EstadoStartupTask::LigadaPorPolitica => t(
+            "Tarefa PerinStartup ligada por política do computador. Só quem administra o PC pode desligar.",
+        )
+        .into(),
+    }
+}
+
+/// Lê a tarefa PerinStartup fora da interface, devolvendo o
+/// estado real para o interruptor e o texto para a tela.
+fn ler_startup_task() -> (Result<bool, String>, String) {
+    match startup_task::ler_estado() {
+        Ok(estado) => (Ok(estado.ligada()), texto_estado_startup_task(estado)),
+        Err(erro) => (
+            Err(erro.clone()),
+            tf(
+                "Não consegui ler a tarefa PerinStartup da loja: {}",
+                &[&erro],
+            ),
+        ),
+    }
+}
+
+/// Liga ou desliga a tarefa PerinStartup fora da interface e
+/// relê o estado real depois, para o interruptor refletir o
+/// Windows mesmo quando ele recusa.
+fn definir_startup_task(ligada: bool) -> (Result<bool, String>, String) {
+    match startup_task::definir_ligada(ligada) {
+        Ok(estado) => (Ok(estado.ligada()), texto_estado_startup_task(estado)),
+        Err(erro) => (
+            Err(erro.clone()),
+            tf(
+                "Não consegui alterar a tarefa PerinStartup da loja: {}",
+                &[&erro],
+            ),
+        ),
+    }
+}
+
+/// Decisão pura da segunda abertura, auditoria A: minimizada
+/// com instância existente sai em silêncio sem sinalizar
+/// mostrar; normal com existente sinaliza e espera a janela;
+/// sem existente abre. Demora da existente nunca vira segunda
+/// instância.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AcaoSegundaAbertura {
+    Abrir,
+    SinalizarEEsperar,
+    SairEmSilencio,
+}
+
+fn decisao_segunda_abertura(ja_existe: bool, minimizado: bool) -> AcaoSegundaAbertura {
+    match (ja_existe, minimizado) {
+        (false, _) => AcaoSegundaAbertura::Abrir,
+        (true, true) => AcaoSegundaAbertura::SairEmSilencio,
+        (true, false) => AcaoSegundaAbertura::SinalizarEEsperar,
+    }
+}
+
 /// Remove entradas legadas MouseFree, GearFree e Perin
 /// apontando para Temp ou zip extraído, mantendo só a do
 /// executável instalado. Roda na abertura sempre, porque o
 /// aviso de segurança voltava a cada início do Windows.
 #[cfg(windows)]
 fn limpar_legado_autostart() {
-    for (nome, valor) in reg_list_values(RUN_KEY) {
-        let nosso = matches!(nome.as_str(), "MouseFree" | "GearFree" | "Perin");
-        if nosso && caminho_legado_temporario(&valor) {
-            match reg_delete_value(RUN_KEY, &nome) {
-                Ok(()) => {
-                    registrar_abertura(&format!(
-                        "autostart legado removido: {nome} apontava para {valor}"
-                    ));
-                    let _ = reg_delete_value(STARTUP_APPROVED_RUN_KEY, &nome);
+    for raiz in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        for (nome, valor) in reg_list_values_raiz(raiz, RUN_KEY) {
+            let nosso = matches!(nome.as_str(), "MouseFree" | "GearFree" | "Perin");
+            if nosso && caminho_legado_temporario(&valor) {
+                match reg_delete_value_raiz(raiz, RUN_KEY, &nome) {
+                    Ok(()) => {
+                        registrar_abertura(&format!(
+                            "autostart legado removido: {nome} apontava para {valor}"
+                        ));
+                        let _ = reg_delete_value_raiz(raiz, STARTUP_APPROVED_RUN_KEY, &nome);
+                    }
+                    Err(erro) => registrar_abertura(&format!("legado nao removido: {erro}")),
                 }
-                Err(erro) => registrar_abertura(&format!("legado nao removido: {erro}")),
             }
         }
     }
@@ -9599,21 +10607,12 @@ fn autocura_autostart(
     #[cfg(windows)]
     {
         if instalado_pela_loja() {
-            // Sem autocura e sem limpar legado: a loja cuida da
-            // instalação e o Windows cuida do início. O aviso só
-            // aparece nos Ajustes se a opção estava ligada.
-            return (
-                if settings.start_with_windows {
-                    t("Instalado pela Microsoft Store: o início com o Windows é gerenciado pelo Windows, em Configurações, Aplicativos, Inicialização. O Perin não grava a chave Run neste modo.").into()
-                } else {
-                    String::new()
-                },
-                true,
-            );
+            // Loja: a tarefa PerinStartup é lida fora da
+            // interface na abertura e o interruptor reflete o
+            // estado real. Sem autocura e sem chave Run.
+            return (String::new(), true);
         }
         if config_ilegivel {
-            // Não tocar no Run: a escolha salva é desconhecida,
-            // não desligada.
             return (
                 t("Configuração ilegível: início com o Windows não foi alterado.").into(),
                 false,
@@ -9623,12 +10622,78 @@ fn autocura_autostart(
         if !config_existia && !settings.start_with_windows {
             return (String::new(), true);
         }
-        match set_start_with_windows(settings.start_with_windows) {
-            Ok(status) => (status, true),
-            Err(erro) => {
-                registrar_abertura(&format!("autocura do autostart falhou: {erro}"));
-                (erro, false)
+        if !settings.start_with_windows {
+            // Opção desligada salva: garantir as duas fontes
+            // limpas, sem tocar em aprovado de outro app.
+            return match set_start_with_windows(false) {
+                Ok(status) => (status, true),
+                Err(erro) => {
+                    registrar_abertura(&format!("autocura do autostart falhou: {erro}"));
+                    (erro, false)
+                }
+            };
+        }
+        // Opção ligada salva, mas aprovado desativado pelo
+        // usuário no Gerenciador de Tarefas: abrir o app não é
+        // ligar de novo. A autocura respeita a desativação e
+        // diz na tela, sem reativar em silêncio.
+        let raiz = raiz_autostart();
+        let aprovado = reg_get_raw_raiz(raiz, STARTUP_APPROVED_RUN_KEY, "Perin")
+            .ok()
+            .flatten()
+            .map(|(_kind, dados)| startup_approved_ligado(Some(&dados)))
+            .unwrap_or(true);
+        if !aprovado {
+            registrar_abertura("autocura respeitou StartupApproved desativado pelo usuario");
+            return (
+                t("Início com o Windows desativado por você no Gerenciador de Tarefas. Ligue aqui nos Ajustes para voltar.")
+                    .into(),
+                false,
+            );
+        }
+        // Duplicidade HKCU e HKLM: fica só a fonte do escopo.
+        let outra = if raiz == HKEY_LOCAL_MACHINE {
+            HKEY_CURRENT_USER
+        } else {
+            HKEY_LOCAL_MACHINE
+        };
+        if reg_get_string_raiz(outra, RUN_KEY, "Perin").is_some() {
+            if let Err(erro) = apagar_autostart_raiz(outra, &["Perin"]) {
+                registrar_abertura(&format!("duplicidade de autostart nao limpa: {erro}"));
+                return (
+                    tf(
+                        "Há entrada de início com o Windows nas duas fontes e a antiga não saiu sem permissão: {}",
+                        &[&erro],
+                    ),
+                    false,
+                );
             }
+        }
+        // Reaplica a escolha salva na fonte única, sem mexer
+        // no aprovado já conferido ligado acima.
+        match exe_instalado() {
+            Some(exe) => {
+                let valor = comando_autostart(&exe);
+                match reg_set_string_raiz(raiz, RUN_KEY, "Perin", &valor)
+                    .and_then(|()| conferir_autostart_ligado(raiz, &valor))
+                {
+                    Ok(()) => (
+                        tf(
+                            "Início com o Windows conferido: {}",
+                            &[&exe.to_string_lossy()],
+                        ),
+                        true,
+                    ),
+                    Err(erro) => {
+                        registrar_abertura(&format!("autocura do autostart falhou: {erro}"));
+                        (erro, false)
+                    }
+                }
+            }
+            None => (
+                t("Não achei o executável instalado do Perin para o início com o Windows.").into(),
+                false,
+            ),
         }
     }
     #[cfg(not(windows))]
@@ -9672,7 +10737,7 @@ fn janela_e_do_perin(hwnd: isize) -> bool {
 }
 
 #[cfg(windows)]
-fn instancia_unica() {
+fn instancia_unica(minimizado: bool) {
     unsafe {
         let evento_nome = wide("Perin-mostrar-janela");
         let evento = win::CreateEventW(std::ptr::null(), 0, 0, evento_nome.as_ptr());
@@ -9685,37 +10750,53 @@ fn instancia_unica() {
                 ja_existe = true;
             }
         }
-        if !ja_existe {
-            registrar_abertura("instancia principal");
-            return;
-        }
-        registrar_abertura("segunda abertura, sinalizando a existente");
-        // Só sinaliza: quem mostra é o processo existente, pelo
-        // mostrar_janela completo, com estilo da barra de
-        // tarefas, moldura do DWM, área cliente e visibilidade
-        // desejada. Mostrar direto daqui com SW_RESTORE e
-        // SW_SHOW ressuscitava a janela sem nada disso e a
-        // moldura fantasma voltava junto.
-        for _ in 0..60 {
-            if evento != 0 {
-                win::SetEvent(evento);
+        match decisao_segunda_abertura(ja_existe, minimizado) {
+            AcaoSegundaAbertura::Abrir => {
+                registrar_abertura("instancia principal");
             }
-            for titulo_texto in ["Perin", "GearFree"] {
-                let titulo = wide(titulo_texto);
-                let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
-                if hwnd != 0
-                    && win::IsWindowVisible(hwnd) != 0
-                    && win::IsIconic(hwnd) == 0
-                    && janela_e_do_perin(hwnd)
-                {
-                    win::SetForegroundWindow(hwnd);
-                    registrar_abertura("janela existente visivel, encerrando a segunda");
-                    std::process::exit(0);
+            AcaoSegundaAbertura::SairEmSilencio => {
+                // Segunda abertura minimizada, como a do logon
+                // ou a do relançamento da atualização: sai em
+                // silêncio, sem sinalizar mostrar e sem forçar
+                // primeiro plano. A existente continua na
+                // bandeja do jeito que estava.
+                registrar_abertura("segunda abertura minimizada, saindo em silencio sem sinalizar");
+                std::process::exit(0);
+            }
+            AcaoSegundaAbertura::SinalizarEEsperar => {
+                registrar_abertura("segunda abertura, sinalizando a existente");
+                // Só sinaliza: quem mostra é o processo
+                // existente, pelo mostrar_janela completo.
+                // Espera longa repetindo o sinal, porque a
+                // existente pode estar ocupada ou ainda
+                // abrindo, e demora nunca vira segunda
+                // instância: no fim do prazo esta sai mesmo
+                // assim, sem abrir janela própria.
+                for _ in 0..1200 {
+                    if evento != 0 {
+                        win::SetEvent(evento);
+                    }
+                    for titulo_texto in ["Perin", "GearFree"] {
+                        let titulo = wide(titulo_texto);
+                        let hwnd = win::FindWindowW(std::ptr::null(), titulo.as_ptr());
+                        if hwnd != 0
+                            && win::IsWindowVisible(hwnd) != 0
+                            && win::IsIconic(hwnd) == 0
+                            && janela_e_do_perin(hwnd)
+                        {
+                            win::SetForegroundWindow(hwnd);
+                            registrar_abertura("janela existente visivel, encerrando a segunda");
+                            std::process::exit(0);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
                 }
+                registrar_abertura(
+                    "janela existente nao apareceu no prazo, encerrando a segunda sem abrir outra",
+                );
+                std::process::exit(0);
             }
-            std::thread::sleep(Duration::from_millis(50));
         }
-        registrar_abertura("janela existente nao apareceu, abrindo esta");
     }
 }
 
@@ -10184,7 +11265,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
         kind: logitech::Kind::Unknown,
         battery: kb_bateria,
         charging: app.kb_charging(),
-        connected: app.kb.connected || app.kb_battery_online || app.kb_no_cabo(),
+        connected: app.kb.connected || app.kb_maquina.receptor_online() || app.kb_no_cabo(),
         tooltip: match kb_bateria {
             Some(b) => {
                 let previsao = app.kb_forecast(b);
@@ -10192,21 +11273,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
                     Some((_, hora)) => tf(" · última leitura às {}", &[&hora_local(hora)]),
                     None => String::new(),
                 };
-                let transporte =
-                    if app.kb_charging() && app.kb.transport == Some(k86::Transport::Receiver) {
-                        t("receptor 2,4 GHz, carregando pelo cabo")
-                    } else if app.kb_charging() {
-                        t("cabo USB, carregando")
-                    } else if app.kb_no_cabo() && b == 100 {
-                        t("cabo USB, carga completa")
-                    } else {
-                        match app.kb.transport {
-                            Some(k86::Transport::Receiver) => t("receptor 2,4 GHz"),
-                            Some(k86::Transport::Cable) => t("cabo USB"),
-                            None if app.kb_battery_online => t("receptor 2,4 GHz"),
-                            None => t("sem ligação"),
-                        }
-                    };
+                let transporte = app.kb_rotulo();
                 tf(
                     "Perin · Attack Shark K86 · {} · {}% · {}{}",
                     &[transporte, &b.to_string(), &previsao, &hora],
@@ -10219,7 +11286,7 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
             None if app.kb_no_cabo() => {
                 t("Perin · Attack Shark K86 · no cabo USB · sem leitura de bateria ainda").into()
             }
-            None if app.kb_battery_receiver && !app.kb_battery_online => {
+            None if app.kb_maquina.receptor_presente() && !app.kb_maquina.receptor_online() => {
                 t("Perin · Attack Shark K86 · dormindo ou desligado").into()
             }
             None if app.kb.connected => {
@@ -10348,6 +11415,35 @@ fn tray_infos(app: &Perin) -> Vec<TrayInfo> {
             });
         }
     }
+    // Controle Sony da semana 2: ícone próprio com bateria e
+    // previsão aprendida, só com conectado e escolhido.
+    if escolhidos.iter().any(|d| d == "sony") && app.sony.connected {
+        if let Some(modelo) = app.sony.modelo {
+            infos.push(TrayInfo {
+                app: false,
+                device: Device::Sony,
+                kind: logitech::Kind::Unknown,
+                battery: app.sony.bateria,
+                charging: app.sony.carregando,
+                connected: true,
+                tooltip: match app.sony.bateria {
+                    Some(b) => tf(
+                        "Perin · {} · {} · {}% · {}",
+                        &[
+                            modelo.nome(),
+                            match app.sony.transporte {
+                                sony::Transporte::Bluetooth => t("Bluetooth"),
+                                _ => t("USB"),
+                            },
+                            &b.to_string(),
+                            &app.sony_forecast(b),
+                        ],
+                    ),
+                    None => tf("Perin · {} · sem leitura de bateria", &[modelo.nome()]),
+                },
+            });
+        }
+    }
     infos
 }
 
@@ -10395,66 +11491,78 @@ fn atualizar_bandeja(app: &mut Perin) -> usize {
         }));
     });
 
-    // Assinatura barata do que a bandeja mostra: sem mudança
-    // e sem tentativa vencida, não remonta tooltips nem
-    // previsões. O minuto entra porque previsão e hora da
-    // última leitura mudam com o tempo.
-    let assinatura = format!(
-        "{:?}|{:?}|{}|{:?}|{}|{:?}|{}|{:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|{:?}|{}|{}|{}|{}",
-        i18n::lang(),
-        app.settings.tray_devices(),
-        app.settings.battery_forecast_enabled,
-        app.mouse_battery_display(),
-        app.charging(),
-        app.mouse.connection,
-        app.mouse_battery_stale,
-        app.mouse_battery_known,
-        app.kb_battery_display(),
-        app.kb.transport,
-        app.kb_charging(),
-        app.kb.connected,
-        app.kb_battery_online,
-        app.kb_battery_known,
-        app.ctrl.battery,
-        app.ctrl.charging,
-        app.ctrl.connected,
-        app.ctrl.transport,
-        app.ctrl.coarse_battery,
-        app.settings.controller_use_dock,
-        app.logi.kind,
-        app.logi.battery_percent(),
-        app.logi.charging(),
-        app.logi.connected,
-        app.logi.display_name(),
-        app.logi_transport_label(),
-        app.battery_history.len(),
-        app.battery_history.last(),
-        app.kb_battery_history.len(),
-        app.kb_battery_history.last(),
-        app.ctrl_battery_history.len(),
-        app.logi_battery_history.len(),
-        app.kb_battery_receiver,
-        app.kb_no_cabo(),
-    );
-    let assinatura = format!(
-        "{assinatura}|{:?}|{:?}|{}",
-        app.s1
-            .aparelhos
-            .iter()
-            .map(|a| (a.familia, a.vid, a.pid, a.bateria))
-            .collect::<Vec<_>>(),
-        app.headset_battery(),
-        app.s1_battery_history.len(),
-    );
-    let assinatura = format!("{assinatura}|{}", now_secs() / 60);
+    // Assinatura por hash do que a bandeja mostra, campo a
+    // campo, sem montar textos nem lista a cada 400 ms,
+    // otimização 3 da auditoria. Sem mudança e sem tentativa
+    // vencida, não remonta tooltips nem previsões. O minuto
+    // entra porque previsão e hora da última leitura mudam com
+    // o tempo.
+    let assinatura = {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        format!("{:?}", i18n::lang()).hash(&mut h);
+        app.settings.tray_devices.hash(&mut h);
+        app.settings.battery_forecast_enabled.hash(&mut h);
+        app.mouse_battery_display().hash(&mut h);
+        app.charging().hash(&mut h);
+        format!("{:?}", app.mouse.connection).hash(&mut h);
+        app.mouse_battery_stale.hash(&mut h);
+        app.mouse_battery_known.hash(&mut h);
+        app.kb_battery_display().hash(&mut h);
+        format!("{:?}", app.kb.transport).hash(&mut h);
+        app.kb_charging().hash(&mut h);
+        app.kb.connected.hash(&mut h);
+        app.kb_maquina.receptor_online().hash(&mut h);
+        app.kb_maquina.receptor_presente().hash(&mut h);
+        app.kb_rotulo().hash(&mut h);
+        app.kb_battery_known.hash(&mut h);
+        app.ctrl.battery.hash(&mut h);
+        app.ctrl.charging.hash(&mut h);
+        app.ctrl.connected.hash(&mut h);
+        format!("{:?}", app.ctrl.transport).hash(&mut h);
+        format!("{:?}", app.ctrl.coarse_battery).hash(&mut h);
+        app.settings.controller_use_dock.hash(&mut h);
+        format!("{:?}", app.logi.kind).hash(&mut h);
+        app.logi.battery_percent().hash(&mut h);
+        app.logi.charging().hash(&mut h);
+        app.logi.connected.hash(&mut h);
+        app.logi.display_name().hash(&mut h);
+        app.logi_transport_label().hash(&mut h);
+        for historico in [
+            &app.battery_history,
+            &app.kb_battery_history,
+            &app.ctrl_battery_history,
+            &app.logi_battery_history,
+            &app.s1_battery_history,
+            &app.sony_battery_history,
+        ] {
+            historico.len().hash(&mut h);
+            historico.last().hash(&mut h);
+        }
+        for a in &app.s1.aparelhos {
+            format!("{:?}", a.familia).hash(&mut h);
+            a.vid.hash(&mut h);
+            a.pid.hash(&mut h);
+            a.bateria.hash(&mut h);
+        }
+        app.headset_battery().hash(&mut h);
+        app.sony.connected.hash(&mut h);
+        format!("{:?}", app.sony.modelo).hash(&mut h);
+        format!("{:?}", app.sony.transporte).hash(&mut h);
+        app.sony.bateria.hash(&mut h);
+        app.sony.carregando.hash(&mut h);
+        (now_secs() / 60).hash(&mut h);
+        h.finish()
+    };
     let tentativa_vencida = app
         .tray_slots
         .iter()
         .any(|slot| Instant::now() >= slot.proxima_tentativa);
-    if assinatura == app.tray_assinatura && !app.tray_slots.is_empty() && !tentativa_vencida {
+    if app.tray_assinatura == Some(assinatura) && !app.tray_slots.is_empty() && !tentativa_vencida {
         return app.tray_criados;
     }
-    app.tray_assinatura = assinatura;
+    app.tray_assinatura = Some(assinatura);
     let infos = tray_infos(app);
     // Remove ícones de aparelhos que saíram da escolha ou
     // desconectaram na opção todas.
@@ -10934,9 +12042,11 @@ fn tray_battery_rgba(
                 (Device::Webcam, _) | (Device::Microfone, _) | (Device::Powerplay, _) => {
                     dist_retangulo(u, v, 0.5, 0.385, 0.24, 0.17, 0.06)
                 }
-                (Device::Controller, _) => dist_retangulo(u, v, 0.5, 0.36, 0.27, 0.14, 0.07)
-                    .min(dist_segmento(u, v, 0.30, 0.42, 0.205, 0.565) - 0.075)
-                    .min(dist_segmento(u, v, 0.70, 0.42, 0.795, 0.565) - 0.075),
+                (Device::Controller, _) | (Device::Sony, _) => {
+                    dist_retangulo(u, v, 0.5, 0.36, 0.27, 0.14, 0.07)
+                        .min(dist_segmento(u, v, 0.30, 0.42, 0.205, 0.565) - 0.075)
+                        .min(dist_segmento(u, v, 0.70, 0.42, 0.795, 0.565) - 0.075)
+                }
                 _ => dist_elipse(u, v, 0.5, 0.375, 0.145, 0.205).max(v - 0.575),
             };
             px = blend_px(px, branco, cobertura(glifo, ssf));
@@ -10985,12 +12095,18 @@ fn tray_battery_rgba(
                 (Device::Webcam, _) | (Device::Microfone, _) | (Device::Powerplay, _) => {
                     ((u - 0.5).powi(2) + (v - 0.385).powi(2)).sqrt() - 0.07
                 }
-                (Device::Controller, _) => dist_retangulo(u, v, 0.375, 0.375, 0.024, 0.075, 0.012)
-                    .min(dist_retangulo(u, v, 0.375, 0.375, 0.075, 0.024, 0.012))
-                    .min(((u - 0.625).powi(2) + (v - 0.325).powi(2)).sqrt() - 0.034)
-                    .min(((u - 0.69).powi(2) + (v - 0.395).powi(2)).sqrt() - 0.034),
+                (Device::Controller, _) | (Device::Sony, _) => {
+                    dist_retangulo(u, v, 0.375, 0.375, 0.024, 0.075, 0.012)
+                        .min(dist_retangulo(u, v, 0.375, 0.375, 0.075, 0.024, 0.012))
+                        .min(((u - 0.625).powi(2) + (v - 0.325).powi(2)).sqrt() - 0.034)
+                        .min(((u - 0.69).powi(2) + (v - 0.395).powi(2)).sqrt() - 0.034)
+                }
             };
             px = blend_px(px, escuro, cobertura(detalhe, ssf));
+            if device == Device::Sony {
+                let lightbar = dist_retangulo(u, v, 0.5, 0.245, 0.13, 0.018, 0.009);
+                px = blend_px(px, [0x3b, 0x82, 0xf6], cobertura(lightbar, ssf));
+            }
             // Percentual em traço grosso, menor com três dígitos
             // para não encostar no anel.
             let numero = match battery {
@@ -11084,17 +12200,20 @@ fn main() {
         registrar_abertura(&format!("panico: {info}"));
     }));
     registrar_aumid();
-    // Configuração e autocura antes da instância única: segunda
-    // abertura também conserta o autostart, em vez de sinalizar
-    // e sair sem tocar no registro.
+    // --minimized lido antes de tudo e instância única antes de
+    // configuração e autocura, auditoria A: segunda abertura
+    // minimizada sai em silêncio sem sinalizar mostrar e sem
+    // autocura antes; segunda normal sinaliza a existente e
+    // espera, sem abrir outra por demora.
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
+    #[cfg(windows)]
+    instancia_unica(start_minimized);
     let (settings, config_existia, config_ilegivel) = Settings::load();
     #[cfg(windows)]
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(format!("{}:Zone.Identifier", exe.to_string_lossy()));
     }
     let autostart = autocura_autostart(&settings, config_existia, config_ilegivel);
-    #[cfg(windows)]
-    instancia_unica();
     // Sem DirectComposition: com WS_EX_NOREDIRECTIONBITMAP a janela
     // escondida deixava uma moldura transparente enorme com sombra
     // sobre a área de trabalho, igual ao protótipo do Farol. Com a
@@ -11102,7 +12221,6 @@ fn main() {
     // fonte do GPUI vendorizado, platform/windows/platform.rs.
     #[cfg(windows)]
     std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
-    let start_minimized = std::env::args().any(|a| a == "--minimized");
     VISIBILIDADE_DESEJADA.store(!start_minimized, std::sync::atomic::Ordering::SeqCst);
     #[cfg(windows)]
     {
@@ -11229,47 +12347,91 @@ fn main() {
 /// abre o instalador perguntando. Nunca termina só no aviso de
 /// que há versão nova: tamanho conferido, erro com motivo e
 /// tentar de novo pelo mesmo botão.
-fn update_flow() -> String {
+/// Atualização completa fora da interface, auditoria B:
+/// loja abre a página do produto, origem desconhecida e
+/// escopo duplicado não baixam nada, GitHub baixa com
+/// progresso visível, prazo máximo, temporário único,
+/// conferência de tamanho e de hash sha256 quando o asset
+/// publica digest, recusando abrir se divergir. Falha em
+/// qualquer ponto deixa o mesmo botão pronto para tentar de
+/// novo. Na bandeja, o instalador recebe o sinal de
+/// minimizado e relança minimizado.
+fn update_flow(tx: std::sync::mpsc::Sender<AtualizacaoMsg>, minimizado: bool) {
+    let fim = |tx: &std::sync::mpsc::Sender<AtualizacaoMsg>, status: String| {
+        let _ = tx.send(AtualizacaoMsg::Fim(status));
+    };
     match origem_instalacao() {
         OrigemInstalacao::Pacote => {
-            open_url("ms-windows-store://home/");
-            return t("Instalado pela Microsoft Store: a atualização é pela loja, sem baixar instalador do GitHub. Abri a Microsoft Store para você atualizar por lá.").into();
+            open_url(atualizacao::LOJA_PRODUTO_URL);
+            fim(
+                &tx,
+                t("Instalado pela Microsoft Store: a atualização é pela loja, sem baixar instalador do GitHub. Abri a página do Perin na Microsoft Store para você atualizar por lá.")
+                    .into(),
+            );
+            return;
         }
         OrigemInstalacao::Desconhecida(codigo) => {
-            return tf(
-                "Não consegui confirmar se esta instalação é da Microsoft Store (erro {}). Nada foi baixado; tente de novo.",
-                &[&codigo.to_string()],
+            fim(
+                &tx,
+                tf(
+                    "Não consegui confirmar se esta instalação é da Microsoft Store (erro {}). Nada foi baixado; tente de novo.",
+                    &[&codigo.to_string()],
+                ),
             );
+            return;
         }
         OrigemInstalacao::SemPacote => {}
     }
     let escopo = resolver_escopo();
     if escopo == ResolucaoEscopo::Duplicado {
-        return t("Achei o Perin instalado para você e para todos os usuários ao mesmo tempo. Nada foi baixado: desinstale um dos dois para não duplicar a instalação.").into();
+        fim(
+            &tx,
+            t("Achei o Perin instalado para você e para todos os usuários ao mesmo tempo. Nada foi baixado: desinstale um dos dois para não duplicar a instalação.")
+                .into(),
+        );
+        return;
     }
+    // Agente com prazos: conexão e leitura sem pendurar para
+    // sempre, e prazo total do download conferido bloco a
+    // bloco mais abaixo.
+    let agente = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(30))
+        .timeout_write(Duration::from_secs(15))
+        .build();
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let response = ureq::get(&url).set("User-Agent", "Perin").call();
+    let response = agente.get(&url).set("User-Agent", "Perin").call();
     let json: serde_json::Value = match response {
         Ok(r) => match r.into_json() {
             Ok(v) => v,
-            Err(_) => return t("Não consegui ler a resposta do GitHub.").into(),
+            Err(_) => {
+                fim(&tx, t("Não consegui ler a resposta do GitHub.").into());
+                return;
+            }
         },
         Err(ureq::Error::Status(404, _)) => {
-            return tf("versão {}, a mais nova publicada", &[VERSION])
+            fim(&tx, tf("versão {}, a mais nova publicada", &[VERSION]));
+            return;
         }
-        Err(_) => return t("Sem ligação com o GitHub agora. Tente de novo depois.").into(),
+        Err(_) => {
+            fim(
+                &tx,
+                t("Sem ligação com o GitHub agora. Tente de novo depois.").into(),
+            );
+            return;
+        }
     };
     let tag = json["tag_name"]
         .as_str()
         .unwrap_or("")
-        .trim_start_matches('v');
-    if !is_newer(tag, VERSION) {
-        return tf("versão {}, a mais nova", &[VERSION]);
+        .trim_start_matches('v')
+        .to_string();
+    if !is_newer(&tag, VERSION) {
+        fim(&tx, tf("versão {}, a mais nova", &[VERSION]));
+        return;
     }
     let assets = json["assets"].as_array();
     let asset = assets.and_then(|assets| {
-        // Asset exato da renomeação primeiro, instalador genérico
-        // depois, para publicação antiga continuar funcionando.
         assets
             .iter()
             .find(|a| {
@@ -11291,51 +12453,159 @@ fn update_flow() -> String {
                 })
             })
     });
-    let Some(download_url) = asset.and_then(|a| a["browser_download_url"].as_str()) else {
-        return tf("Há a versão {}, mas sem instalador na publicação.", &[tag]);
+    let Some(asset) = asset else {
+        fim(
+            &tx,
+            tf("Há a versão {}, mas sem instalador na publicação.", &[&tag]),
+        );
+        return;
     };
-    let file_name = asset
-        .and_then(|a| a["name"].as_str())
+    let Some(download_url) = asset["browser_download_url"].as_str() else {
+        fim(
+            &tx,
+            tf("Há a versão {}, mas sem instalador na publicação.", &[&tag]),
+        );
+        return;
+    };
+    let file_name = asset["name"]
+        .as_str()
         .unwrap_or("Perin-instalador.exe")
         .to_string();
-    let tamanho_esperado = asset.and_then(|a| a["size"].as_u64()).unwrap_or(0);
-    let dest = std::env::temp_dir().join(&file_name);
-    match ureq::get(download_url).set("User-Agent", "Perin").call() {
-        Ok(r) => {
-            let mut reader = r.into_reader();
-            let mut file = match std::fs::File::create(&dest) {
-                Ok(f) => f,
-                Err(_) => return t("Não consegui guardar o instalador baixado.").into(),
-            };
-            match std::io::copy(&mut reader, &mut file) {
-                Ok(baixado) => {
-                    if tamanho_esperado > 0 && baixado != tamanho_esperado {
-                        return t("O download do instalador falhou no meio.").into();
-                    }
+    let tamanho_esperado = asset["size"].as_u64().unwrap_or(0);
+    let digest_esperado = atualizacao::digest_sha256_publicado(asset["digest"].as_str());
+    // Temporário único: duas tentativas nunca brigam pelo
+    // mesmo arquivo, e arquivo velho de tentativa anterior
+    // nunca é aberto como se fosse o novo.
+    let dest = std::env::temp_dir().join(atualizacao::nome_temporario(
+        &file_name,
+        now_secs(),
+        std::process::id(),
+    ));
+    let inicio_download = Instant::now();
+    let resposta = agente.get(download_url).set("User-Agent", "Perin").call();
+    let mut reader = match resposta {
+        Ok(r) => r.into_reader(),
+        Err(_) => {
+            fim(
+                &tx,
+                t("Não consegui baixar o instalador da versão nova. Tente de novo pelo mesmo botão.")
+                    .into(),
+            );
+            return;
+        }
+    };
+    let mut file = match std::fs::File::create(&dest) {
+        Ok(f) => f,
+        Err(_) => {
+            fim(&tx, t("Não consegui guardar o instalador baixado.").into());
+            return;
+        }
+    };
+    use std::io::{Read, Write};
+    let mut hash = atualizacao::Sha256::new();
+    let mut baixado: u64 = 0;
+    let mut bloco = [0u8; 64 * 1024];
+    let mut ultimo_percentual: Option<u8> = None;
+    loop {
+        if inicio_download.elapsed() > atualizacao::PRAZO_DOWNLOAD {
+            drop(file);
+            let _ = std::fs::remove_file(&dest);
+            fim(
+                &tx,
+                t("O download do instalador passou do prazo e foi interrompido. Nada foi aberto; tente de novo pelo mesmo botão.")
+                    .into(),
+            );
+            return;
+        }
+        match reader.read(&mut bloco) {
+            Ok(0) => break,
+            Ok(n) => {
+                if file.write_all(&bloco[..n]).is_err() {
+                    drop(file);
+                    let _ = std::fs::remove_file(&dest);
+                    fim(&tx, t("Não consegui guardar o instalador baixado.").into());
+                    return;
                 }
-                Err(_) => return t("O download do instalador falhou no meio.").into(),
+                hash.alimentar(&bloco[..n]);
+                baixado += n as u64;
+                let percentual = atualizacao::percentual_download(baixado, tamanho_esperado);
+                if percentual != ultimo_percentual {
+                    ultimo_percentual = percentual;
+                    let _ = tx.send(AtualizacaoMsg::Progresso {
+                        percentual,
+                        texto: match percentual {
+                            Some(p) => tf(
+                                "baixando o instalador da versão {}: {}%",
+                                &[&tag, &p.to_string()],
+                            ),
+                            None => tf("baixando o instalador da versão {}…", &[&tag]),
+                        },
+                    });
+                }
+            }
+            Err(_) => {
+                drop(file);
+                let _ = std::fs::remove_file(&dest);
+                fim(
+                    &tx,
+                    t("O download do instalador falhou no meio. Nada foi aberto; tente de novo pelo mesmo botão.")
+                        .into(),
+                );
+                return;
             }
         }
-        Err(_) => return t("Não consegui baixar o instalador da versão nova.").into(),
     }
-    let argumentos: Vec<&str> = match escopo {
-        ResolucaoEscopo::Conhecido(escopo) => vec![escopo.argumento()],
-        _ => Vec::new(),
-    };
+    drop(file);
+    if tamanho_esperado > 0 && baixado != tamanho_esperado {
+        let _ = std::fs::remove_file(&dest);
+        fim(
+            &tx,
+            tf(
+                "O instalador baixado veio com tamanho diferente do publicado, {} de {} bytes. Nada foi aberto; tente de novo pelo mesmo botão.",
+                &[&baixado.to_string(), &tamanho_esperado.to_string()],
+            ),
+        );
+        return;
+    }
+    if let Some(esperado) = digest_esperado {
+        let calculado = hash.hex_final();
+        if calculado != esperado {
+            let _ = std::fs::remove_file(&dest);
+            fim(
+                &tx,
+                t("O instalador baixado não confere com o hash sha256 publicado. Nada foi aberto; tente de novo pelo mesmo botão.")
+                    .into(),
+            );
+            return;
+        }
+    }
+    let mut argumentos: Vec<&str> = Vec::new();
+    if let ResolucaoEscopo::Conhecido(escopo) = escopo {
+        argumentos.push(escopo.argumento());
+    }
+    if minimizado {
+        argumentos.push("/PERINMINIMIZED=1");
+    }
     match abrir_instalador(&dest, &argumentos) {
-        Ok(()) => match escopo {
-            ResolucaoEscopo::Conhecido(escopo) => tf(
-                "Instalador da versão {} baixado e aberto no mesmo escopo instalado: {}. Feche o Perin pela bandeja se ele pedir.",
-                &[tag, escopo.rotulo()],
+        Ok(()) => fim(
+            &tx,
+            match escopo {
+                ResolucaoEscopo::Conhecido(escopo) => tf(
+                    "Instalador da versão {} baixado, conferido e aberto no mesmo escopo instalado: {}. Feche o Perin pela bandeja se ele pedir.",
+                    &[&tag, escopo.rotulo()],
+                ),
+                _ => tf(
+                    "Instalador da versão {} baixado, conferido e aberto. Feche o Perin pela bandeja se ele pedir.",
+                    &[&tag],
+                ),
+            },
+        ),
+        Err(_) => fim(
+            &tx,
+            tf(
+                "Instalador da versão {} baixado e conferido, mas não consegui abrir. Tente de novo pelo mesmo botão.",
+                &[&tag],
             ),
-            _ => tf(
-                "Instalador da versão {} baixado e aberto. Feche o Perin pela bandeja se ele pedir.",
-                &[tag],
-            ),
-        },
-        Err(_) => tf(
-            "Instalador da versão {} baixado, mas não consegui abrir. Tente de novo.",
-            &[tag],
         ),
     }
 }
@@ -11436,6 +12706,7 @@ fn now_secs() -> u64 {
 /// sem percentual inventado, porque no modo 2,4 GHz com cabo o
 /// nível pode vir zero justamente durante a carga. Com 100 é
 /// carga completa e sem evidência nunca carrega.
+#[cfg(test)]
 fn kb_carregando(cabo_presente: bool, bateria: Option<u8>) -> bool {
     cabo_presente && bateria != Some(100)
 }
@@ -11511,153 +12782,77 @@ fn cpu_percentual_delta(
         .min(100) as u8
 }
 
-/// Registra a bateria para aprender o desgaste real deste mouse:
-/// amostras com hora, percentual e se estava no cabo (carregando).
-/// Só leitura nova entra; valor mantido de leitura antiga nunca
-/// vira amostra nova.
+/// Históricos de bateria unificados, otimização 4: os seis
+/// aparelhos registram pelo mesmo gravador, com gravações
+/// juntadas, escrita atômica fora da interface e a mesma regra
+/// de amostra de sempre. Só leitura nova entra; valor mantido
+/// de leitura antiga nunca vira amostra nova.
 fn record_battery(st: &mut Perin) {
     let Some(b) = st.mouse.battery else { return };
     let cable = st.charging();
-    let now = now_secs();
-    if let Some((t, last, last_cable)) = st.battery_history.last() {
-        if *last == b && *last_cable == cable && now.saturating_sub(*t) < 1800 {
-            return;
-        }
-    }
-    st.battery_history.push((now, b, cable));
-    let cutoff = now.saturating_sub(60 * 24 * 3600);
-    st.battery_history.retain(|(t, _, _)| *t >= cutoff);
-    if st.battery_history.len() > 4000 {
-        let excess = st.battery_history.len() - 4000;
-        st.battery_history.drain(..excess);
-    }
-    if let Ok(text) = serde_json::to_string(&st.battery_history) {
-        let path = battery_history_path("battery-history.json");
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, text);
-    }
+    bateria::registrar(
+        &mut st.battery_history,
+        "battery-history.json",
+        now_secs(),
+        b,
+        cable,
+    );
 }
 
-/// Amostra da bateria do teclado no histórico próprio, mesmo
-/// ritmo do mouse. A marca é o cabo presente de verdade nesta
-/// leitura, transporte cabo ou presença fresca do cabo, para a
-/// previsão aprendida separar carga de descarga. A repetição
-/// só é descartada com percentual e marca iguais.
 fn record_kb_battery(st: &mut Perin, b: u8) {
-    let cable = st.kb_no_cabo() || st.kb_charging_inferred;
-    let now = now_secs();
-    if let Some((t, last, last_cable)) = st.kb_battery_history.last() {
-        if *last == b && *last_cable == cable && now.saturating_sub(*t) < 1800 {
-            return;
-        }
-    }
-    st.kb_battery_history.push((now, b, cable));
-    let cutoff = now.saturating_sub(60 * 24 * 3600);
-    st.kb_battery_history.retain(|(t, _, _)| *t >= cutoff);
-    if st.kb_battery_history.len() > 4000 {
-        let excess = st.kb_battery_history.len() - 4000;
-        st.kb_battery_history.drain(..excess);
-    }
-    if let Ok(text) = serde_json::to_string(&st.kb_battery_history) {
-        let path = battery_history_path("battery-history-k86.json");
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, text);
-    }
+    let cable = st.kb_charging();
+    bateria::registrar(
+        &mut st.kb_battery_history,
+        "battery-history-k86.json",
+        now_secs(),
+        b,
+        cable,
+    );
 }
 
-/// Amostra nova de bateria vale registrar: percentual ou marca
-/// de carga diferentes da última, ou meia hora desde ela. Função
-/// pura, mesma regra dos outros aparelhos.
-fn amostra_bateria_vale(
-    historico: &[(u64, u8, bool)],
-    agora: u64,
-    nivel: u8,
-    carregando: bool,
-) -> bool {
-    match historico.last() {
-        Some((t, ultimo, ultima_marca)) => {
-            *ultimo != nivel || *ultima_marca != carregando || agora.saturating_sub(*t) >= 1800
-        }
-        None => true,
-    }
-}
-
-/// Amostra da bateria real do controle no histórico próprio
-/// battery-history-pro3.json, para a previsão aprendida sem dock.
-/// Só percentual real do modo D entra, chamado só com leitura.
 fn record_ctrl_battery(st: &mut Perin, b: u8) {
     let carregando = st.ctrl.charging;
-    let now = now_secs();
-    if !amostra_bateria_vale(&st.ctrl_battery_history, now, b, carregando) {
-        return;
-    }
-    st.ctrl_battery_history.push((now, b, carregando));
-    let cutoff = now.saturating_sub(60 * 24 * 3600);
-    st.ctrl_battery_history.retain(|(t, _, _)| *t >= cutoff);
-    if st.ctrl_battery_history.len() > 4000 {
-        let excess = st.ctrl_battery_history.len() - 4000;
-        st.ctrl_battery_history.drain(..excess);
-    }
-    if let Ok(text) = serde_json::to_string(&st.ctrl_battery_history) {
-        let path = battery_history_path("battery-history-pro3.json");
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, text);
-    }
+    bateria::registrar(
+        &mut st.ctrl_battery_history,
+        "battery-history-pro3.json",
+        now_secs(),
+        b,
+        carregando,
+    );
 }
 
-/// Amostra da bateria Logitech no histórico próprio
-/// battery-history-logitech.json, para a previsão aprendida.
-/// Só percentual real declarado entra, chamado só com leitura.
 fn record_logi_battery(st: &mut Perin, b: u8) {
     let carregando = st.logi.charging();
-    let now = now_secs();
-    if !amostra_bateria_vale(&st.logi_battery_history, now, b, carregando) {
-        return;
-    }
-    st.logi_battery_history.push((now, b, carregando));
-    let cutoff = now.saturating_sub(60 * 24 * 3600);
-    st.logi_battery_history.retain(|(t, _, _)| *t >= cutoff);
-    if st.logi_battery_history.len() > 4000 {
-        let excess = st.logi_battery_history.len() - 4000;
-        st.logi_battery_history.drain(..excess);
-    }
-    if let Ok(text) = serde_json::to_string(&st.logi_battery_history) {
-        let path = battery_history_path("battery-history-logitech.json");
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, text);
-    }
+    bateria::registrar(
+        &mut st.logi_battery_history,
+        "battery-history-logitech.json",
+        now_secs(),
+        b,
+        carregando,
+    );
 }
 
-/// Amostra da bateria genérica do headset no histórico
-/// próprio battery-history-headset.json, para a previsão
-/// aprendida. Só percentual lido do aparelho entra.
 fn record_s1_battery(st: &mut Perin, b: u8) {
-    let now = now_secs();
-    if !amostra_bateria_vale(&st.s1_battery_history, now, b, false) {
-        return;
-    }
-    st.s1_battery_history.push((now, b, false));
-    let cutoff = now.saturating_sub(60 * 24 * 3600);
-    st.s1_battery_history.retain(|(t, _, _)| *t >= cutoff);
-    if st.s1_battery_history.len() > 4000 {
-        let excess = st.s1_battery_history.len() - 4000;
-        st.s1_battery_history.drain(..excess);
-    }
-    if let Ok(text) = serde_json::to_string(&st.s1_battery_history) {
-        let path = battery_history_path("battery-history-headset.json");
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, text);
-    }
+    bateria::registrar(
+        &mut st.s1_battery_history,
+        "battery-history-headset.json",
+        now_secs(),
+        b,
+        false,
+    );
+}
+
+/// Sony: só percentual lido do aparelho entra, com a marca de
+/// carregando lida junto, no histórico próprio.
+fn record_sony_battery(st: &mut Perin, b: u8) {
+    let carregando = st.sony.carregando;
+    bateria::registrar(
+        &mut st.sony_battery_history,
+        "battery-history-sony.json",
+        now_secs(),
+        b,
+        carregando,
+    );
 }
 
 /// Previsão aprendida genérica por aparelho, com histórico
@@ -12824,7 +14019,8 @@ mod tests {
         assert_eq!(settings.language, "system");
         assert_eq!(settings.tray_battery_mode, "all");
         assert_eq!(settings.tray_device, "mouse");
-        assert_eq!(settings.tray_devices().len(), 5);
+        assert_eq!(settings.tray_devices().len(), 6);
+        assert!(settings.tray_devices().iter().any(|d| d == "sony"));
         assert!(settings.controller_use_dock);
         assert!(settings.battery_forecast_enabled);
         assert_eq!(settings.profile_names.len(), 3);
@@ -12859,7 +14055,8 @@ mod tests {
                 (false, Device::Headset),
                 (false, Device::Webcam),
                 (false, Device::Microfone),
-                (false, Device::Powerplay)
+                (false, Device::Powerplay),
+                (false, Device::Sony)
             ]),
             vec![Device::Mouse, Device::Keyboard]
         );
@@ -12871,7 +14068,8 @@ mod tests {
             (false, Device::Headset),
             (false, Device::Webcam),
             (false, Device::Microfone),
-            (false, Device::Powerplay)
+            (false, Device::Powerplay),
+            (false, Device::Sony)
         ])
         .is_empty());
         assert_eq!(
@@ -12883,9 +14081,10 @@ mod tests {
                 (false, Device::Headset),
                 (false, Device::Webcam),
                 (false, Device::Microfone),
-                (false, Device::Powerplay)
+                (false, Device::Powerplay),
+                (true, Device::Sony)
             ]),
-            vec![Device::Controller, Device::Logitech]
+            vec![Device::Controller, Device::Logitech, Device::Sony]
         );
         // Semana 1: só família conectada aparece, marca sem
         // aparelho nunca entra.
@@ -12898,9 +14097,66 @@ mod tests {
                 (true, Device::Headset),
                 (false, Device::Webcam),
                 (true, Device::Microfone),
-                (false, Device::Powerplay)
+                (false, Device::Powerplay),
+                (false, Device::Sony)
             ]),
             vec![Device::Headset, Device::Microfone]
+        );
+    }
+
+    #[test]
+    fn ajustes_e_bandeja_so_com_conectado_incluindo_sony() {
+        // Item 1 da rodada: interruptor da bandeja nos Ajustes
+        // e cartão do menu só para aparelho conectado de
+        // verdade. Sony catalogado ausente some dos dois, e
+        // conectado entra com nome real do modelo.
+        let sem_sony = aparelhos_no_menu([
+            (true, Device::Mouse),
+            (false, Device::Keyboard),
+            (false, Device::Controller),
+            (false, Device::Logitech),
+            (false, Device::Headset),
+            (false, Device::Webcam),
+            (false, Device::Microfone),
+            (false, Device::Powerplay),
+            (false, Device::Sony),
+        ]);
+        assert_eq!(sem_sony, vec![Device::Mouse]);
+        let com_sony = aparelhos_no_menu([
+            (false, Device::Mouse),
+            (false, Device::Keyboard),
+            (false, Device::Controller),
+            (false, Device::Logitech),
+            (false, Device::Headset),
+            (false, Device::Webcam),
+            (false, Device::Microfone),
+            (false, Device::Powerplay),
+            (true, Device::Sony),
+        ]);
+        assert_eq!(com_sony, vec![Device::Sony]);
+        // A escolha padrão da bandeja inclui o Sony, mas o
+        // ícone só nasce com conectado, conferido em tray_infos.
+        let settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(settings.tray_devices().iter().any(|d| d == "sony"));
+    }
+
+    #[test]
+    fn segunda_abertura_minimizada_sai_em_silencio() {
+        assert_eq!(
+            decisao_segunda_abertura(false, false),
+            AcaoSegundaAbertura::Abrir
+        );
+        assert_eq!(
+            decisao_segunda_abertura(false, true),
+            AcaoSegundaAbertura::Abrir
+        );
+        assert_eq!(
+            decisao_segunda_abertura(true, true),
+            AcaoSegundaAbertura::SairEmSilencio
+        );
+        assert_eq!(
+            decisao_segunda_abertura(true, false),
+            AcaoSegundaAbertura::SinalizarEEsperar
         );
     }
 
@@ -13171,11 +14427,11 @@ mod tests {
     #[test]
     fn amostra_de_bateria_do_controle_sem_repetir() {
         let historico = vec![(1000, 72, false)];
-        assert!(!amostra_bateria_vale(&historico, 1100, 72, false));
-        assert!(amostra_bateria_vale(&historico, 1100, 71, false));
-        assert!(amostra_bateria_vale(&historico, 1100, 72, true));
-        assert!(amostra_bateria_vale(&historico, 2800, 72, false));
-        assert!(amostra_bateria_vale(&[], 0, 50, false));
+        assert!(!bateria::amostra_vale(&historico, 1100, 72, false));
+        assert!(bateria::amostra_vale(&historico, 1100, 71, false));
+        assert!(bateria::amostra_vale(&historico, 1100, 72, true));
+        assert!(bateria::amostra_vale(&historico, 2800, 72, false));
+        assert!(bateria::amostra_vale(&[], 0, 50, false));
     }
 
     #[test]

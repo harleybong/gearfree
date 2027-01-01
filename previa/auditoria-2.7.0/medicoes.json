@@ -1,0 +1,5342 @@
+[
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 289,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Controle Sony · USB · carregando · 75%",
+  "largura": 208,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "DualSense",
+  "largura": 115,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Catalogado, não testado · USB · bateria do controle",
+  "largura": 303,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Aparelho",
+  "largura": 66,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Catalogado, não testado: nenhum controle Sony passou por aparelho real nesta rodada. Lightbar e gatilho adaptativo alteram o estado do controle sem leitura de volta e o Perin não restaura o anterior. Firmware sempre pelo programa oficial PlayStation Accessories.",
+  "largura": 1564,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Agora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Bateria e previsão",
+  "largura": 130,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Agora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Previsão: 75% · carregando",
+  "largura": 170,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Teste ao vivo",
+  "largura": 96,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Analógicos: E 128 127 · D 130 126",
+  "largura": 203,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Gatilhos: L2 0 · R2 255",
+  "largura": 139,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: sem toque",
+  "largura": 133,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Giroscópio: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Acelerômetro: 0 0 0",
+  "largura": 122,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Triângulo",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Círculo",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Cruz",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Quadrado",
+  "largura": 57,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Criar",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Opções",
+  "largura": 45,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Mudo",
+  "largura": 33,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Controles do aparelho",
+  "largura": 160,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Vibração curta de teste, com parada automática garantida na própria thread, mesmo fechando a tela.",
+  "largura": 597,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: cores e apagar",
+  "largura": 150,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Gatilhos adaptativos: só DualSense e Edge",
+  "largura": 262,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Sem leitura de volta: lightbar e gatilho alteram o estado do controle e o Perin não restaura o anterior. Apagar e liberar voltam ao repouso.",
+  "largura": 807,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Firmware e diagnóstico",
+  "largura": 169,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Firmware só pelo PlayStation Accessories oficial. O Perin nunca grava firmware.",
+  "largura": 473,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 289,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Controle Sony · USB · carregando · 75%",
+  "largura": 208,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "DualSense Edge",
+  "largura": 174,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Catalogado, não testado · USB · bateria do controle",
+  "largura": 303,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Aparelho",
+  "largura": 66,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Catalogado, não testado: nenhum controle Sony passou por aparelho real nesta rodada. Lightbar e gatilho adaptativo alteram o estado do controle sem leitura de volta e o Perin não restaura o anterior. Firmware sempre pelo programa oficial PlayStation Accessories.",
+  "largura": 1564,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Agora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Bateria e previsão",
+  "largura": 130,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Agora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Previsão: 75% · carregando",
+  "largura": 170,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Teste ao vivo",
+  "largura": 96,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Analógicos: E 128 127 · D 130 126",
+  "largura": 203,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Gatilhos: L2 0 · R2 255",
+  "largura": 139,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: sem toque",
+  "largura": 133,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Giroscópio: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Acelerômetro: 0 0 0",
+  "largura": 122,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Triângulo",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Círculo",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Cruz",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Quadrado",
+  "largura": 57,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Criar",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Opções",
+  "largura": 45,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Mudo",
+  "largura": 33,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Fn esquerdo",
+  "largura": 72,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Fn direito",
+  "largura": 54,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Pá esquerda",
+  "largura": 72,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Pá direita",
+  "largura": 54,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Controles do aparelho",
+  "largura": 160,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Vibração curta de teste, com parada automática garantida na própria thread, mesmo fechando a tela.",
+  "largura": 597,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: cores e apagar",
+  "largura": 150,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Gatilhos adaptativos: só DualSense e Edge",
+  "largura": 262,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Sem leitura de volta: lightbar e gatilho alteram o estado do controle e o Perin não restaura o anterior. Apagar e liberar voltam ao repouso.",
+  "largura": 807,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Firmware e diagnóstico",
+  "largura": 169,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Firmware só pelo PlayStation Accessories oficial. O Perin nunca grava firmware.",
+  "largura": 473,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 289,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Controle Sony · USB · carregando · 75%",
+  "largura": 208,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "DualShock 4",
+  "largura": 136,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Catalogado, não testado · USB · bateria do controle",
+  "largura": 303,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Aparelho",
+  "largura": 66,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Catalogado, não testado: nenhum controle Sony passou por aparelho real nesta rodada. Lightbar e gatilho adaptativo alteram o estado do controle sem leitura de volta e o Perin não restaura o anterior. Firmware sempre pelo programa oficial PlayStation Accessories.",
+  "largura": 1564,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Agora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Bateria e previsão",
+  "largura": 130,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Agora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Previsão: 75% · carregando",
+  "largura": 170,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Teste ao vivo",
+  "largura": 96,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Analógicos: E 128 127 · D 130 126",
+  "largura": 203,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Gatilhos: L2 0 · R2 255",
+  "largura": 139,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: sem toque",
+  "largura": 133,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Giroscópio: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Acelerômetro: 0 0 0",
+  "largura": 122,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Triângulo",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Círculo",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Cruz",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Quadrado",
+  "largura": 57,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Criar",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Opções",
+  "largura": 45,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Controles do aparelho",
+  "largura": 160,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Vibração curta de teste, com parada automática garantida na própria thread, mesmo fechando a tela.",
+  "largura": 597,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: cores e apagar",
+  "largura": 150,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Gatilhos adaptativos: só DualSense e Edge",
+  "largura": 262,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Sem leitura de volta: lightbar e gatilho alteram o estado do controle e o Perin não restaura o anterior. Apagar e liberar voltam ao repouso.",
+  "largura": 807,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Firmware e diagnóstico",
+  "largura": 169,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Firmware só pelo PlayStation Accessories oficial. O Perin nunca grava firmware.",
+  "largura": 473,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 289,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Controle Sony · USB · carregando · 75%",
+  "largura": 208,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Ajustes",
+  "largura": 82,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Controle Sony · USB",
+  "largura": 120,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "DualSense",
+  "largura": 77,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Suporte catalogado, não testado em aparelho real. Leitura, teste ao vivo, lightbar e gatilho adaptativo sem leitura de volta, ditos na tela do aparelho. Firmware só pelo programa oficial PlayStation Accessories.",
+  "largura": 1225,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Bateria: 75%",
+  "largura": 78,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Atualização",
+  "largura": 85,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "baixando o instalador da versão 2.7.0: 42%",
+  "largura": 255,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Iniciar minimizado com o Windows",
+  "largura": 251,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Tarefa PerinStartup da loja ligada: o Windows abre o Perin minimizado no logon.",
+  "largura": 473,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "Tarefa PerinStartup desativada por você em Configurações, Aplicativos, Inicialização. Ligue lá ou aqui nos Ajustes para voltar.",
+  "largura": 744,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 289,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu sub",
+  "texto": "Controle Sony · USB · carregando · 75%",
+  "largura": 208,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Attack Shark K86",
+  "largura": 188,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "texto",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 328,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor 2,4 GHz · 71%",
+  "largura": 171,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor 2,4 GHz",
+  "largura": 104,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 289,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor 2,4 GHz carregando pelo cabo",
+  "largura": 239,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor 2,4 GHz carga completa pelo cabo · 71%",
+  "largura": 309,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor 2,4 GHz carga completa pelo cabo",
+  "largura": 263,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cabo USB · 71%",
+  "largura": 133,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cabo USB",
+  "largura": 59,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cabo USB carregando · 71%",
+  "largura": 196,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cabo USB carregando",
+  "largura": 132,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cabo USB carga completa · 71%",
+  "largura": 217,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cabo USB carga completa",
+  "largura": 156,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cabo presente, modo não confirmado · 71%",
+  "largura": 277,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cabo presente, modo não confirmado",
+  "largura": 226,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor presente, teclado dormindo · 71%",
+  "largura": 272,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor presente, teclado dormindo",
+  "largura": 221,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · carregando, cabo não enumerado · 71%",
+  "largura": 258,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "rótulo K86 pílula",
+  "texto": "carregando, cabo não enumerado",
+  "largura": 204,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "titulo cartão",
+  "texto": "Bateria e previsão",
+  "largura": 130,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "pt",
+  "elemento": "linha cartão",
+  "texto": "receptor 2,4 GHz carregando pelo cabo · 71%",
+  "largura": 281,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 306,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Sony controller · USB · charging · 75%",
+  "largura": 198,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Settings",
+  "largura": 56,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "DualSense",
+  "largura": 115,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Cataloged, not tested · USB · controller battery",
+  "largura": 275,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Device",
+  "largura": 50,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Cataloged, not tested: no Sony controller went through real hardware in this round. Lightbar and adaptive trigger change the controller state with no read-back and Perin does not restore the previous one. Firmware always through the official PlayStation Accessories program.",
+  "largura": 1622,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Now: 75%",
+  "largura": 63,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Battery and forecast",
+  "largura": 148,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Now: 75%",
+  "largura": 63,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Forecast: 75% · charging",
+  "largura": 153,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Live test",
+  "largura": 61,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Analog sticks: E 128 127 · D 130 126",
+  "largura": 217,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Triggers: L2 0 · R2 255",
+  "largura": 140,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: no touch",
+  "largura": 123,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Gyroscope: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Accelerometer: 0 0 0",
+  "largura": 129,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Triangle",
+  "largura": 47,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Circle",
+  "largura": 34,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Cross",
+  "largura": 34,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Square",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Create",
+  "largura": 39,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Options",
+  "largura": 45,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Mute",
+  "largura": 30,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Device controls",
+  "largura": 113,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Short test rumble, with automatic stop guaranteed in its own thread, even if you close the screen.",
+  "largura": 573,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: colors and off",
+  "largura": 143,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Adaptive triggers: DualSense and Edge only",
+  "largura": 270,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "No read-back: lightbar and trigger change the controller state and Perin does not restore the previous one. Turning off and releasing return to rest.",
+  "largura": 864,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Firmware and diagnostics",
+  "largura": 187,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Firmware only through the official PlayStation Accessories. Perin never writes firmware.",
+  "largura": 518,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 306,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Sony controller · USB · charging · 75%",
+  "largura": 198,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Settings",
+  "largura": 56,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "DualSense Edge",
+  "largura": 174,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Cataloged, not tested · USB · controller battery",
+  "largura": 275,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Device",
+  "largura": 50,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Cataloged, not tested: no Sony controller went through real hardware in this round. Lightbar and adaptive trigger change the controller state with no read-back and Perin does not restore the previous one. Firmware always through the official PlayStation Accessories program.",
+  "largura": 1622,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Now: 75%",
+  "largura": 63,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Battery and forecast",
+  "largura": 148,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Now: 75%",
+  "largura": 63,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Forecast: 75% · charging",
+  "largura": 153,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Live test",
+  "largura": 61,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Analog sticks: E 128 127 · D 130 126",
+  "largura": 217,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Triggers: L2 0 · R2 255",
+  "largura": 140,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: no touch",
+  "largura": 123,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Gyroscope: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Accelerometer: 0 0 0",
+  "largura": 129,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Triangle",
+  "largura": 47,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Circle",
+  "largura": 34,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Cross",
+  "largura": 34,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Square",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Create",
+  "largura": 39,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Options",
+  "largura": 45,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Mute",
+  "largura": 30,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Left Fn",
+  "largura": 39,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Right Fn",
+  "largura": 47,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Left paddle",
+  "largura": 65,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Right paddle",
+  "largura": 73,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Device controls",
+  "largura": 113,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Short test rumble, with automatic stop guaranteed in its own thread, even if you close the screen.",
+  "largura": 573,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: colors and off",
+  "largura": 143,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Adaptive triggers: DualSense and Edge only",
+  "largura": 270,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "No read-back: lightbar and trigger change the controller state and Perin does not restore the previous one. Turning off and releasing return to rest.",
+  "largura": 864,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Firmware and diagnostics",
+  "largura": 187,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Firmware only through the official PlayStation Accessories. Perin never writes firmware.",
+  "largura": 518,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 306,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Sony controller · USB · charging · 75%",
+  "largura": 198,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Settings",
+  "largura": 56,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "DualShock 4",
+  "largura": 136,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Cataloged, not tested · USB · controller battery",
+  "largura": 275,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Device",
+  "largura": 50,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Cataloged, not tested: no Sony controller went through real hardware in this round. Lightbar and adaptive trigger change the controller state with no read-back and Perin does not restore the previous one. Firmware always through the official PlayStation Accessories program.",
+  "largura": 1622,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Now: 75%",
+  "largura": 63,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Battery and forecast",
+  "largura": 148,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Now: 75%",
+  "largura": 63,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Forecast: 75% · charging",
+  "largura": 153,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Live test",
+  "largura": 61,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Analog sticks: E 128 127 · D 130 126",
+  "largura": 217,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Triggers: L2 0 · R2 255",
+  "largura": 140,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: no touch",
+  "largura": 123,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Gyroscope: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Accelerometer: 0 0 0",
+  "largura": 129,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Triangle",
+  "largura": 47,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Circle",
+  "largura": 34,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Cross",
+  "largura": 34,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Square",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Create",
+  "largura": 39,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Options",
+  "largura": 45,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Device controls",
+  "largura": 113,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Short test rumble, with automatic stop guaranteed in its own thread, even if you close the screen.",
+  "largura": 573,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: colors and off",
+  "largura": 143,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Adaptive triggers: DualSense and Edge only",
+  "largura": 270,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "No read-back: lightbar and trigger change the controller state and Perin does not restore the previous one. Turning off and releasing return to rest.",
+  "largura": 864,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Firmware and diagnostics",
+  "largura": 187,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Firmware only through the official PlayStation Accessories. Perin never writes firmware.",
+  "largura": 518,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 306,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Sony controller · USB · charging · 75%",
+  "largura": 198,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Settings",
+  "largura": 56,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Settings",
+  "largura": 89,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Sony controller · USB",
+  "largura": 126,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "DualSense",
+  "largura": 77,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Cataloged support, not tested on real hardware. Reading, live test, lightbar and adaptive trigger with no read-back, said on the device screen. Firmware only through the official PlayStation Accessories program.",
+  "largura": 1239,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Battery: 75%",
+  "largura": 79,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Update",
+  "largura": 52,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "downloading the version 2.7.0 installer: 42%",
+  "largura": 261,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Start minimized with Windows",
+  "largura": 220,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "Store PerinStartup task on: Windows opens Perin minimized at logon.",
+  "largura": 409,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "PerinStartup task disabled by you in Windows Settings, Apps, Startup. Turn it on there or here in Settings to bring it back.",
+  "largura": 714,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 306,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu sub",
+  "texto": "Sony controller · USB · charging · 75%",
+  "largura": 198,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "menu nome",
+  "texto": "Settings",
+  "largura": 56,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Attack Shark K86",
+  "largura": 188,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "texto",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 348,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · 2.4 GHz receiver · 71%",
+  "largura": 178,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "2.4 GHz receiver",
+  "largura": 102,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · 2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 306,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "2.4 GHz receiver, charging over the cable",
+  "largura": 250,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · 2.4 GHz receiver, fully charged over the cable · 71%",
+  "largura": 329,
+  "container": 168,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "2.4 GHz receiver, fully charged over the cable",
+  "largura": 276,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · USB cable · 71%",
+  "largura": 144,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "USB cable",
+  "largura": 62,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · USB cable, charging · 71%",
+  "largura": 196,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "USB cable, charging",
+  "largura": 122,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · USB cable, fully charged · 71%",
+  "largura": 218,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "USB cable, fully charged",
+  "largura": 148,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · cable present, mode not confirmed · 71%",
+  "largura": 273,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cable present, mode not confirmed",
+  "largura": 212,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · receiver present, keyboard asleep · 71%",
+  "largura": 267,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receiver present, keyboard asleep",
+  "largura": 205,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 menu",
+  "texto": "Keyboard · charging, cable not enumerated · 71%",
+  "largura": 255,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "rótulo K86 pílula",
+  "texto": "charging, cable not enumerated",
+  "largura": 192,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "titulo cartão",
+  "texto": "Battery and forecast",
+  "largura": 148,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "en",
+  "elemento": "linha cartão",
+  "texto": "2.4 GHz receiver, charging over the cable · 71%",
+  "largura": 292,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 291,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Mando Sony · USB · cargando · 75%",
+  "largura": 188,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "DualSense",
+  "largura": 115,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Catalogado, no probado · USB · batería del mando",
+  "largura": 296,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Dispositivo",
+  "largura": 81,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Catalogado, no probado: ningún mando Sony pasó por dispositivo real en esta ronda. La lightbar y el gatillo adaptativo cambian el estado del mando sin lectura de vuelta y Perin no restaura el anterior. Firmware siempre por el programa oficial PlayStation Accessories.",
+  "largura": 1574,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Ahora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Batería y previsión",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Ahora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Previsión: 75% · cargando",
+  "largura": 161,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Prueba en vivo",
+  "largura": 108,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Analógicos: E 128 127 · D 130 126",
+  "largura": 203,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Gatillos: L2 0 · R2 255",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: sin toque",
+  "largura": 125,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Giroscopio: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Acelerómetro: 0 0 0",
+  "largura": 122,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Triángulo",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Círculo",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Cruz",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Cuadrado",
+  "largura": 57,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Crear",
+  "largura": 32,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Opciones",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Silencio",
+  "largura": 46,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Controles del dispositivo",
+  "largura": 179,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Vibración corta de prueba, con parada automática garantizada en su propio hilo, incluso cerrando la pantalla.",
+  "largura": 645,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: colores y apagar",
+  "largura": 161,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Gatillos adaptativos: solo DualSense y Edge",
+  "largura": 268,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Sin lectura de vuelta: la lightbar y el gatillo cambian el estado del mando y Perin no restaura el anterior. Apagar y liberar vuelven al reposo.",
+  "largura": 816,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Firmware y diagnóstico",
+  "largura": 169,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Firmware solo por PlayStation Accessories oficial. Perin nunca graba firmware.",
+  "largura": 466,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 291,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Mando Sony · USB · cargando · 75%",
+  "largura": 188,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "DualSense Edge",
+  "largura": 174,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Catalogado, no probado · USB · batería del mando",
+  "largura": 296,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Dispositivo",
+  "largura": 81,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Catalogado, no probado: ningún mando Sony pasó por dispositivo real en esta ronda. La lightbar y el gatillo adaptativo cambian el estado del mando sin lectura de vuelta y Perin no restaura el anterior. Firmware siempre por el programa oficial PlayStation Accessories.",
+  "largura": 1574,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Ahora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Batería y previsión",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Ahora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Previsión: 75% · cargando",
+  "largura": 161,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Prueba en vivo",
+  "largura": 108,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Analógicos: E 128 127 · D 130 126",
+  "largura": 203,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Gatillos: L2 0 · R2 255",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: sin toque",
+  "largura": 125,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Giroscopio: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Acelerómetro: 0 0 0",
+  "largura": 122,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Triángulo",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Círculo",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Cruz",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Cuadrado",
+  "largura": 57,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Crear",
+  "largura": 32,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Opciones",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Silencio",
+  "largura": 46,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Fn izquierdo",
+  "largura": 71,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Fn derecho",
+  "largura": 65,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Paleta izquierda",
+  "largura": 93,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Paleta derecha",
+  "largura": 86,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Controles del dispositivo",
+  "largura": 179,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Vibración corta de prueba, con parada automática garantizada en su propio hilo, incluso cerrando la pantalla.",
+  "largura": 645,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: colores y apagar",
+  "largura": 161,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Gatillos adaptativos: solo DualSense y Edge",
+  "largura": 268,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Sin lectura de vuelta: la lightbar y el gatillo cambian el estado del mando y Perin no restaura el anterior. Apagar y liberar vuelven al reposo.",
+  "largura": 816,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Firmware y diagnóstico",
+  "largura": 169,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualsense-edge",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Firmware solo por PlayStation Accessories oficial. Perin nunca graba firmware.",
+  "largura": 466,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 291,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Mando Sony · USB · cargando · 75%",
+  "largura": 188,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "DualShock 4",
+  "largura": 136,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Catalogado, no probado · USB · batería del mando",
+  "largura": 296,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Dispositivo",
+  "largura": 81,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Catalogado, no probado: ningún mando Sony pasó por dispositivo real en esta ronda. La lightbar y el gatillo adaptativo cambian el estado del mando sin lectura de vuelta y Perin no restaura el anterior. Firmware siempre por el programa oficial PlayStation Accessories.",
+  "largura": 1574,
+  "container": 720,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Ahora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Batería y previsión",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Ahora: 75%",
+  "largura": 72,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Previsión: 75% · cargando",
+  "largura": 161,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Prueba en vivo",
+  "largura": 108,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Analógicos: E 128 127 · D 130 126",
+  "largura": 203,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Gatillos: L2 0 · R2 255",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Touchpad: sin toque",
+  "largura": 125,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Giroscopio: 0 0 0",
+  "largura": 106,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Acelerómetro: 0 0 0",
+  "largura": 122,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Triángulo",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Círculo",
+  "largura": 41,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Cruz",
+  "largura": 28,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Cuadrado",
+  "largura": 57,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L1",
+  "largura": 11,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R1",
+  "largura": 13,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L2",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R2",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Crear",
+  "largura": 32,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Opciones",
+  "largura": 55,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "L3",
+  "largura": 14,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "R3",
+  "largura": 15,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "PS",
+  "largura": 16,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "chip",
+  "texto": "Touchpad",
+  "largura": 58,
+  "container": 220,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Controles del dispositivo",
+  "largura": 179,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Vibración corta de prueba, con parada automática garantizada en su propio hilo, incluso cerrando la pantalla.",
+  "largura": 645,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Lightbar: colores y apagar",
+  "largura": 161,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Gatillos adaptativos: solo DualSense y Edge",
+  "largura": 268,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Sin lectura de vuelta: la lightbar y el gatillo cambian el estado del mando y Perin no restaura el anterior. Apagar y liberar vuelven al reposo.",
+  "largura": 816,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Firmware y diagnóstico",
+  "largura": 169,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "sony-dualshock-4",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Firmware solo por PlayStation Accessories oficial. Perin nunca graba firmware.",
+  "largura": 466,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 291,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Mando Sony · USB · cargando · 75%",
+  "largura": 188,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Ajustes",
+  "largura": 82,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Mando Sony · USB",
+  "largura": 110,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "DualSense",
+  "largura": 77,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Soporte catalogado, no probado en dispositivo real. Lectura, prueba en vivo, lightbar y gatillo adaptativo sin lectura de vuelta, dichos en la pantalla del dispositivo. Firmware solo por el programa oficial PlayStation Accessories.",
+  "largura": 1331,
+  "container": 720,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Batería: 75%",
+  "largura": 78,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Actualización",
+  "largura": 98,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "descargando el instalador de la versión 2.7.0: 42%",
+  "largura": 298,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Iniciar minimizado con Windows",
+  "largura": 234,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Tarea PerinStartup de la tienda activada: Windows abre Perin minimizado al iniciar sesión.",
+  "largura": 530,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "ajustes-sony-atualizacao",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "Tarea PerinStartup desactivada por ti en Configuración, Aplicaciones, Inicio. Actívala ahí o aquí en Ajustes para volver.",
+  "largura": 698,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Darmoshark M3",
+  "largura": 108,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "receptor 2,4 GHz · 82%",
+  "largura": 123,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Attack Shark K86",
+  "largura": 118,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 291,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "DualSense",
+  "largura": 72,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu sub",
+  "texto": "Mando Sony · USB · cargando · 75%",
+  "largura": 188,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "menu nome",
+  "texto": "Ajustes",
+  "largura": 51,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Attack Shark K86",
+  "largura": 188,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "texto",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 330,
+  "container": 754,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor de 2,4 GHz · 71%",
+  "largura": 187,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor de 2,4 GHz",
+  "largura": 122,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 291,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor 2,4 GHz, cargando por el cable",
+  "largura": 241,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor 2,4 GHz, carga completa por el cable · 71%",
+  "largura": 322,
+  "container": 168,
+  "linhas": 3,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor 2,4 GHz, carga completa por el cable",
+  "largura": 278,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cable USB · 71%",
+  "largura": 135,
+  "container": 168,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cable USB",
+  "largura": 62,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cable USB, cargando · 71%",
+  "largura": 191,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cable USB, cargando",
+  "largura": 126,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cable USB, carga completa · 71%",
+  "largura": 222,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cable USB, carga completa",
+  "largura": 162,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cable presente, modo no confirmado · 71%",
+  "largura": 273,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cable presente, modo no confirmado",
+  "largura": 222,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · receptor presente, teclado dormido · 71%",
+  "largura": 265,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "receptor presente, teclado dormido",
+  "largura": 213,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 menu",
+  "texto": "Teclado · cargando, cable no enumerado · 71%",
+  "largura": 244,
+  "container": 168,
+  "linhas": 2,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "rótulo K86 pílula",
+  "texto": "cargando, cable no enumerado",
+  "largura": 188,
+  "container": 420,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "titulo cartão",
+  "texto": "Batería y previsión",
+  "largura": 134,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ },
+ {
+  "tela": "k86-geral",
+  "lang": "es",
+  "elemento": "linha cartão",
+  "texto": "receptor 2,4 GHz, cargando por el cable · 71%",
+  "largura": 284,
+  "container": 720,
+  "linhas": 1,
+  "problema": null
+ }
+]

@@ -1215,6 +1215,7 @@ mod win {
                 self.api = HidApi::new().ok();
                 return 0;
             };
+            crate::sonda::registrar_enumeracao();
             if api.refresh_devices().is_err() {
                 self.api = HidApi::new().ok();
                 return 0;
@@ -1462,14 +1463,25 @@ mod win {
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Command>();
         let (rep_tx, rep_rx) = std::sync::mpsc::channel::<LogitechState>();
         std::thread::spawn(move || {
+            std::thread::sleep(crate::sonda::deslocamento_inicial(3));
             let mut thread = Thread::novo();
             let mut enviado: Option<LogitechState> = None;
+            let mut ausencias = 0u32;
             loop {
-                let espera = if crate::visibilidade_desejada() {
-                    700
+                // Presente e visível, 700 ms como sempre.
+                // Ausente ou escondido, recuo até 10 segundos.
+                if thread.estado.connected {
+                    ausencias = 0;
                 } else {
-                    2000
-                };
+                    ausencias = ausencias.saturating_add(1);
+                }
+                let espera = crate::sonda::intervalo_sonda(
+                    700,
+                    thread.estado.connected,
+                    crate::visibilidade_desejada(),
+                    ausencias,
+                    10000,
+                );
                 let comando = match cmd_rx.recv_timeout(Duration::from_millis(espera)) {
                     Ok(comando) => Some(comando),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
