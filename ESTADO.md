@@ -1787,3 +1787,17 @@ corte. Prévia Sony sem aprovação visual separada, com autorização dele de s
 conferência do pai, commit, push, tag v2.7.0, release GitHub com
 o zip e o instalador, e submissão Microsoft Store atualizada na
 mesma versão, manual como sempre.
+
+## 2.7.0 publicada, 2027-01-01
+
+GitHub Latest v2.7.0 no commit 6501ebf, job windows verde com
+cargo test e build release, instalador e zip publicados. Job
+microsoft-store do workflow falhou por segredos ausentes, como
+esperado, sem invalidar a release. Microsoft Store: Submission 3
+com pacote 2.7.0.0 x64 enviada para certificação em 2027-01-01,
+textos reaproveitados sem alteração, publicação automática ao
+passar. A presença anterior na loja era a Submission 2 com
+pacote 2.5.0.0. Teste real dele continua pendente: K86 plugando,
+desplugando e trocando a chave, segunda abertura minimizada,
+autostart reiniciando o Windows, atualização com o app na
+bandeja e qualquer aparelho Sony, Logitech ou headset catalogado.
